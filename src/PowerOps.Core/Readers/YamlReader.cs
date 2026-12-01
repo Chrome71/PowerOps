@@ -22,7 +22,12 @@ public static partial class YamlReader
     }
 
     /// <param name="skippedLinks">Receives the links that lie in this solution's own files (its folder or a folder its components cover); the rest of the root is not this solution's.</param>
-    internal static Solution Read(string solutionYml, YamlRoot root, ICollection<string>? skippedLinks = null)
+    internal static Solution Read(
+        string solutionYml,
+        YamlRoot root,
+        ICollection<string>? skippedLinks = null,
+        bool includeStructure = false,
+        ReadBudget? diffBudget = null)
     {
         var manifestFile = Path.GetRelativePath(root.Folder, Path.GetFullPath(solutionYml)).Replace('\\', '/');
         if (!SolutionYmlPath().IsMatch(manifestFile))
@@ -49,10 +54,115 @@ public static partial class YamlReader
             ?? throw new InvalidDataException($"{solutionYml}: publishers/{publisherName}/publisher.yml not found.");
         var publisher = Required(root, publisherFile, "Publisher");
 
+        var comparedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var connectionReferences = new List<ConnectionReference>();
+        foreach (var p in Matching(solutionFiles, ConnectionReferencePath()))
+        {
+            comparedPaths.Add(p);
+            connectionReferences.Add(SolutionParser.ReadConnectionReference(Required(root, p, "connectionreference"), p));
+        }
+
+        var environmentVariables = new List<EnvironmentVariable>();
+        foreach (var p in Matching(solutionFiles, EnvVarDefinitionPath()))
+        {
+            comparedPaths.Add(p);
+            var env = ReadEnvironmentVariable(root, p);
+            if (env.ValuesFile is not null)
+            {
+                comparedPaths.Add(env.ValuesFile);
+            }
+
+            environmentVariables.Add(env);
+        }
+
         var files = new SolutionFiles(root.Paths.Values.ToList(), root.ReadText, manifestFile, "", root.Budget);
+        var workflows = new List<Workflow>();
+        foreach (var p in Matching(solutionFiles, WorkflowPath()))
+        {
+            comparedPaths.Add(p);
+            var wf = SolutionParser.ReadWorkflow(files, ownFiles, Required(root, p, "Workflow"), p);
+            if (ownFiles.TryGetValue(wf.File, out var actualJson))
+            {
+                comparedPaths.Add(actualJson);
+            }
+
+            workflows.Add(wf);
+        }
+
+        // Eagerly compute both CanvasFormulas and CanvasSourceDigests before returning.
+        var canvasAppTexts = new List<string>();
+        var canvasFormulas = new List<CanvasFormula>();
+        var canvasSourceDigests = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var canvasApp in Matching(solutionFiles, CanvasAppPath()))
+        {
+            comparedPaths.Add(canvasApp);
+            var app = Required(root, canvasApp, "CanvasApp");
+            canvasAppTexts.Add(app.ToString(SaveOptions.DisableFormatting));
+
+            var folder = canvasApp[..canvasApp.LastIndexOf('/')];
+            var folderName = folder[(folder.LastIndexOf('/') + 1)..];
+            var formulaAppName = SolutionParser.Text(app, "DisplayName") ?? SolutionParser.Text(app, "Name") ?? folderName;
+            var digestKey = app.Element("Name")?.Value.Trim() is { Length: > 0 } n ? n : "(unnamed)";
+
+            var src = $"{folder}/{folderName}_DocumentUri/Src/";
+            var appSources = new List<string>();
+            foreach (var file in solutionFiles.Where(p => p.StartsWith(src, StringComparison.OrdinalIgnoreCase)
+                && p.EndsWith(".pa.yaml", StringComparison.OrdinalIgnoreCase)))
+            {
+                comparedPaths.Add(file);
+                var doc = root.LoadYaml(file);
+                canvasFormulas.AddRange(CanvasSource.Formulas(doc, formulaAppName, file));
+                if (includeStructure && !file.EndsWith("_EditorState.pa.yaml", StringComparison.OrdinalIgnoreCase))
+                {
+                    appSources.Add(CanonicalXml.CanonicalText(doc));
+                }
+            }
+
+            if (includeStructure && appSources.Count > 0)
+            {
+                canvasSourceDigests.TryAdd(digestKey, CanonicalXml.Sha256(string.Join("\n", appSources)));
+            }
+        }
+
         // Table files are read only when a relationship has a role; a file without its key is skipped, as an `Entity.xml` without `EntityInfo` is.
         var entitySet = SolutionParser.EntitySetOfTable(new(() => SolutionParser.EntitySets(
             Matching(solutionFiles, EntityPath()).Select(p => root.LoadYaml(p).Element("Entity")).OfType<XElement>())));
+        var relationships = new List<SolutionRelationship>();
+        var navigationProperties = new List<NavigationProperty>();
+        foreach (var p in Matching(solutionFiles, RelationshipPath()))
+        {
+            comparedPaths.Add(p);
+            if (root.LoadYaml(p).Element("EntityRelationship") is { } rel)
+            {
+                relationships.Add(StructuralReader.ReadRelationship(rel, p));
+                navigationProperties.AddRange(SolutionParser.NavigationProperties(rel, entitySet));
+            }
+        }
+
+        var tables = new List<SolutionTable>();
+        var forms = new List<SolutionForm>();
+        var views = new List<SolutionView>();
+        var unread = new List<UnreadItem>();
+        var uncompared = new List<UncomparedItem>();
+        if (includeStructure)
+        {
+            ReadStructureAndUncompared(
+                root,
+                dir,
+                manifestFile,
+                componentsFile,
+                publisherFile,
+                solutionFiles,
+                comparedPaths,
+                diffBudget ?? new ReadBudget(),
+                tables,
+                forms,
+                views,
+                unread,
+                uncompared);
+        }
+
         return new Solution(
             UniqueName: SolutionParser.Text(manifest, "UniqueName") ?? "",
             Version: SolutionParser.Text(manifest, "Version") ?? "",
@@ -62,19 +172,13 @@ public static partial class YamlReader
                 SolutionParser.Text(publisher, "CustomizationPrefix") ?? ""),
             RootComponents: SolutionParser.ReadRootComponents(Optional(root, dir + "/rootcomponents.yml", "RootComponents")),
             MissingDependencies: SolutionParser.ReadMissingDependencies(Optional(root, dir + "/missingdependencies.yml", "MissingDependencies")),
-            ConnectionReferences: Matching(solutionFiles, ConnectionReferencePath())
-                .Select(p => SolutionParser.ReadConnectionReference(Required(root, p, "connectionreference"), p))
-                .ToList(),
-            EnvironmentVariables: Matching(solutionFiles, EnvVarDefinitionPath())
-                .Select(p => ReadEnvironmentVariable(root, p))
-                .ToList(),
-            Workflows: Matching(solutionFiles, WorkflowPath())
-                .Select(p => SolutionParser.ReadWorkflow(files, ownFiles, Required(root, p, "Workflow"), p))
-                .ToList(),
+            ConnectionReferences: connectionReferences,
+            EnvironmentVariables: environmentVariables,
+            Workflows: workflows,
             // The CanvasApp element as XML, the same form the XML layout gives (SolutionDiff reads the name and AppVersion from it).
-            CanvasAppTexts: Matching(solutionFiles, CanvasAppPath()).Select(p => Required(root, p, "CanvasApp").ToString(SaveOptions.DisableFormatting)).ToList(),
+            CanvasAppTexts: canvasAppTexts,
             ManifestFile: manifestFile,
-            CanvasFormulas: Matching(solutionFiles, CanvasAppPath()).SelectMany(p => ReadCanvasFormulas(root, solutionFiles, p)).ToList(),
+            CanvasFormulas: canvasFormulas,
             // From the matched files, not the entries: a one-segment entry such as `/entities` still yields `entities/<name>`.
             SourceFolders: solutionFiles
                 .Select(p => string.Join('/', p.Split('/').Take(2)))
@@ -82,11 +186,15 @@ public static partial class YamlReader
                 .Order(StringComparer.Ordinal)
                 .ToList())
         {
-            NavigationProperties = Matching(solutionFiles, RelationshipPath())
-                .Select(p => root.LoadYaml(p).Element("EntityRelationship"))
-                .OfType<XElement>()
-                .SelectMany(r => SolutionParser.NavigationProperties(r, entitySet))
-                .ToList(),
+            NavigationProperties = navigationProperties,
+            StructureLoaded = includeStructure,
+            Tables = tables,
+            Relationships = relationships,
+            Forms = forms,
+            Views = views,
+            CanvasSourceDigests = canvasSourceDigests,
+            Unread = unread,
+            Uncompared = uncompared,
         };
     }
 
@@ -121,24 +229,6 @@ public static partial class YamlReader
         return false;
     }
 
-    /// <summary>The formulas of the `.pa.yaml` files under `&lt;name&gt;_DocumentUri/Src/` next to <paramref name="canvasApp"/>; <paramref name="solutionFiles"/> is ordinal-sorted.</summary>
-    private static IEnumerable<CanvasFormula> ReadCanvasFormulas(YamlRoot root, List<string> solutionFiles, string canvasApp)
-    {
-        var folder = canvasApp[..canvasApp.LastIndexOf('/')];
-        var name = folder[(folder.LastIndexOf('/') + 1)..];
-        var app = root.LoadYaml(canvasApp).Element("CanvasApp");
-        var appName = (app is null ? null : SolutionParser.Text(app, "DisplayName") ?? SolutionParser.Text(app, "Name")) ?? name;
-
-        var src = $"{folder}/{name}_DocumentUri/Src/";
-        foreach (var file in solutionFiles.Where(p => p.StartsWith(src, StringComparison.OrdinalIgnoreCase) && p.EndsWith(".pa.yaml", StringComparison.OrdinalIgnoreCase)))
-        {
-            foreach (var formula in CanvasSource.Formulas(root.LoadYaml(file), appName, file))
-            {
-                yield return formula;
-            }
-        }
-    }
-
     private static EnvironmentVariable ReadEnvironmentVariable(YamlRoot root, string path)
     {
         var valuesPath = Find(root, path[..path.LastIndexOf('/')] + "/environmentvariablevalues/environmentvariablevalue.yml");
@@ -166,4 +256,291 @@ public static partial class YamlReader
 
     [GeneratedRegex(@"^entities/[^/]+/entity\.yml$", RegexOptions.IgnoreCase)]
     private static partial Regex EntityPath();
+
+    [GeneratedRegex(@"^entities/([^/]+)/attributes/([^/]+)\.yml$", RegexOptions.IgnoreCase)]
+    private static partial Regex ColumnYmlPath();
+
+    [GeneratedRegex(@"^entities/([^/]+)/ribbondiffs/ribbondiff\.yml$", RegexOptions.IgnoreCase)]
+    private static partial Regex RibbonYmlPath();
+
+    [GeneratedRegex(@"^entities/([^/]+)/formxml/([^/]+)/([^/]+)/systemform\.yml$", RegexOptions.IgnoreCase)]
+    private static partial Regex FormYmlPath();
+
+    [GeneratedRegex(@"^entities/([^/]+)/savedqueries/([^/]+)/savedquery\.yml$", RegexOptions.IgnoreCase)]
+    private static partial Regex ViewYmlPath();
+
+    [GeneratedRegex(@"^publishers/[^/]+/publisher\.yml$", RegexOptions.IgnoreCase)]
+    private static partial Regex PublisherYmlPath();
+
+    private static void ReadStructureAndUncompared(
+        YamlRoot root,
+        string dir,
+        string manifestFile,
+        string componentsFile,
+        string publisherFile,
+        List<string> solutionFiles,
+        HashSet<string> comparedPaths,
+        ReadBudget diffBudget,
+        List<SolutionTable> tables,
+        List<SolutionForm> forms,
+        List<SolutionView> views,
+        List<UnreadItem> unread,
+        List<UncomparedItem> uncompared)
+    {
+        bool DiscardIfBudgetExceeded()
+        {
+            if (!diffBudget.Exceeded)
+            {
+                return false;
+            }
+
+            tables.Clear();
+            forms.Clear();
+            views.Clear();
+            unread.Clear();
+            unread.Add(new UnreadItem("structure", "readBudget", "read-budget"));
+            return true;
+        }
+
+        // Mark all structural YAML paths in comparedPaths upfront.
+        var tableFolders = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in solutionFiles)
+        {
+            if (EntityPath().IsMatch(p))
+            {
+                comparedPaths.Add(p);
+                tableFolders.Add(p.Split('/')[1]);
+            }
+            else if (ColumnYmlPath().Match(p) is { Success: true } cm)
+            {
+                comparedPaths.Add(p);
+                tableFolders.Add(cm.Groups[1].Value);
+            }
+            else if (RibbonYmlPath().Match(p) is { Success: true } rm)
+            {
+                comparedPaths.Add(p);
+                tableFolders.Add(rm.Groups[1].Value);
+            }
+            else if (FormYmlPath().IsMatch(p) || ViewYmlPath().IsMatch(p))
+            {
+                comparedPaths.Add(p);
+            }
+        }
+
+        var tableNamesByFolder = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var folderT in tableFolders)
+        {
+            if (DiscardIfBudgetExceeded())
+            {
+                break;
+            }
+
+            var entityPath = solutionFiles.FirstOrDefault(p => p.Equals($"entities/{folderT}/entity.yml", StringComparison.OrdinalIgnoreCase));
+            XElement? entityEl = null;
+            if (entityPath is not null)
+            {
+                try
+                {
+                    entityEl = root.LoadDiffYaml(entityPath, diffBudget).Element("Entity");
+                    if (entityEl is null)
+                    {
+                        unread.Add(new UnreadItem("table", folderT, "unreadable-xml"));
+                    }
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("table", folderT, "unreadable-xml"));
+                }
+            }
+
+            var tableName = entityEl is null
+                ? folderT
+                : SolutionParser.Opt((string?)entityEl.Element("EntityInfo")?.Element("entity")?.Attribute("Name"))
+                    ?? SolutionParser.Opt(entityEl.Element("Name")?.Value)
+                    ?? folderT;
+            tableNamesByFolder[folderT] = tableName;
+
+            var columns = new List<SolutionColumn>();
+            foreach (var colPath in solutionFiles.Where(p => ColumnYmlPath().Match(p) is { Success: true } m
+                && m.Groups[1].Value.Equals(folderT, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal))
+            {
+                if (DiscardIfBudgetExceeded())
+                {
+                    break;
+                }
+
+                var colStem = ColumnYmlPath().Match(colPath).Groups[2].Value;
+                try
+                {
+                    var attr = root.LoadDiffYaml(colPath, diffBudget).Element("attribute");
+                    if (attr is null)
+                    {
+                        unread.Add(new UnreadItem("column", $"{folderT}.{colStem}", "unreadable-xml"));
+                        continue;
+                    }
+
+                    columns.Add(StructuralReader.ReadColumn(attr));
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("column", $"{folderT}.{colStem}", "unreadable-xml"));
+                }
+            }
+
+            if (DiscardIfBudgetExceeded())
+            {
+                break;
+            }
+
+            string? ribbonDigest = null;
+            var ribPath = solutionFiles.FirstOrDefault(p => p.Equals($"entities/{folderT}/ribbondiffs/ribbondiff.yml", StringComparison.OrdinalIgnoreCase));
+            if (ribPath is not null)
+            {
+                try
+                {
+                    var ribEl = root.LoadDiffYaml(ribPath, diffBudget).Element("RibbonDiffXml");
+                    if (ribEl is null)
+                    {
+                        unread.Add(new UnreadItem("ribbon", tableName, "unreadable-xml"));
+                    }
+                    else
+                    {
+                        ribbonDigest = CanonicalXml.Sha256(CanonicalXml.CanonicalText(ribEl));
+                    }
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("ribbon", tableName, "unreadable-xml"));
+                }
+            }
+
+            if (entityEl is null)
+            {
+                continue;
+            }
+
+            if (entityEl.Element("EntityInfo")?.Element("entity") is null)
+            {
+                unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+                continue;
+            }
+
+            tables.Add(new SolutionTable(tableName, entityPath!, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, columns));
+        }
+
+        if (!diffBudget.Exceeded)
+        {
+            foreach (var formPath in solutionFiles.Where(p => FormYmlPath().IsMatch(p)).Order(StringComparer.Ordinal))
+            {
+                if (DiscardIfBudgetExceeded())
+                {
+                    break;
+                }
+
+                var m = FormYmlPath().Match(formPath);
+                var folderT = m.Groups[1].Value;
+                var kind = m.Groups[2].Value;
+                var folderId = m.Groups[3].Value;
+                var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
+                try
+                {
+                    var sf = root.LoadDiffYaml(formPath, diffBudget).Element("systemform");
+                    if (sf is null)
+                    {
+                        unread.Add(new UnreadItem("form", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                        continue;
+                    }
+
+                    var id = StructuralReader.IdOrStem(SolutionParser.Text(sf, "formid"), folderId);
+                    forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), formPath));
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("form", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                }
+            }
+        }
+
+        if (!diffBudget.Exceeded)
+        {
+            foreach (var viewPath in solutionFiles.Where(p => ViewYmlPath().IsMatch(p)).Order(StringComparer.Ordinal))
+            {
+                if (DiscardIfBudgetExceeded())
+                {
+                    break;
+                }
+
+                var m = ViewYmlPath().Match(viewPath);
+                var folderT = m.Groups[1].Value;
+                var folderId = m.Groups[2].Value;
+                var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
+                try
+                {
+                    var sq = root.LoadDiffYaml(viewPath, diffBudget).Element("savedquery");
+                    if (sq is null)
+                    {
+                        unread.Add(new UnreadItem("view", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                        continue;
+                    }
+
+                    var id = StructuralReader.IdOrStem(SolutionParser.Text(sq, "savedqueryid"), folderId);
+                    views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), viewPath));
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("view", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                }
+            }
+        }
+
+        // Uncompared files strictly within solutionFiles (excluding ignored container and editor-state files).
+        var handled = new HashSet<string>(comparedPaths, StringComparer.OrdinalIgnoreCase)
+        {
+            manifestFile,
+            componentsFile,
+            publisherFile,
+        };
+        if (Find(root, dir + "/rootcomponents.yml") is { } rcFile)
+        {
+            handled.Add(rcFile);
+        }
+
+        if (Find(root, dir + "/missingdependencies.yml") is { } mdFile)
+        {
+            handled.Add(mdFile);
+        }
+
+        foreach (var p in solutionFiles.Where(p => PublisherYmlPath().IsMatch(p)))
+        {
+            handled.Add(p);
+        }
+
+        StructuralReader.AddFolderAndFileUncompared(solutionFiles.Where(p => !handled.Contains(p)), uncompared);
+    }
 }

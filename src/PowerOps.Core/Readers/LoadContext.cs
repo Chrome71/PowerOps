@@ -7,6 +7,7 @@ namespace PowerOps.Core.Readers;
 public sealed class LoadContext
 {
     private readonly Func<ReadBudget> _newBudget;
+    private readonly Func<ReadBudget> _newDiffBudget;
     private readonly List<string> _skippedLinks = [];
     private readonly Dictionary<string, YamlRoot> _roots = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -15,12 +16,23 @@ public sealed class LoadContext
     {
     }
 
-    internal LoadContext(Func<ReadBudget> newBudget) => _newBudget = newBudget;
+    internal LoadContext(Func<ReadBudget> newBudget, Func<ReadBudget>? newDiffBudget = null)
+    {
+        _newBudget = newBudget;
+        _newDiffBudget = newDiffBudget ?? (() => new ReadBudget());
+    }
+
+    /// <summary>When true, readers perform opt-in structural loading and uncompared inventory for <c>diff</c>; default false leaves them empty for zero extra read cost.</summary>
+    public bool IncludeStructure { get; init; }
 
     /// <summary>The links found inside the folders loaded so far (as forward-slash paths). They are never followed, so what they point to was not read; the commands print one note for each.</summary>
     public IReadOnlyList<string> SkippedLinks => _skippedLinks;
 
     internal ICollection<string> SkippedLinkSink => _skippedLinks;
+
+    internal ReadBudget NewBudget() => _newBudget();
+
+    internal ReadBudget NewDiffBudget() => _newDiffBudget();
 
     internal YamlRoot RootFor(string folder)
     {

@@ -8,7 +8,12 @@ public static class XmlUnpackReader
     public static Solution Read(string folder) => Read(folder, new ReadBudget());
 
     /// <param name="skippedLinks">Receives the path of each link inside the folder, which is not followed.</param>
-    internal static Solution Read(string folder, ReadBudget budget, ICollection<string>? skippedLinks = null)
+    internal static Solution Read(
+        string folder,
+        ReadBudget budget,
+        ICollection<string>? skippedLinks = null,
+        bool includeStructure = false,
+        ReadBudget? diffBudget = null)
     {
         var root = Path.GetFullPath(folder);
         if (!Directory.Exists(root))
@@ -20,6 +25,7 @@ public static class XmlUnpackReader
         var links = new List<string>();
         var paths = SolutionDiscovery.ListFiles(root, folder, budget, links);
         links.ForEach(l => skippedLinks?.Add(SolutionDiscovery.ForwardSlashes(Path.Combine(folder, l))));
+        var db = includeStructure ? diffBudget ?? new ReadBudget() : null;
 
         return SolutionParser.Parse(new SolutionFiles(
             paths,
@@ -27,6 +33,9 @@ public static class XmlUnpackReader
             "Other/Solution.xml",
             "Other/Customizations.xml",
             budget,
-            p => File.OpenRead(Path.Combine(root, p))));
+            p => File.OpenRead(Path.Combine(root, p)),
+            includeStructure,
+            db,
+            db is null ? null : p => SolutionParser.ReadCapped(File.OpenRead(Path.Combine(root, p)), p, db)));
     }
 }

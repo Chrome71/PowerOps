@@ -11,9 +11,10 @@ public static class SolutionLoader
         try
         {
             context ??= new LoadContext();
-            return Directory.Exists(path) ? XmlUnpackReader.Read(path, new ReadBudget(), context.SkippedLinkSink)
-                : YamlReader.IsSolutionYml(path) ? YamlReader.Read(path, context.RootFor(YamlReader.RootFolder(path)), context.SkippedLinkSink)
-                : path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? ZipReader.Read(path)
+            var diffBudget = context.IncludeStructure ? context.NewDiffBudget() : null;
+            return Directory.Exists(path) ? XmlUnpackReader.Read(path, context.NewBudget(), context.SkippedLinkSink, context.IncludeStructure, diffBudget)
+                : YamlReader.IsSolutionYml(path) ? YamlReader.Read(path, context.RootFor(YamlReader.RootFolder(path)), context.SkippedLinkSink, context.IncludeStructure, diffBudget)
+                : path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? ZipReader.Read(path, context.NewBudget(), context.IncludeStructure, diffBudget)
                 : throw new InvalidDataException($"{path}: not a solution folder or zip.");
         }
         catch (InvalidDataException e) when (e.Message.StartsWith(path, StringComparison.Ordinal))

@@ -76,4 +76,26 @@ internal sealed class YamlRoot
             throw new InvalidDataException($"{path}: {e.Message}", e);
         }
     }
+
+    /// <summary>
+    /// Reads and parses a diff-only YAML file against <paramref name="diffBudget"/> without mutating the shared <see cref="Budget"/> caches.
+    /// Reuses <c>_parsed</c> at zero extra charge when an ordinary read has already parsed <paramref name="path"/>.
+    /// </summary>
+    public XElement LoadDiffYaml(string path, ReadBudget diffBudget)
+    {
+        if (_parsed.TryGetValue(path, out var parsed))
+        {
+            return parsed;
+        }
+
+        var text = SolutionParser.ReadCapped(File.OpenRead(System.IO.Path.Combine(Folder, path)), path, diffBudget);
+        try
+        {
+            return YamlXml.Convert(text, n => diffBudget.CountNode(path, n));
+        }
+        catch (InvalidDataException e) when (!e.Message.StartsWith(path + ": ", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"{path}: {e.Message}", e);
+        }
+    }
 }

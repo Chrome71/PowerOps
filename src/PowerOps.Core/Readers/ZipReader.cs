@@ -9,20 +9,24 @@ public static class ZipReader
 {
     public static Solution Read(string zipPath) => Read(zipPath, new ReadBudget());
 
-    internal static Solution Read(string zipPath, ReadBudget budget)
+    internal static Solution Read(string zipPath, ReadBudget budget, bool includeStructure = false, ReadBudget? diffBudget = null)
     {
         ZipGuard.Check(zipPath, budget);
         using var zip = ZipFile.OpenRead(zipPath);
         var entries = Entries(zip.Entries, zipPath, budget);
+        var db = includeStructure ? diffBudget ?? new ReadBudget() : null;
 
         return SolutionParser.Parse(new SolutionFiles(
             entries.Keys,
-            p => SolutionParser.ReadCapped(OpenEntry(entries[p], p, budget.MaxFileBytes), p, budget),
+            p => SolutionParser.ReadCapped(OpenEntry(entries[p], p, budget.MaxFileBytes, budget), p, budget),
             "solution.xml",
             "customizations.xml",
             budget,
             // An .msapp is a zip, so it may be as long as one.
-            p => OpenEntry(entries[p], p, budget.MaxZipBytes)));
+            p => OpenEntry(entries[p], p, budget.MaxZipBytes, budget),
+            includeStructure,
+            db,
+            db is null ? null : p => SolutionParser.ReadCapped(OpenEntry(entries[p], p, db.MaxFileBytes, db), p, db)));
     }
 
     /// <summary>The file entries of a zip that <paramref name="keep"/> accepts (all when null), by name with `\` read as `/`.</summary>
@@ -62,10 +66,11 @@ public static class ZipReader
         && !(name.Length > 1 && name[1] == ':')
         && !name.Split('/').Contains("..");
 
-    private static Stream OpenEntry(ZipArchiveEntry entry, string name, long cap)
+    private static Stream OpenEntry(ZipArchiveEntry entry, string name, long cap, ReadBudget budget)
     {
         if (entry.Length > cap)
         {
+            budget.MarkExceeded();
             throw new InvalidDataException($"{name}: larger than {cap / (1024 * 1024)} MB.");
         }
 

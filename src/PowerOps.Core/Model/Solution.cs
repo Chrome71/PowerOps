@@ -58,6 +58,30 @@ public sealed record Solution(
 
     /// <summary>The navigation properties of the exported one-to-many relationships, in read order; empty when the solution has none (M79).</summary>
     public IReadOnlyList<NavigationProperty> NavigationProperties { get; init; } = [];
+
+    /// <summary>True when loaded with <c>LoadContext.IncludeStructure = true</c> (or constructed directly in tests); false when diff-only structural loading was skipped.</summary>
+    public bool StructureLoaded { get; init; } = true;
+
+    /// <summary>Tables read for structural diff when <see cref="StructureLoaded"/> is true; empty otherwise.</summary>
+    public IReadOnlyList<SolutionTable> Tables { get; init; } = [];
+
+    /// <summary>Relationships of `Other/Relationships/*.xml`, `customizations.xml`, or YAML `entityrelationships/`.</summary>
+    public IReadOnlyList<SolutionRelationship> Relationships { get; init; } = [];
+
+    /// <summary>Model-driven forms read for structural diff when <see cref="StructureLoaded"/> is true; empty otherwise.</summary>
+    public IReadOnlyList<SolutionForm> Forms { get; init; } = [];
+
+    /// <summary>Saved views read for structural diff when <see cref="StructureLoaded"/> is true; empty otherwise.</summary>
+    public IReadOnlyList<SolutionView> Views { get; init; } = [];
+
+    /// <summary>Canonical SHA-256 digests of YAML `&lt;name&gt;_DocumentUri/Src/*.pa.yaml` canvas source trees (excluding `*_EditorState.pa.yaml`), keyed ignoring case by `&lt;CanvasApp&gt;/&lt;Name&gt;`.</summary>
+    public IReadOnlyDictionary<string, string> CanvasSourceDigests { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Per-solution structural read failures recorded during opt-in diff loading; empty when <see cref="StructureLoaded"/> is false.</summary>
+    public IReadOnlyList<UnreadItem> Unread { get; init; } = [];
+
+    /// <summary>Per-solution uncompared elements, folders, or files recorded during opt-in diff loading; empty when <see cref="StructureLoaded"/> is false.</summary>
+    public IReadOnlyList<UncomparedItem> Uncompared { get; init; } = [];
 }
 
 /// <summary>
@@ -102,10 +126,40 @@ public sealed record AppModule(string UniqueName, IReadOnlyList<string> SiteMaps
 {
     /// <summary>The normalized ids of the roles in its `AppModuleRoleMaps` (role template ids or role ids), empty ones skipped; empty when it has no role map.</summary>
     public IReadOnlyList<string> Roles { get; init; } = [];
+
+    /// <summary>Canonical SHA-256 digest of app-module settings excluding `SiteMaps`, `Pages`, and `Roles`.</summary>
+    public string SettingsDigest { get; init; } = "";
+
+    /// <summary>Canonical SHA-256 digest covering sorted `SiteMaps`, `Pages`, `Roles`, and <see cref="SettingsDigest"/>.</summary>
+    public string Digest { get; init; } = "";
 }
 
 /// <summary>A security role: `Id` is normalized, `Name` trimmed, `Privileges` the trimmed names of its `RolePrivilege` elements in file order, null when the role has no `RolePrivileges` element. `File` is its `Roles/&lt;name&gt;.xml` or the `customizations.xml`.</summary>
-public sealed record Role(string Id, string Name, IReadOnlyList<string>? Privileges, string File);
+public sealed record Role(string Id, string Name, IReadOnlyList<string>? Privileges, string File)
+{
+    /// <summary>Ordered `(Name, Level)` pairs of `RolePrivilege` elements (preserving duplicates for diff key rejection; absent levels map to `"(none)"`).</summary>
+    public IReadOnlyList<(string Name, string Level)> PrivilegeLevels { get; init; } = [];
+
+    /// <summary>Canonical SHA-256 digest of role settings excluding `RolePrivileges` and `@name`.</summary>
+    public string SettingsDigest { get; init; } = "";
+
+    /// <summary>Canonical SHA-256 digest of role settings excluding `RolePrivileges` (retaining `@name`).</summary>
+    public string BodyDigest { get; init; } = "";
+}
+
+public sealed record SolutionTable(string Name, string File, string SettingsDigest, string? RibbonDigest, IReadOnlyList<SolutionColumn> Columns);
+
+public sealed record SolutionColumn(string LogicalName, string? Type, string? RequiredLevel, string SettingsDigest, string Digest);
+
+public sealed record SolutionRelationship(string Name, string? Type, string? Referencing, string? Referenced, string SettingsDigest, string Digest, string File);
+
+public sealed record SolutionForm(string Id, string Table, string Kind, string Digest, string File);
+
+public sealed record SolutionView(string Id, string Table, string? Name, string Digest, string File);
+
+public sealed record UnreadItem(string Kind, string Key, string Reason);
+
+public sealed record UncomparedItem(string Kind, string Source, int Count);
 
 /// <summary>A site map: `Pages` are the `Page` targets of its `SubArea`s, `GenPageIds` the normalized `GenPageId` targets (generative pages).</summary>
 public sealed record SiteMap(string UniqueName, IReadOnlyList<string> Pages, IReadOnlyList<string> GenPageIds, string File);

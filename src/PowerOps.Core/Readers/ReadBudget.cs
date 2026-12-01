@@ -12,6 +12,8 @@ internal sealed class ReadBudget(
     private long _remaining = maxTotalBytes;
     private long _nodesLeft = maxNodes;
 
+    public bool Exceeded { get; private set; }
+
     public long MaxFileBytes { get; } = maxFileBytes;
 
     public long MaxTotalBytes { get; } = maxTotalBytes;
@@ -24,11 +26,14 @@ internal sealed class ReadBudget(
 
     public long MaxZipBytes { get; } = maxZipBytes;
 
+    internal void MarkExceeded() => Exceeded = true;
+
     /// <summary>Counts <paramref name="count"/> XML nodes (an element's attributes count as one each) against the solution's budget.</summary>
     public void CountNode(string name, int count = 1)
     {
         if ((_nodesLeft -= count) < 0)
         {
+            MarkExceeded();
             throw new InvalidDataException($"{name}: solution has more than {MaxNodes} XML nodes.");
         }
     }
@@ -41,6 +46,7 @@ internal sealed class ReadBudget(
         {
             if (++count > MaxFiles)
             {
+                MarkExceeded();
                 throw new InvalidDataException($"{folder}: more than {MaxFiles} files.");
             }
 
@@ -53,6 +59,7 @@ internal sealed class ReadBudget(
         _remaining -= bytes;
         if (_remaining < 0)
         {
+            MarkExceeded();
             throw new InvalidDataException($"{name}: solution is larger than {MaxTotalBytes / (1024 * 1024)} MB when read.");
         }
     }

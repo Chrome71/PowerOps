@@ -15,7 +15,10 @@ internal sealed record SolutionFiles(
     string ManifestFile,
     string CustomizationsFile,
     ReadBudget Budget,
-    Func<string, Stream>? OpenRead = null);
+    Func<string, Stream>? OpenRead = null,
+    bool IncludeStructure = false,
+    ReadBudget? DiffBudget = null,
+    Func<string, string>? ReadDiffText = null);
 
 /// <summary>Parses the files of an unpacked or exported solution; folder and zip differ only in <see cref="SolutionFiles"/>.</summary>
 internal static partial class SolutionParser
@@ -39,6 +42,7 @@ internal static partial class SolutionParser
         {
             if (buffer.Length + n > limit)
             {
+                budget.MarkExceeded();
                 throw new InvalidDataException($"{name}: larger than {limit / (1024 * 1024)} MB.");
             }
 
@@ -71,6 +75,8 @@ internal static partial class SolutionParser
             throw new InvalidDataException($"{files.ManifestFile} not found.");
         }
 
+        var comparedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         var manifest = LoadXml(files, manifestPath).Element("SolutionManifest")
             ?? throw new InvalidDataException($"{manifestPath}: missing SolutionManifest element.");
         var publisher = manifest.Element("Publisher");
@@ -83,17 +89,30 @@ internal static partial class SolutionParser
         foreach (var p in paths.Values.Where(p => p.StartsWith("Workflows/", StringComparison.OrdinalIgnoreCase)
             && p.EndsWith(".data.xml", StringComparison.OrdinalIgnoreCase)))
         {
-            workflows.Add(ReadWorkflow(files, paths, LoadXml(files, p), p));
+            comparedPaths.Add(p);
+            var wf = ReadWorkflow(files, paths, LoadXml(files, p), p);
+            if (paths.TryGetValue(wf.File, out var actualJson))
+            {
+                comparedPaths.Add(actualJson);
+            }
+
+            workflows.Add(wf);
         }
 
         foreach (var w in customizations?.Element("Workflows")?.Elements("Workflow") ?? [])
         {
-            workflows.Add(ReadWorkflow(files, paths, w, customizationsPath!));
+            var wf = ReadWorkflow(files, paths, w, customizationsPath!);
+            if (paths.TryGetValue(wf.File, out var actualJson))
+            {
+                comparedPaths.Add(actualJson);
+            }
+
+            workflows.Add(wf);
         }
 
         var canvasMeta = paths.Values
             .Where(p => CanvasMetaPath().IsMatch(p))
-            .Select(p => CheckedMeta(files, p))
+            .Select(p => { comparedPaths.Add(p); return CheckedMeta(files, p); })
             .Concat((customizations?.Element("CanvasApps")?.Elements("CanvasApp") ?? []).Select(e => (Text: e.ToString(SaveOptions.DisableFormatting), Element: (XElement?)e, File: customizationsPath!)))
             .ToList();
         var (canvasFormulas, canvasWithoutSource, canvasWithoutPackage) = ReadMsapps(files, paths, canvasMeta.Select(m => m.Element));
@@ -104,12 +123,21 @@ internal static partial class SolutionParser
                 .OfType<string>()
                 .ToList()
             : [];
+        if (agentPath is not null)
+        {
+            comparedPaths.Add(agentPath);
+        }
 
         var canvasApps = canvasMeta
             .Where(m => m.Element is { Name.LocalName: "CanvasApp" })
             .Select(m => ReadCanvasApp(m.Element!, m.File))
             .OfType<CanvasAppMeta>()
             .ToList();
+
+        foreach (var p in paths.Values.Where(p => AppModulePath().IsMatch(p)))
+        {
+            comparedPaths.Add(p);
+        }
 
         var appModules = FolderFiles(paths.Values, AppModulePath())
             .Select(p => ReadAppModule(LoadRoot(files, p, "AppModule"), p))
@@ -118,7 +146,7 @@ internal static partial class SolutionParser
         var roles = paths.Values
             .Where(p => RolePath().IsMatch(p))
             .Order(StringComparer.Ordinal)
-            .Select(p => ReadRole(LoadRoot(files, p, "Role"), p))
+            .Select(p => { comparedPaths.Add(p); return ReadRole(LoadRoot(files, p, "Role"), p); })
             .Concat((customizations?.Element("Roles")?.Elements("Role") ?? []).Select(e => ReadRole(e, customizationsPath!)))
             .DistinctBy(r => r.Id) // a role once, from the first file that holds it (`X.xml` before `X_managed.xml`, then customizations.xml)
             .ToList();
@@ -132,16 +160,63 @@ internal static partial class SolutionParser
             .Select(p => ReadPowerPageComponent(LoadXml(files, p), p))
             .ToList();
 
+        var entityXmlCache = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         // Table files are read only when an agent tool names a literal entity set (M74) or a relationship has a role (M79), and then once.
-        var entitySets = new Lazy<Dictionary<string, string>>(() => ReadEntitySets(files, paths, customizations));
+        var entitySets = new Lazy<Dictionary<string, string>>(() => ReadEntitySets(files, paths, customizations, entityXmlCache));
         var entitySet = EntitySetOfTable(entitySets);
-        var navigationProperties = paths.Values
-            .Where(p => RelationshipPath().IsMatch(p))
-            .Order(StringComparer.Ordinal)
-            .SelectMany(p => LoadXml(files, p).Elements("EntityRelationship"))
-            .Concat(customizations?.Element("EntityRelationships")?.Elements("EntityRelationship") ?? [])
-            .SelectMany(r => NavigationProperties(r, entitySet))
-            .ToList();
+        var relationships = new List<SolutionRelationship>();
+        var navigationProperties = new List<NavigationProperty>();
+        foreach (var p in paths.Values.Where(p => RelationshipPath().IsMatch(p)).Order(StringComparer.Ordinal))
+        {
+            comparedPaths.Add(p);
+            foreach (var r in LoadXml(files, p).Elements("EntityRelationship"))
+            {
+                relationships.Add(StructuralReader.ReadRelationship(r, p));
+                navigationProperties.AddRange(NavigationProperties(r, entitySet));
+            }
+        }
+
+        foreach (var r in customizations?.Element("EntityRelationships")?.Elements("EntityRelationship") ?? [])
+        {
+            relationships.Add(StructuralReader.ReadRelationship(r, customizationsPath!));
+            navigationProperties.AddRange(NavigationProperties(r, entitySet));
+        }
+
+        var environmentVariables = new List<EnvironmentVariable>();
+        foreach (var p in paths.Values.Where(p => EnvVarDefinitionPath().IsMatch(p)))
+        {
+            comparedPaths.Add(p);
+            var env = ReadEnvironmentVariable(files, paths, p);
+            if (env.ValuesFile is not null)
+            {
+                comparedPaths.Add(env.ValuesFile);
+            }
+
+            environmentVariables.Add(env);
+        }
+
+        var agents = ReadAgents(files, paths, entitySets, comparedPaths);
+
+        var tables = new List<SolutionTable>();
+        var forms = new List<SolutionForm>();
+        var views = new List<SolutionView>();
+        var unread = new List<UnreadItem>();
+        var uncompared = new List<UncomparedItem>();
+        if (files.IncludeStructure)
+        {
+            ReadStructureAndUncompared(
+                files,
+                paths,
+                customizations,
+                customizationsPath,
+                entityXmlCache,
+                comparedPaths,
+                tables,
+                forms,
+                views,
+                unread,
+                uncompared);
+        }
 
         return new Solution(
             UniqueName: Text(manifest, "UniqueName") ?? "",
@@ -155,10 +230,7 @@ internal static partial class SolutionParser
             ConnectionReferences: (customizations?.Element("connectionreferences")?.Elements("connectionreference") ?? [])
                 .Select(e => ReadConnectionReference(e, customizationsPath!))
                 .ToList(),
-            EnvironmentVariables: paths.Values
-                .Where(p => EnvVarDefinitionPath().IsMatch(p))
-                .Select(p => ReadEnvironmentVariable(files, paths, p))
-                .ToList(),
+            EnvironmentVariables: environmentVariables,
             Workflows: workflows,
             CanvasAppTexts: canvasMeta.Select(m => m.Text).ToList(),
             ManifestFile: manifestPath,
@@ -171,9 +243,16 @@ internal static partial class SolutionParser
             AppModules = appModules,
             SiteMaps = siteMaps,
             CanvasApps = canvasApps,
-            Agents = ReadAgents(files, paths, entitySets),
+            Agents = agents,
             Roles = roles,
             NavigationProperties = navigationProperties,
+            StructureLoaded = files.IncludeStructure,
+            Tables = tables,
+            Relationships = relationships,
+            Forms = forms,
+            Views = views,
+            Unread = unread,
+            Uncompared = uncompared,
         };
     }
 
@@ -218,12 +297,13 @@ internal static partial class SolutionParser
     /// Only a type-15 (Custom GPT) and a type-9 (Topic (V2)) component of a read agent has its `data` read, and a type-9 `data` only when its text holds `TaskDialog` or its first column-0 `kind:` line is `McpTool` or `IQCapability`, so topics add no refusals.
     /// An agent with no Custom GPT component takes its instructions from `configuration.json` (M51 plan, Data rows 1 to 4).
     /// </summary>
-    private static List<Agent> ReadAgents(SolutionFiles files, Dictionary<string, string> paths, Lazy<Dictionary<string, string>> tables)
+    private static List<Agent> ReadAgents(SolutionFiles files, Dictionary<string, string> paths, Lazy<Dictionary<string, string>> tables, HashSet<string>? comparedPaths = null)
     {
         var agents = new List<AgentParts>();
         var byName = new Dictionary<string, AgentParts>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in paths.Values.Where(p => BotPath().IsMatch(p)).Order(StringComparer.Ordinal))
         {
+            comparedPaths?.Add(path);
             var folder = BotPath().Match(path).Groups[1].Value;
             var bot = LoadRoot(files, path, "bot");
             var agent = new AgentParts(
@@ -232,6 +312,11 @@ internal static partial class SolutionParser
                 int.TryParse(Text(bot, "authenticationmode"), out var mode) ? mode : null,
                 paths.TryGetValue($"bots/{folder}/configuration.json", out var config) ? ReadAgentConfiguration(files.ReadText(config), config) : null,
                 config);
+            if (config is not null)
+            {
+                comparedPaths?.Add(config);
+            }
+
             agents.Add(agent);
             byName.TryAdd(agent.Name, agent);
         }
@@ -240,6 +325,15 @@ internal static partial class SolutionParser
         {
             var folder = BotComponentPath().Match(path).Groups[1].Value;
             var component = LoadRoot(files, path, "botcomponent");
+            if (component.Element("parentbotid") is { } parentEl && Text(parentEl, "schemaname") is { } owner && byName.ContainsKey(owner))
+            {
+                comparedPaths?.Add(path);
+                if (paths.TryGetValue($"botcomponents/{folder}/data", out var ownedData))
+                {
+                    comparedPaths?.Add(ownedData);
+                }
+            }
+
             if (!int.TryParse(Text(component, "componenttype"), out var type) || type is not (9 or 15)
                 || component.Element("parentbotid") is not { } parentElement || Text(parentElement, "schemaname") is not { } parent || !byName.TryGetValue(parent, out var agent)
                 || !paths.TryGetValue($"botcomponents/{folder}/data", out var data))
@@ -354,8 +448,18 @@ internal static partial class SolutionParser
     }
 
     // Each `Entities/<table>/Entity.xml` in ordinal path order, then the customizations file's `Entities/Entity`.
-    private static Dictionary<string, string> ReadEntitySets(SolutionFiles files, Dictionary<string, string> paths, XElement? customizations) =>
-        EntitySets(paths.Values.Where(p => EntityPath().IsMatch(p)).Order(StringComparer.Ordinal).Select(p => LoadXml(files, p))
+    private static Dictionary<string, string> ReadEntitySets(
+        SolutionFiles files,
+        Dictionary<string, string> paths,
+        XElement? customizations,
+        Dictionary<string, XElement>? cache = null) =>
+        EntitySets(paths.Values.Where(p => EntityPath().IsMatch(p)).Order(StringComparer.Ordinal)
+                .Select(p =>
+                {
+                    var doc = LoadXml(files, p);
+                    cache?.TryAdd(p, doc);
+                    return doc;
+                })
             .Concat(customizations?.Element("Entities")?.Elements("Entity") ?? []));
 
     /// <summary>Entity set name to table name, ignoring case, from <c>Entity</c> elements; the first table to claim a set wins.</summary>
@@ -526,22 +630,40 @@ internal static partial class SolutionParser
     private static List<string> Trimmed(IEnumerable<string?>? values) =>
         (values ?? []).Select(v => v?.Trim()).Where(v => !string.IsNullOrEmpty(v)).ToList()!;
 
-    private static AppModule ReadAppModule(XElement e, string file) => new(
-        Text(e, "UniqueName") ?? throw new InvalidDataException($"{file}: missing UniqueName element."),
-        Trimmed(e.Element("AppModuleComponents")?.Elements("AppModuleComponent")
-            .Where(c => ((string?)c.Attribute("type"))?.Trim() == "62")
-            .Select(c => (string?)c.Attribute("schemaName"))),
-        Trimmed(e.Element("appelements")?.Elements("appelement").Select(a => a.Element("canvasappid")?.Element("name")?.Value)),
-        file)
+    private static AppModule ReadAppModule(XElement e, string file)
     {
-        Roles = (e.Element("AppModuleRoleMaps")?.Elements("Role") ?? []).Select(r => NormalizeId((string?)r.Attribute("id"))).OfType<string>().ToList(),
-    };
+        var siteMaps = Trimmed(e.Element("AppModuleComponents")?.Elements("AppModuleComponent")
+            .Where(c => ((string?)c.Attribute("type"))?.Trim() == "62")
+            .Select(c => (string?)c.Attribute("schemaName")));
+        var pages = Trimmed(e.Element("appelements")?.Elements("appelement").Select(a => a.Element("canvasappid")?.Element("name")?.Value));
+        var roles = (e.Element("AppModuleRoleMaps")?.Elements("Role") ?? []).Select(r => NormalizeId((string?)r.Attribute("id"))).OfType<string>().ToList();
+        var (settingsDigest, digest) = CanonicalXml.AppModuleDigests(e, siteMaps, pages, roles);
+        return new(
+            Text(e, "UniqueName") ?? throw new InvalidDataException($"{file}: missing UniqueName element."),
+            siteMaps,
+            pages,
+            file)
+        {
+            Roles = roles,
+            SettingsDigest = settingsDigest,
+            Digest = digest,
+        };
+    }
 
-    private static Role ReadRole(XElement e, string file) => new(
-        NormalizeId((string?)e.Attribute("id")) ?? throw new InvalidDataException($"{file}: missing id attribute."),
-        Opt(((string?)e.Attribute("name"))?.Trim()) ?? throw new InvalidDataException($"{file}: missing name attribute."),
-        e.Element("RolePrivileges") is { } privileges ? Trimmed(privileges.Elements("RolePrivilege").Select(p => (string?)p.Attribute("name"))) : null,
-        file);
+    private static Role ReadRole(XElement e, string file)
+    {
+        var (settingsDigest, bodyDigest) = CanonicalXml.RoleDigests(e);
+        return new(
+            NormalizeId((string?)e.Attribute("id")) ?? throw new InvalidDataException($"{file}: missing id attribute."),
+            Opt(((string?)e.Attribute("name"))?.Trim()) ?? throw new InvalidDataException($"{file}: missing name attribute."),
+            e.Element("RolePrivileges") is { } privileges ? Trimmed(privileges.Elements("RolePrivilege").Select(p => (string?)p.Attribute("name"))) : null,
+            file)
+        {
+            PrivilegeLevels = StructuralReader.ReadRolePrivilegeLevels(e),
+            SettingsDigest = settingsDigest,
+            BodyDigest = bodyDigest,
+        };
+    }
 
     // The platform types a SubArea as GenPageId, then Entity, then Page (decisions Q4); names are exact, as XML is case-sensitive.
     private static SiteMap ReadSiteMap(XElement e, string file)
@@ -1029,4 +1151,352 @@ internal static partial class SolutionParser
 
     [GeneratedRegex(@"^botcomponents/([^/]+)/botcomponent\.xml$", RegexOptions.IgnoreCase)]
     private static partial Regex BotComponentPath();
+
+    [GeneratedRegex(@"^Entities/([^/]+)/RibbonDiff\.xml$", RegexOptions.IgnoreCase)]
+    private static partial Regex RibbonPath();
+
+    [GeneratedRegex(@"^Entities/([^/]+)/FormXml/([^/]+)/([^/]+?)(_managed)?\.xml$", RegexOptions.IgnoreCase)]
+    private static partial Regex FormXmlPath();
+
+    [GeneratedRegex(@"^Entities/([^/]+)/SavedQueries/([^/]+?)(_managed)?\.xml$", RegexOptions.IgnoreCase)]
+    private static partial Regex SavedQueryPath();
+
+    [GeneratedRegex(@"^Other/([^/]+\.xml)$", RegexOptions.IgnoreCase)]
+    private static partial Regex OtherXmlPath();
+
+    private static void ReadStructureAndUncompared(
+        SolutionFiles files,
+        Dictionary<string, string> paths,
+        XElement? customizations,
+        string? customizationsPath,
+        Dictionary<string, XElement> entityXmlCache,
+        HashSet<string> comparedPaths,
+        List<SolutionTable> tables,
+        List<SolutionForm> forms,
+        List<SolutionView> views,
+        List<UnreadItem> unread,
+        List<UncomparedItem> uncompared)
+    {
+        var diffBudget = files.DiffBudget ?? new ReadBudget();
+        var readDiff = files.ReadDiffText ?? files.ReadText;
+        var tableNamesByFolder = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        bool DiscardIfBudgetExceeded()
+        {
+            if (!diffBudget.Exceeded)
+            {
+                return false;
+            }
+
+            tables.Clear();
+            forms.Clear();
+            views.Clear();
+            unread.Clear();
+            unread.Add(new UnreadItem("structure", "readBudget", "read-budget"));
+            return true;
+        }
+
+        XElement LoadDiffRoot(string path, string? expectedRoot = null)
+        {
+            try
+            {
+                var doc = ParseXml(readDiff(path), path, diffBudget, ignoreWhitespace: true);
+                var root = doc.Root ?? throw new InvalidDataException($"{path}: missing root element.");
+                if (expectedRoot is not null && root.Name.LocalName != expectedRoot)
+                {
+                    throw new InvalidDataException($"{path}: the root element is '{root.Name.LocalName}', not '{expectedRoot}'.");
+                }
+
+                return root;
+            }
+            catch (XmlException e)
+            {
+                throw new InvalidDataException($"{path}: {e.Message}", e);
+            }
+        }
+
+        // Mark all structural files in comparedPaths upfront so an unread file is never also emitted in uncompared.
+        foreach (var p in paths.Values)
+        {
+            if (EntityPath().IsMatch(p) || RibbonPath().IsMatch(p) || FormXmlPath().IsMatch(p) || SavedQueryPath().IsMatch(p))
+            {
+                comparedPaths.Add(p);
+            }
+        }
+
+        // Unpacked Entity.xml + paired RibbonDiff.xml
+        foreach (var p in paths.Values.Where(p => EntityPath().IsMatch(p)).Order(StringComparer.Ordinal))
+        {
+            if (DiscardIfBudgetExceeded())
+            {
+                break;
+            }
+
+            var folderT = p.Split('/')[1];
+            XElement? entityEl = null;
+            if (!entityXmlCache.TryGetValue(p, out entityEl))
+            {
+                try
+                {
+                    entityEl = LoadDiffRoot(p, "Entity");
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("table", folderT, "unreadable-xml"));
+                }
+            }
+            else if (entityEl.Name.LocalName != "Entity")
+            {
+                unread.Add(new UnreadItem("table", folderT, "unreadable-xml"));
+                entityEl = null;
+            }
+
+            var tableName = entityEl is null
+                ? folderT
+                : Opt((string?)entityEl.Element("EntityInfo")?.Element("entity")?.Attribute("Name"))
+                    ?? Opt(entityEl.Element("Name")?.Value)
+                    ?? folderT;
+            tableNamesByFolder[folderT] = tableName;
+
+            string? ribbonDigest = null;
+            if (!diffBudget.Exceeded && paths.TryGetValue($"Entities/{folderT}/RibbonDiff.xml", out var ribbonPath))
+            {
+                try
+                {
+                    var ribRoot = LoadDiffRoot(ribbonPath, "RibbonDiffXml");
+                    ribbonDigest = CanonicalXml.Sha256(CanonicalXml.CanonicalText(ribRoot));
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("ribbon", tableName, "unreadable-xml"));
+                }
+            }
+
+            if (entityEl is null)
+            {
+                continue;
+            }
+
+            var infoEntity = entityEl.Element("EntityInfo")?.Element("entity");
+            if (infoEntity is null)
+            {
+                unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+                continue;
+            }
+
+            var columns = (infoEntity.Element("attributes")?.Elements("attribute") ?? [])
+                .Select(StructuralReader.ReadColumn)
+                .ToList();
+            tables.Add(new SolutionTable(tableName, p, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, columns));
+        }
+
+        // Inline Entities/Entity (export zip)
+        foreach (var entityEl in customizations?.Element("Entities")?.Elements("Entity") ?? [])
+        {
+            var infoEntity = entityEl.Element("EntityInfo")?.Element("entity");
+            var tableName = Opt((string?)infoEntity?.Attribute("Name")) ?? Opt(entityEl.Element("Name")?.Value) ?? "unknown";
+            if (infoEntity is null)
+            {
+                unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+            }
+            else
+            {
+                var columns = (infoEntity.Element("attributes")?.Elements("attribute") ?? [])
+                    .Select(StructuralReader.ReadColumn)
+                    .ToList();
+                var ribbonDigest = entityEl.Element("RibbonDiffXml") is { HasElements: true } rib
+                    ? CanonicalXml.Sha256(CanonicalXml.CanonicalText(rib))
+                    : null;
+                tables.Add(new SolutionTable(tableName, customizationsPath!, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, columns));
+            }
+
+            foreach (var formsEl in entityEl.Element("FormXml")?.Elements("forms") ?? [])
+            {
+                var kind = Opt((string?)formsEl.Attribute("type")) ?? "unknown";
+                foreach (var sf in formsEl.Elements("systemform"))
+                {
+                    if (NormalizeId(Text(sf, "formid")) is not { } id)
+                    {
+                        unread.Add(new UnreadItem("form", $"{tableName}/{kind}", "unreadable-xml"));
+                    }
+                    else
+                    {
+                        forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), customizationsPath!));
+                    }
+                }
+            }
+
+            foreach (var sq in entityEl.Element("SavedQueries")?.Elements("savedqueries").SelectMany(s => s.Elements("savedquery")) ?? [])
+            {
+                if (NormalizeId(Text(sq, "savedqueryid")) is not { } id)
+                {
+                    unread.Add(new UnreadItem("view", tableName, "unreadable-xml"));
+                }
+                else
+                {
+                    views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), customizationsPath!));
+                }
+            }
+        }
+
+        // Standalone RibbonDiff.xml without an Entity.xml
+        foreach (var p in paths.Values.Where(p => RibbonPath().IsMatch(p)).Order(StringComparer.Ordinal))
+        {
+            if (DiscardIfBudgetExceeded())
+            {
+                break;
+            }
+
+            var folderT = RibbonPath().Match(p).Groups[1].Value;
+            if (paths.ContainsKey($"Entities/{folderT}/Entity.xml"))
+            {
+                continue;
+            }
+
+            try
+            {
+                _ = LoadDiffRoot(p, "RibbonDiffXml");
+            }
+            catch (InvalidDataException)
+            {
+                if (DiscardIfBudgetExceeded())
+                {
+                    break;
+                }
+
+                unread.Add(new UnreadItem("ribbon", tableNamesByFolder.GetValueOrDefault(folderT, folderT), "unreadable-xml"));
+            }
+        }
+
+        // Unpacked FormXml (prefer unmanaged before _managed per (table, kind, stem))
+        if (!diffBudget.Exceeded)
+        {
+            var formFiles = paths.Values
+                .Select(p => (Path: p, Match: FormXmlPath().Match(p)))
+                .Where(x => x.Match.Success)
+                .GroupBy(x => $"{x.Match.Groups[1].Value}/{x.Match.Groups[2].Value}/{x.Match.Groups[3].Value}", StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderBy(x => x.Match.Groups[4].Success).ThenBy(x => x.Path, StringComparer.Ordinal).First())
+                .OrderBy(x => x.Path, StringComparer.Ordinal);
+            foreach (var item in formFiles)
+            {
+                if (DiscardIfBudgetExceeded())
+                {
+                    break;
+                }
+
+                var folderT = item.Match.Groups[1].Value;
+                var kind = item.Match.Groups[2].Value;
+                var fileStem = item.Match.Groups[3].Value;
+                var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
+                try
+                {
+                    var root = LoadDiffRoot(item.Path, "forms");
+                    foreach (var sf in root.Elements("systemform"))
+                    {
+                        var id = StructuralReader.IdOrStem(Text(sf, "formid"), fileStem);
+                        forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), item.Path));
+                    }
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("form", StructuralReader.IdOrStem(null, fileStem), "unreadable-xml"));
+                }
+            }
+        }
+
+        // Unpacked SavedQueries (prefer unmanaged before _managed per (table, stem))
+        if (!diffBudget.Exceeded)
+        {
+            var viewFiles = paths.Values
+                .Select(p => (Path: p, Match: SavedQueryPath().Match(p)))
+                .Where(x => x.Match.Success)
+                .GroupBy(x => $"{x.Match.Groups[1].Value}/{x.Match.Groups[2].Value}", StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderBy(x => x.Match.Groups[3].Success).ThenBy(x => x.Path, StringComparer.Ordinal).First())
+                .OrderBy(x => x.Path, StringComparer.Ordinal);
+            foreach (var item in viewFiles)
+            {
+                if (DiscardIfBudgetExceeded())
+                {
+                    break;
+                }
+
+                var folderT = item.Match.Groups[1].Value;
+                var fileStem = item.Match.Groups[2].Value;
+                var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
+                try
+                {
+                    var root = LoadDiffRoot(item.Path, "savedqueries");
+                    foreach (var sq in root.Elements("savedquery"))
+                    {
+                        var id = StructuralReader.IdOrStem(Text(sq, "savedqueryid"), fileStem);
+                        views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), item.Path));
+                    }
+                }
+                catch (InvalidDataException)
+                {
+                    if (DiscardIfBudgetExceeded())
+                    {
+                        break;
+                    }
+
+                    unread.Add(new UnreadItem("view", StructuralReader.IdOrStem(null, fileStem), "unreadable-xml"));
+                }
+            }
+        }
+
+        // Uncompared customizations elements + unpacked Other/<Name>.xml normalization + remaining folders/files.
+        StructuralReader.AddCustomizationsUncompared(customizations, uncompared);
+
+        var handled = new HashSet<string>(comparedPaths, StringComparer.OrdinalIgnoreCase)
+        {
+            "solution.xml",
+            "Other/Solution.xml",
+            "customizations.xml",
+            "Other/Customizations.xml",
+            "[Content_Types].xml",
+            "Other/Relationships.xml",
+        };
+
+        foreach (var p in paths.Values.Where(p => OtherXmlPath().IsMatch(p) && !handled.Contains(p)).Order(StringComparer.Ordinal))
+        {
+            handled.Add(p);
+            if (diffBudget.Exceeded)
+            {
+                uncompared.Add(new UncomparedItem("file", p, 1));
+                continue;
+            }
+
+            try
+            {
+                var docRoot = LoadDiffRoot(p);
+                var count = docRoot.Elements().Count();
+                if (count >= 1)
+                {
+                    uncompared.Add(new UncomparedItem("customizationsElement", docRoot.Name.LocalName, count));
+                }
+            }
+            catch (InvalidDataException)
+            {
+                _ = DiscardIfBudgetExceeded();
+                uncompared.Add(new UncomparedItem("file", p, 1));
+            }
+        }
+
+        StructuralReader.AddFolderAndFileUncompared(paths.Values.Where(p => !handled.Contains(p)), uncompared);
+    }
 }
