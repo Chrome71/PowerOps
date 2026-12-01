@@ -20,7 +20,8 @@ PowerOpsSeed 1.0.0.0 → PowerOpsSeed 1.0.1.0
   added connectionReference pops_SeedTeams [risk: connection-reference]
   added environmentVariable pops_SupervisorChannel [risk: environment-variable]
   added workflow Announce reassigned work item (00000000-0000-0000-0000-000000000f31)
-5 changes (4 added, 0 removed, 1 changed)
+  added column pops_WorkItem.pops_assignee
+6 changes (5 added, 0 removed, 1 changed)
 exit code: 1
 
 $ powerops settings validate solution/current --settings settings.json

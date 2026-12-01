@@ -22,7 +22,8 @@ PowerOpsSeed 1.0.0.0 → PowerOpsSeed 1.1.0.0
   added environmentVariable pops_OnCallBoardUrl [risk: environment-variable]
   added workflow Escalate stale work items (00000000-0000-0000-0000-000000000f11)
   added workflow Log new work item (00000000-0000-0000-0000-000000000f12)
-8 changes (7 added, 0 removed, 1 changed)
+  added role Work Item Supervisor (00000000-0000-0000-0000-000000000a11)
+9 changes (8 added, 0 removed, 1 changed)
 exit code: 1
 
 $ powerops settings validate solution/current --settings settings.json

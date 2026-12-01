@@ -322,7 +322,7 @@ public class DeployReviewsTests : IDisposable
 
         var zip = Path.Combine(_zips.Path, name + ".zip");
         SolutionZip.Create(dir, zip);
-        return new DeployZip(name + ".zip", DeployPlan.Sha256Hex(File.ReadAllBytes(zip)), SolutionLoader.Load(zip), null, null, null);
+        return new DeployZip(name + ".zip", DeployPlan.Sha256Hex(File.ReadAllBytes(zip)), SolutionLoader.Load(zip, new LoadContext { IncludeStructure = true }), null, null, null);
     }
 
     private static PlanReviews Both(string plan, string hash, string input = "solutions/seed", string state = "ready") =>
@@ -429,7 +429,7 @@ public class DeployReviewsTests : IDisposable
         var zip = SeedZip();
         var loads = 0;
 
-        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", zip.Sha256)], [zip], p => { loads++; return SolutionLoader.Load(p); });
+        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", zip.Sha256)], [zip], p => { loads++; return SolutionLoader.Load(p, new LoadContext { IncludeStructure = true }); });
 
         Assert.Empty(evidence.GetValueOrDefault(zip.File) ?? []);
         Assert.Equal(0, loads);
@@ -442,7 +442,7 @@ public class DeployReviewsTests : IDisposable
         var (one, two) = (SeedZip("One"), SeedZip("Two", extraFlow: true));
         var loads = 0;
 
-        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", digest), Both("b", digest), Both("c", digest)], [one, two], p => { loads++; return SolutionLoader.Load(p); });
+        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", digest), Both("b", digest), Both("c", digest)], [one, two], p => { loads++; return SolutionLoader.Load(p, new LoadContext { IncludeStructure = true }); });
 
         Assert.Equal(1, loads);
         Assert.Equal([Note("docs/plans/a, docs/plans/b, docs/plans/c", 0)], evidence[one.File]);

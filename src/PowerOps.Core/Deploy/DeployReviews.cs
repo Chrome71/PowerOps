@@ -73,7 +73,7 @@ public static class DeployReviews
 
     /// <summary>For each zip that no report records (<see cref="Recorded"/> false), keyed by its file name, the notes on the ready reviews of a solution with its unique name: one per input whose digest is still the reviewed one, with what <c>diff</c> finds between it and the zip, or one line counting the reviews whose input changed since. An input that is missing, passes through a link, leaves <paramref name="root"/> or can't be read gives no note. No sentence holds a full path.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Evidence(string root, IReadOnlyList<PlanReviews> plans, IReadOnlyList<DeployZip> zips) =>
-        Evidence(root, plans, zips, path => SolutionLoader.Load(path));
+        Evidence(root, plans, zips, path => SolutionLoader.Load(path, new LoadContext { IncludeStructure = true }));
 
     internal static IReadOnlyDictionary<string, IReadOnlyList<string>> Evidence(string root, IReadOnlyList<PlanReviews> plans, IReadOnlyList<DeployZip> zips, Func<string, Solution> load)
     {

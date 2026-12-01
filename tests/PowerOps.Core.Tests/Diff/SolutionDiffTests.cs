@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using PowerOps.Core.Diff;
 using PowerOps.Core.Model;
 using PowerOps.Core.Readers;
+using PowerOps.Core.Tests.Readers;
 using PowerOps.Core.Tests.Rules;
 using PowerOps.Tests.Shared;
 
@@ -17,12 +18,21 @@ public class SolutionDiffTests
 
     private static string[] Diff(Solution a, Solution b) => Lines(SolutionDiff.Compare(a, b).Changes);
 
-    private static string[] DiffPaths(string a, string b) => Diff(SolutionLoader.Load(a), SolutionLoader.Load(b));
+    private static string[] DiffPaths(string a, string b)
+    {
+        var ctx = new LoadContext { IncludeStructure = true };
+        return Diff(SolutionLoader.Load(a, ctx), SolutionLoader.Load(b, ctx));
+    }
 
     [Fact]
-    public void Managed_and_unmanaged_sample_differ_only_in_the_managed_flag() =>
+    public void Managed_and_unmanaged_sample_differ_only_in_the_managed_flag_and_three_form_labels() =>
         Assert.Equal(
-            ["Changed solution managed: unmanaged → managed (same-version)"],
+            [
+                "Changed solution managed: unmanaged → managed (same-version)",
+                "Changed form 1cb17ce3-e2be-440e-98ed-6f06156604bd [sample_Example quick]: definition changed (same-version)",
+                "Changed form e09d1357-f985-4eb5-ae1a-b5ee5527b327 [sample_Example main]: definition changed (same-version)",
+                "Changed form f3ece9e8-ac5b-4f58-bad5-70279de6fb6d [sample_Example card]: definition changed (same-version)",
+            ],
             DiffPaths(Fx("zips", "ColumnLevelSecuritySampleSolution.zip"), Fx("zips", "ColumnLevelSecuritySampleSolution_managed.zip")));
 
     [Fact]
@@ -769,4 +779,275 @@ public class SolutionDiffTests
         Assert.Empty(Diff(
             WithAgents(B.Agent("demo_a", tools: [B.Tool("demo_x.topic.One")]), B.Agent("demo_b")),
             WithAgents(B.Agent("demo_a"), B.Agent("demo_b", tools: [B.Tool("demo_x.topic.One")]))));
+
+    [Fact]
+    public void Compare_refuses_solutions_loaded_without_IncludeStructure()
+    {
+        var unloaded = SolutionLoader.Load(Fx("powerops-seed", "v1"));
+        var loaded = SolutionLoader.Load(Fx("powerops-seed", "v2"), new LoadContext { IncludeStructure = true });
+
+        Assert.Throws<InvalidOperationException>(() => SolutionDiff.Compare(unloaded, loaded));
+        Assert.Throws<InvalidOperationException>(() => SolutionDiff.Compare(loaded, unloaded));
+        Assert.Throws<InvalidOperationException>(() => SolutionDiff.Compare(unloaded, unloaded));
+    }
+
+    [Fact]
+    public void Wholly_added_or_removed_table_and_role_suppress_children_and_compute_composite_digests()
+    {
+        var col1 = new SolutionColumn("stx_a", "nvarchar", "none", "colS1", "colD1");
+        var col2 = new SolutionColumn("stx_a", "nvarchar", "none", "colS1", "colD2");
+        var form1 = new SolutionForm("00000000-0000-0000-0000-000000000001", "stx_Item", "main", "fD1", "f");
+        var view1 = new SolutionView("00000000-0000-0000-0000-000000000002", "stx_Item", "stx_Item: V", "vD1", "v");
+        var t1 = new SolutionTable("stx_Item", "Entity.xml", "tS1", "rD1", [col1]);
+        var t2 = new SolutionTable("stx_Item", "Entity.xml", "tS1", "rD1", [col2]);
+
+        var r1 = new Role("r1", "Reader", ["prvRead"], "Roles/R.xml") { PrivilegeLevels = [("prvRead", "Basic")], SettingsDigest = "rS1", BodyDigest = "rB1" };
+        var r2 = new Role("r1", "Reader", ["prvRead"], "Roles/R.xml") { PrivilegeLevels = [("prvRead", "Global")], SettingsDigest = "rS1", BodyDigest = "rB1" };
+
+        var addedT1 = SolutionDiff.Compare(B.Empty(), B.Empty() with { Tables = [t1], Forms = [form1], Views = [view1] });
+        var addedT2 = SolutionDiff.Compare(B.Empty(), B.Empty() with { Tables = [t2], Forms = [form1], Views = [view1] });
+        var tChange1 = Assert.Single(addedT1.Changes);
+        var tChange2 = Assert.Single(addedT2.Changes);
+        Assert.Equal(("table", ChangeKind.Added, "canonical-structured"), (tChange1.Component, tChange1.Kind, tChange1.Mode));
+        Assert.Null(tChange1.BeforeDigest);
+        Assert.NotNull(tChange1.AfterDigest);
+        Assert.NotEqual(tChange1.AfterDigest, tChange2.AfterDigest);
+
+        var removedR1 = SolutionDiff.Compare(B.Empty() with { Roles = [r1] }, B.Empty());
+        var removedR2 = SolutionDiff.Compare(B.Empty() with { Roles = [r2] }, B.Empty());
+        var rChange1 = Assert.Single(removedR1.Changes);
+        var rChange2 = Assert.Single(removedR2.Changes);
+        Assert.Equal(("role", ChangeKind.Removed, "canonical-structured"), (rChange1.Component, rChange1.Kind, rChange1.Mode));
+        Assert.Null(rChange1.AfterDigest);
+        Assert.NotEqual(rChange1.BeforeDigest, rChange2.BeforeDigest);
+        Assert.Contains(Risk.RemovedComponent, rChange1.Risks);
+    }
+
+    [Fact]
+    public void RolePrivilege_removal_has_no_removed_component_risk_while_relationship_removal_does()
+    {
+        var rA = new Role("r1", "Reader", ["prvRead"], "Roles/R.xml") { PrivilegeLevels = [("prvRead", "Global"), ("prvWrite", "Basic")], SettingsDigest = "s", BodyDigest = "b" };
+        var rB = new Role("r1", "Reader", ["prvRead"], "Roles/R.xml") { PrivilegeLevels = [("prvRead", "Global")], SettingsDigest = "s", BodyDigest = "b" };
+        var rel = new SolutionRelationship("rel1", "OneToMany", "a", "b", "rs", "rd", "rel.xml");
+
+        var privDiff = SolutionDiff.Compare(B.Empty() with { Roles = [rA] }, B.Empty() with { Roles = [rB] });
+        var priv = Assert.Single(privDiff.Changes);
+        Assert.Equal(("rolePrivilege", ChangeKind.Removed, "semantic"), (priv.Component, priv.Kind, priv.Mode));
+        Assert.DoesNotContain(Risk.RemovedComponent, priv.Risks);
+        Assert.Null(priv.BeforeDigest);
+
+        var relDiff = SolutionDiff.Compare(B.Empty() with { Relationships = [rel] }, B.Empty());
+        var relChange = Assert.Single(relDiff.Changes);
+        Assert.Equal(("relationship", ChangeKind.Removed, "canonical-structured"), (relChange.Component, relChange.Kind, relChange.Mode));
+        Assert.Contains(Risk.RemovedComponent, relChange.Risks);
+        Assert.NotNull(relChange.BeforeDigest);
+    }
+
+    [Fact]
+    public void Hybrid_components_omit_definition_changed_when_only_named_fields_change_and_ribbon_only_table_change_emits_definition_changed()
+    {
+        var r1 = new Role("r1", "Old Name", [], "R.xml") { SettingsDigest = "same-settings", BodyDigest = "body-old" };
+        var r2 = new Role("r1", "New Name", [], "R.xml") { SettingsDigest = "same-settings", BodyDigest = "body-new" };
+        var roleChange = Assert.Single(SolutionDiff.Compare(B.Empty() with { Roles = [r1] }, B.Empty() with { Roles = [r2] }).Changes);
+        Assert.Equal("name: Old Name → New Name", roleChange.Detail);
+        Assert.Equal(("canonical-structured", "body-old", "body-new"), (roleChange.Mode, roleChange.BeforeDigest, roleChange.AfterDigest));
+
+        var rel1 = new SolutionRelationship("rel1", "OneToMany", "a", "b", "same-settings", "digest-old", "r.xml");
+        var rel2 = new SolutionRelationship("rel1", "ManyToMany", "a", "b", "same-settings", "digest-new", "r.xml");
+        var relChange = Assert.Single(SolutionDiff.Compare(B.Empty() with { Relationships = [rel1] }, B.Empty() with { Relationships = [rel2] }).Changes);
+        Assert.Equal("type: OneToMany → ManyToMany", relChange.Detail);
+        Assert.Equal(("canonical-structured", "digest-old", "digest-new"), (relChange.Mode, relChange.BeforeDigest, relChange.AfterDigest));
+
+        // Watch Note 2: ribbon-only change emits changed table with definition changed and distinct digests.
+        var t1 = new SolutionTable("stx_Item", "Entity.xml", "same-table-settings", "ribbon-1", []);
+        var t2 = new SolutionTable("stx_Item", "Entity.xml", "same-table-settings", "ribbon-2", []);
+        var tChange = Assert.Single(SolutionDiff.Compare(B.Empty() with { Tables = [t1] }, B.Empty() with { Tables = [t2] }).Changes);
+        Assert.Equal((ChangeKind.Changed, "table", "definition changed", "canonical-structured"), (tChange.Kind, tChange.Component, tChange.Detail, tChange.Mode));
+        Assert.NotNull(tChange.BeforeDigest);
+        Assert.NotNull(tChange.AfterDigest);
+        Assert.NotEqual(tChange.BeforeDigest, tChange.AfterDigest);
+    }
+
+    [Fact]
+    public void AppModule_set_details_join_in_fixed_order_and_retyped_column_emits_column_only()
+    {
+        var m1 = new AppModule("app1", ["sm1", "sm2"], ["p1"], "a") { Roles = ["r1"], SettingsDigest = "s1", Digest = "d1" };
+        var m2 = new AppModule("app1", ["sm2", "sm3"], ["p1", "p2"], "a") { Roles = ["r2"], SettingsDigest = "s2", Digest = "d2" };
+        var appChange = Assert.Single(SolutionDiff.Compare(B.Empty() with { AppModules = [m1] }, B.Empty() with { AppModules = [m2] }).Changes);
+        Assert.Equal("siteMaps: +sm3, -sm1; pages: +p2; roles: +r2, -r1; definition changed", appChange.Detail);
+
+        var mLong1 = new AppModule("app2", ["sm1", "sm2"], ["p1"], "a") { Roles = ["00000000-0000-0000-0000-000000000001"], SettingsDigest = "s1", Digest = "d1" };
+        var mLong2 = new AppModule("app2", ["sm2", "sm3"], ["p1", "p2"], "a") { Roles = ["00000000-0000-0000-0000-000000000002"], SettingsDigest = "s2", Digest = "d2" };
+        var appLong = Assert.Single(SolutionDiff.Compare(B.Empty() with { AppModules = [mLong1] }, B.Empty() with { AppModules = [mLong2] }).Changes);
+        Assert.Equal(101, appLong.Detail!.Length);
+        Assert.EndsWith("…", appLong.Detail);
+
+        // Retyped column gives one column change and no table change.
+        var c1 = new SolutionColumn("stx_col", "nvarchar", "none", "colSame", "cd1");
+        var c2 = new SolutionColumn("stx_col", "int", "required", "colSame", "cd2");
+        var tA = new SolutionTable("stx_Item", "E.xml", "tableSame", "ribSame", [c1]);
+        var tB = new SolutionTable("stx_Item", "E.xml", "tableSame", "ribSame", [c2]);
+        var colDiff = SolutionDiff.Compare(B.Empty() with { Tables = [tA] }, B.Empty() with { Tables = [tB] });
+        var cChange = Assert.Single(colDiff.Changes);
+        Assert.Equal(("column", "stx_Item.stx_col", "type: nvarchar → int; required: none → required"), (cChange.Component, cChange.Key, cChange.Detail));
+    }
+
+    [Fact]
+    public void Structural_unread_suppresses_counterparts_while_unread_ribbon_keeps_comparing_parent_table()
+    {
+        var form = new SolutionForm("f1", "stx_Item", "main", "d1", "f.xml");
+        var withForm = B.Empty() with { Tables = [new SolutionTable("stx_Item", "E.xml", "ts", null, [])], Forms = [form] };
+        var badForm = B.Empty() with
+        {
+            Tables = [new SolutionTable("stx_Item", "E.xml", "ts", null, [])],
+            Unread = [new UnreadItem("form", "f1", "unreadable-xml")],
+        };
+
+        var formUnreadResult = SolutionDiff.Compare(badForm, withForm);
+        Assert.Empty(formUnreadResult.Changes);
+        Assert.Equal(new UnreadEntry("form", "f1", "old", "unreadable-xml"), Assert.Single(formUnreadResult.Unread));
+        Assert.Single(formUnreadResult.NotCompared);
+        Assert.False(formUnreadResult.Complete);
+
+        // Unreadable ribbon on one side omits ribbon digest on both sides so parent table still compares equal.
+        var ribbonClean = B.Empty() with { Tables = [new SolutionTable("stx_Item", "E.xml", "ts", "ribHash", [])] };
+        var ribbonBad = B.Empty() with
+        {
+            Tables = [new SolutionTable("stx_Item", "E.xml", "ts", null, [])],
+            Unread = [new UnreadItem("ribbon", "stx_Item", "unreadable-xml")],
+        };
+        var ribbonResult = SolutionDiff.Compare(ribbonBad, ribbonClean);
+        Assert.Empty(ribbonResult.Changes);
+        Assert.Equal(new UnreadEntry("ribbon", "stx_Item", "old", "unreadable-xml"), Assert.Single(ribbonResult.Unread));
+    }
+
+    [Fact]
+    public void Duplicate_keys_reject_the_eight_new_kinds_and_preserve_Both_unpack_and_redaction_and_truncation()
+    {
+        // Duplicate table, column, relationship, role, rolePrivilege, form, view, appModule.
+        var dup = B.Empty() with
+        {
+            Tables =
+            [
+                new SolutionTable("stx_A", "1", "s1", null, [new SolutionColumn("c1", "nvarchar", "none", "s", "d"), new SolutionColumn("C1", "int", "none", "s2", "d2")]),
+                new SolutionTable("STX_A", "2", "s2", null, []),
+                new SolutionTable("stx_Ok", "3", "s3", null, [new SolutionColumn("col", "nvarchar", "none", "cs1", "cd1"), new SolutionColumn("COL", "int", "none", "cs2", "cd2")]),
+            ],
+            Relationships = [new SolutionRelationship("rel", "OneToMany", "a", "b", "s", "d", "1"), new SolutionRelationship("REL", "OneToMany", "a", "b", "s", "d", "2")],
+            Roles =
+            [
+                new Role("rdup", "One", [], "1"),
+                new Role("RDUP", "Two", [], "2"),
+                new Role("rok", "Ok", [], "3") { PrivilegeLevels = [("prvA", "Basic"), ("PRVA", "Global")] },
+            ],
+            Forms = [new SolutionForm("f1", "stx_Ok", "main", "d1", "1"), new SolutionForm("F1", "stx_Ok", "main", "d2", "2")],
+            Views = [new SolutionView("v1", "stx_Ok", "n", "d1", "1"), new SolutionView("V1", "stx_Ok", "n", "d2", "2")],
+            AppModules = [new AppModule("app1", [], [], "1"), new AppModule("APP1", [], [], "2")],
+        };
+
+        var dupRes = SolutionDiff.Compare(dup, B.Empty());
+        Assert.DoesNotContain(dupRes.Changes, c => c.Component is "table" or "relationship" or "role" or "form" or "view" or "appModule" && c.Key is "stx_A" or "rel" or "rdup" or "f1" or "v1" or "app1");
+        Assert.Contains(new UnreadEntry("table", "stx_A", "old", "duplicate-key"), dupRes.Unread);
+        Assert.Contains(new UnreadEntry("column", "stx_Ok.col", "old", "duplicate-key"), dupRes.Unread);
+        Assert.Contains(new UnreadEntry("relationship", "rel", "old", "duplicate-key"), dupRes.Unread);
+        Assert.Contains(new UnreadEntry("role", "rdup", "old", "duplicate-key"), dupRes.Unread);
+        Assert.Contains(new UnreadEntry("rolePrivilege", "rok/prvA", "old", "duplicate-key"), dupRes.Unread);
+        Assert.Contains(new UnreadEntry("form", "f1", "old", "duplicate-key"), dupRes.Unread);
+        Assert.Contains(new UnreadEntry("view", "v1", "old", "duplicate-key"), dupRes.Unread);
+        Assert.Contains(new UnreadEntry("appModule", "app1", "old", "duplicate-key"), dupRes.Unread);
+
+        // Redaction + 100-char Truncate on unread.Key and uncompared.Source + 1-to-1 NotCompared parity.
+        var longKey = new string('x', 120);
+        var secretSol = B.Empty() with
+        {
+            Unread = [new UnreadItem("table", longKey, "unreadable-xml")],
+            Uncompared = [new UncomparedItem("file", "https://secret.example/path", 1)],
+        };
+        var redacted = SolutionDiff.Compare(secretSol, B.Empty(), redact: true);
+        Assert.EndsWith("…", Assert.Single(redacted.Unread).Key);
+        Assert.Equal(101, Assert.Single(redacted.Unread).Key.Length);
+        Assert.Equal("[redacted URL]", Assert.Single(redacted.Uncompared).Source);
+        Assert.Equal(redacted.Unread.Count + redacted.Uncompared.Count, redacted.NotCompared.Count);
+
+        // Both unpack X.xml + X_managed.xml pairs do not trigger duplicate-key.
+        using var t = new TempFolder();
+        t.Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+            .Write("Entities/stx_Item/FormXml/main/{00000000-0000-0000-0000-000000000001}.xml", "<forms><systemform><formid>{00000000-0000-0000-0000-000000000001}</formid></systemform></forms>")
+            .Write("Entities/stx_Item/FormXml/main/{00000000-0000-0000-0000-000000000001}_managed.xml", "<forms><systemform><formid>{00000000-0000-0000-0000-000000000001}</formid></systemform></forms>")
+            .Write("Roles/R.xml", "<Role id=\"{00000000-0000-0000-0000-000000000005}\" name=\"R\"><RolePrivileges /></Role>")
+            .Write("Roles/R_managed.xml", "<Role id=\"{00000000-0000-0000-0000-000000000005}\" name=\"R\"><RolePrivileges /></Role>")
+            .Write("AppModules/A/AppModule.xml", "<AppModule><UniqueName>A</UniqueName></AppModule>")
+            .Write("AppModules/A/AppModule_managed.xml", "<AppModule><UniqueName>A</UniqueName></AppModule>");
+        var loadedBoth = SolutionLoader.Load(t.Path, new LoadContext { IncludeStructure = true });
+        Assert.Empty(SolutionDiff.Compare(loadedBoth, loadedBoth).Unread);
+    }
+
+    [Fact]
+    public void Workflows_and_canvasApps_set_modes_and_digests_including_null_ClientData_raw_text_fallback_and_equal_metadata_edits()
+    {
+        var wfCanonA = new Workflow("w1", "Old Flow Name", 5, 1, "a.json", "{\"properties\":{\"definition\":{\"triggers\":{\"manual\":{\"metadata\":{\"operationMetadataId\":\"11111111-1111-1111-1111-111111111111\"},\"type\":\"Request\"}}}}}");
+        var wfCanonB = new Workflow("w1", "New Flow Name", 5, 1, "a.json", "{\"properties\":{\"definition\":{\"triggers\":{\"manual\":{\"type\":\"Request\",\"metadata\":{\"operationMetadataId\":\"22222222-2222-2222-2222-222222222222\"}}}}}}");
+        var wfNullA = new Workflow("w2", "Old BR", 2, 0, "b.xaml.data.xml", null);
+        var wfNullB = new Workflow("w2", "New BR", 2, 0, "b.xaml.data.xml", null);
+        var wfBadA = new Workflow("w3", "Bad", 5, 1, "c.json", "{not json");
+        var wfBadB = new Workflow("w3", "Bad", 5, 1, "c.json", "{still not json");
+
+        var appOkA = "<CanvasApp><Name>appOk</Name><AppVersion>2026-01-01</AppVersion></CanvasApp>";
+        var appOkB = "<CanvasApp><Name>appOk</Name><AppVersion>2026-01-02</AppVersion></CanvasApp>";
+        var appBadA = "<CanvasApp><broken1";
+        var appBadB = "<CanvasApp><broken2";
+
+        var oldSol = B.Empty() with
+        {
+            Workflows = [wfCanonA, wfNullA, wfBadA],
+            CanvasAppTexts = [appOkA, appBadA],
+        };
+        var newSol = B.Empty() with
+        {
+            Workflows = [wfCanonB, wfNullB, wfBadB],
+            CanvasAppTexts = [appOkB, appBadB],
+        };
+
+        var res = SolutionDiff.Compare(oldSol, newSol);
+        var c1 = Assert.Single(res.Changes, c => c.Key == "w1");
+        Assert.Equal("canonical-structured", c1.Mode);
+        Assert.Equal(c1.BeforeDigest, c1.AfterDigest); // only display name + operationMetadataId changed
+
+        var c2 = Assert.Single(res.Changes, c => c.Key == "w2");
+        Assert.Equal("canonical-structured", c2.Mode);
+        Assert.Equal(c2.BeforeDigest, c2.AfterDigest); // ClientData == null, only display name changed
+
+        var c3 = Assert.Single(res.Changes, c => c.Key == "w3");
+        Assert.Equal("raw-text", c3.Mode);
+        Assert.NotEqual(c3.BeforeDigest, c3.AfterDigest);
+
+        var caOk = Assert.Single(res.Changes, c => c.Component == "canvasApp" && c.Key == "appOk");
+        Assert.Equal("canonical-structured", caOk.Mode);
+        Assert.Equal(caOk.BeforeDigest, caOk.AfterDigest); // republish-only AppVersion change
+
+        var caBad = Assert.Single(res.Changes, c => c.Component == "canvasApp" && c.Key == "(unnamed)");
+        Assert.Equal("raw-text", caBad.Mode);
+        Assert.NotEqual(caBad.BeforeDigest, caBad.AfterDigest);
+    }
+
+    [Fact]
+    public void FieldSecurityProfiles_unpacked_vs_export_produce_identical_uncompared_notCompared_and_complete()
+    {
+        using var t = new TempFolder();
+        t.Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Other/FieldSecurityProfiles.xml", "<FieldSecurityProfiles><FieldSecurityProfile id=\"{00000000-0000-0000-0000-000000000010}\" name=\"P\" /></FieldSecurityProfiles>");
+        using var z = new TempFolder();
+        var exportZip = Path.Combine(z.Path, "export.zip");
+        SolutionZip.CreateExport(t.Path, exportZip);
+
+        var ctx = new LoadContext { IncludeStructure = true };
+        var unpacked = SolutionLoader.Load(t.Path, ctx);
+        var exported = SolutionLoader.Load(exportZip, ctx);
+        var diff = SolutionDiff.Compare(unpacked, exported);
+
+        Assert.Equal([new UncomparedEntry("customizationsElement", "FieldSecurityProfiles", "both", 1)], diff.Uncompared);
+        Assert.Equal(["FieldSecurityProfiles: 1 element not compared by diff"], diff.NotCompared);
+        Assert.False(diff.Complete);
+    }
 }

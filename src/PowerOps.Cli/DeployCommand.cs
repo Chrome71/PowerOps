@@ -1065,7 +1065,7 @@ public static class DeployCommand
         try
         {
             var bytes = BoundedRead.ReadAllBytes(path, BoundedRead.MaxZipBytes);
-            var solution = SolutionLoader.Load(path);
+            var solution = SolutionLoader.Load(path, new LoadContext { IncludeStructure = true });
             var settingsName = System.IO.Path.GetFileNameWithoutExtension(name) + SettingsSuffix;
             var settingsPath = System.IO.Path.Combine(folder, settingsName);
             if (!File.Exists(settingsPath))

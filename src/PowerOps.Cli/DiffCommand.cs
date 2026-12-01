@@ -80,7 +80,7 @@ public static class DiffCommand
 
         try
         {
-            var context = new LoadContext();
+            var context = new LoadContext { IncludeStructure = true };
             var result = SolutionDiff.Compare(SolutionLoader.Load(paths[0], context), SolutionLoader.Load(paths[1], context), redact);
             TextReport.WriteNotes(context.SkippedLinks, error);
             TextReport.WriteNotCompared(result.NotCompared, error);
