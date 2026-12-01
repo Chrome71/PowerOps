@@ -302,26 +302,18 @@ public static partial class YamlReader
             return true;
         }
 
-        // Mark all structural YAML paths in comparedPaths upfront.
-        var tableFolders = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Mark structural YAML paths upfront only for tables whose entity.yml is present;
+        // orphaned child files without entity.yml stay out of comparedPaths so uncompared reports them.
+        var tableFolders = new SortedSet<string>(
+            solutionFiles.Where(p => EntityPath().IsMatch(p)).Select(p => p.Split('/')[1]),
+            StringComparer.OrdinalIgnoreCase);
         foreach (var p in solutionFiles)
         {
-            if (EntityPath().IsMatch(p))
-            {
-                comparedPaths.Add(p);
-                tableFolders.Add(p.Split('/')[1]);
-            }
-            else if (ColumnYmlPath().Match(p) is { Success: true } cm)
-            {
-                comparedPaths.Add(p);
-                tableFolders.Add(cm.Groups[1].Value);
-            }
-            else if (RibbonYmlPath().Match(p) is { Success: true } rm)
-            {
-                comparedPaths.Add(p);
-                tableFolders.Add(rm.Groups[1].Value);
-            }
-            else if (FormYmlPath().IsMatch(p) || ViewYmlPath().IsMatch(p))
+            if (EntityPath().IsMatch(p)
+                || (ColumnYmlPath().Match(p) is { Success: true } cm && tableFolders.Contains(cm.Groups[1].Value))
+                || (RibbonYmlPath().Match(p) is { Success: true } rm && tableFolders.Contains(rm.Groups[1].Value))
+                || (FormYmlPath().Match(p) is { Success: true } fm && tableFolders.Contains(fm.Groups[1].Value))
+                || (ViewYmlPath().Match(p) is { Success: true } vm && tableFolders.Contains(vm.Groups[1].Value)))
             {
                 comparedPaths.Add(p);
             }
@@ -446,7 +438,7 @@ public static partial class YamlReader
 
         if (!diffBudget.Exceeded)
         {
-            foreach (var formPath in solutionFiles.Where(p => FormYmlPath().IsMatch(p)).Order(StringComparer.Ordinal))
+            foreach (var formPath in solutionFiles.Where(p => FormYmlPath().Match(p) is { Success: true } fm && tableFolders.Contains(fm.Groups[1].Value)).Order(StringComparer.Ordinal))
             {
                 if (DiscardIfBudgetExceeded())
                 {
@@ -484,7 +476,7 @@ public static partial class YamlReader
 
         if (!diffBudget.Exceeded)
         {
-            foreach (var viewPath in solutionFiles.Where(p => ViewYmlPath().IsMatch(p)).Order(StringComparer.Ordinal))
+            foreach (var viewPath in solutionFiles.Where(p => ViewYmlPath().Match(p) is { Success: true } vm && tableFolders.Contains(vm.Groups[1].Value)).Order(StringComparer.Ordinal))
             {
                 if (DiscardIfBudgetExceeded())
                 {

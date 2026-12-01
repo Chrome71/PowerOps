@@ -444,4 +444,101 @@ public class StructuralReaderTests
         var deepSol = SolutionLoader.Load(deep.Path, new LoadContext { IncludeStructure = true });
         Assert.Contains(new UnreadItem("form", "00000000-0000-0000-0000-000000000001", "unreadable-xml"), deepSol.Unread);
     }
+
+    [Fact]
+    public void Orphan_entity_child_files_and_empty_form_or_view_containers_fall_through_to_uncompared()
+    {
+        // Unpacked XML with orphaned RibbonDiff, FormXml, and SavedQueries and no Entities/stx_Orphan/Entity.xml.
+        using var xmlOrphan = new TempFolder();
+        xmlOrphan.Write("Other/Solution.xml", SolutionXml.Manifest("OrphanSample", "1.0.0.0", "0", "sample", "stx"))
+            .Write("Entities/stx_Orphan/RibbonDiff.xml", "<RibbonDiffXml><CustomActions /></RibbonDiffXml>")
+            .Write("Entities/stx_Orphan/FormXml/main/{00000000-0000-0000-0000-000000000010}.xml", "<forms><systemform><formid>{00000000-0000-0000-0000-000000000010}</formid></systemform></forms>")
+            .Write("Entities/stx_Orphan/SavedQueries/{00000000-0000-0000-0000-000000000011}.xml", "<savedqueries><savedquery><savedqueryid>{00000000-0000-0000-0000-000000000011}</savedqueryid></savedquery></savedqueries>");
+
+        var xmlSol = SolutionLoader.Load(xmlOrphan.Path, new LoadContext { IncludeStructure = true });
+        Assert.Empty(xmlSol.Tables);
+        Assert.Empty(xmlSol.Forms);
+        Assert.Empty(xmlSol.Views);
+        Assert.Empty(xmlSol.Unread);
+        Assert.Contains(new UncomparedItem("folder", "Entities/", 3), xmlSol.Uncompared);
+
+        // Unpacked XML with valid Entity.xml plus empty <forms /> and <savedqueries /> container files.
+        using var emptyContainers = new TempFolder();
+        emptyContainers.Write("Other/Solution.xml", SolutionXml.Manifest("EmptyContainers", "1.0.0.0", "0", "sample", "stx"))
+            .Write("Entities/stx_Item/Entity.xml", "<Entity><Name>stx_Item</Name><EntityInfo><entity Name=\"stx_Item\"><attributes /></entity></EntityInfo></Entity>")
+            .Write("Entities/stx_Item/FormXml/main/{00000000-0000-0000-0000-000000000012}.xml", "<forms />")
+            .Write("Entities/stx_Item/SavedQueries/{00000000-0000-0000-0000-000000000013}.xml", "<savedqueries />");
+
+        var emptySol = SolutionLoader.Load(emptyContainers.Path, new LoadContext { IncludeStructure = true });
+        Assert.Empty(emptySol.Forms);
+        Assert.Empty(emptySol.Views);
+        Assert.Contains(new UncomparedItem("folder", "Entities/", 2), emptySol.Uncompared);
+
+        // YAML with orphaned child files and no entities/stx_orphan/entity.yml.
+        using var yamlOrphan = new TempFolder();
+        yamlOrphan.Write("solutions/Demo/solution.yml", "ImportExportXml:\n  SolutionManifest:\n    UniqueName: Demo\n    Version: 1.0.0.0\n    Managed: 0\n    Publisher:\n      UniqueName: p\n")
+            .Write("publishers/p/publisher.yml", "Publisher:\n  UniqueName: p\n  CustomizationPrefix: stx\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /entities/stx_orphan\n")
+            .Write("entities/stx_orphan/attributes/stx_col.yml", "attribute:\n  '@PhysicalName': stx_col\n  Type: nvarchar\n")
+            .Write("entities/stx_orphan/ribbondiffs/ribbondiff.yml", "RibbonDiffXml:\n  CustomActions: []\n")
+            .Write("entities/stx_orphan/formxml/main/00000000-0000-0000-0000-000000000010/systemform.yml", "systemform:\n  formid: '{00000000-0000-0000-0000-000000000010}'\n")
+            .Write("entities/stx_orphan/savedqueries/00000000-0000-0000-0000-000000000011/savedquery.yml", "savedquery:\n  savedqueryid: '{00000000-0000-0000-0000-000000000011}'\n");
+
+        var yamlSol = SolutionLoader.Load(Path.Combine(yamlOrphan.Path, "solutions", "Demo", "solution.yml"), new LoadContext { IncludeStructure = true });
+        Assert.Empty(yamlSol.Tables);
+        Assert.Empty(yamlSol.Forms);
+        Assert.Empty(yamlSol.Views);
+        Assert.Empty(yamlSol.Unread);
+        Assert.Contains(new UncomparedItem("folder", "entities/", 4), yamlSol.Uncompared);
+    }
+
+    [Fact]
+    public void Mixed_layout_DiffBudget_overrun_skips_inline_Customizations_entities()
+    {
+        using var t = new TempFolder();
+        t.Write("Other/Solution.xml", SolutionXml.Manifest("MixedSample", "1.0.0.0", "0", "sample", "stx"))
+            .Write("Entities/stx_Unpacked/Entity.xml", """
+                <Entity>
+                  <Name>stx_Unpacked</Name>
+                  <EntityInfo>
+                    <entity Name="stx_Unpacked">
+                      <attributes>
+                        <attribute PhysicalName="stx_a"><Type>nvarchar</Type></attribute>
+                      </attributes>
+                    </entity>
+                  </EntityInfo>
+                </Entity>
+                """)
+            .Write("Other/Customizations.xml", """
+                <ImportExportXml>
+                  <Entities>
+                    <Entity>
+                      <Name>stx_Inline</Name>
+                      <EntityInfo>
+                        <entity Name="stx_Inline">
+                          <attributes />
+                        </entity>
+                      </EntityInfo>
+                      <FormXml>
+                        <forms type="main">
+                          <systemform><formid>{00000000-0000-0000-0000-000000000021}</formid></systemform>
+                        </forms>
+                      </FormXml>
+                      <SavedQueries>
+                        <savedqueries>
+                          <savedquery><savedqueryid>{00000000-0000-0000-0000-000000000022}</savedqueryid></savedquery>
+                        </savedqueries>
+                      </SavedQueries>
+                    </Entity>
+                  </Entities>
+                </ImportExportXml>
+                """);
+
+        var ctx = new LoadContext(() => new ReadBudget(), () => new ReadBudget(maxNodes: 2)) { IncludeStructure = true };
+        var sol = SolutionLoader.Load(t.Path, ctx);
+        Assert.Empty(sol.Tables);
+        Assert.Empty(sol.Forms);
+        Assert.Empty(sol.Views);
+        Assert.Equal(new UnreadItem("structure", "readBudget", "read-budget"), Assert.Single(sol.Unread));
+    }
 }

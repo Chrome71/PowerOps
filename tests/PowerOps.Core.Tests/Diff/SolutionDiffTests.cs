@@ -1246,4 +1246,101 @@ public class SolutionDiffTests
         var screenChange = Assert.Single(screenDiff.Changes);
         Assert.Equal((ChangeKind.Changed, "canvasApp", "pops_workitems_2af60", "definition changed"), (screenChange.Kind, screenChange.Component, screenChange.Key, screenChange.Detail));
     }
+
+    [Fact]
+    public void Long_duplicate_keys_suppress_counterparts_orphan_in_memory_children_mark_unread_and_notCompared_is_sorted()
+    {
+        // M2: duplicate column and rolePrivilege keys > 100 chars must still suppress counterparts.
+        var longColName = "stx_" + new string('a', 110);
+        var longPriv = "prv_" + new string('b', 105);
+        var roleId = "00000000-0000-0000-0000-000000000099";
+
+        var oldDup = B.Empty() with
+        {
+            Tables =
+            [
+                new SolutionTable("stx_Item", "E.xml", "ts", null,
+                [
+                    new SolutionColumn(longColName, "nvarchar", "none", "s1", "d1"),
+                    new SolutionColumn(longColName, "int", "none", "s2", "d2"),
+                ]),
+            ],
+            Roles =
+            [
+                new Role(roleId, "Custom Role", [longPriv], "R.xml")
+                {
+                    PrivilegeLevels = [(longPriv, "Basic"), (longPriv, "Global")],
+                    SettingsDigest = "rs",
+                    BodyDigest = "rb",
+                },
+            ],
+        };
+        var newClean = B.Empty() with
+        {
+            Tables =
+            [
+                new SolutionTable("stx_Item", "E.xml", "ts", null,
+                [
+                    new SolutionColumn(longColName, "nvarchar", "none", "s1", "d1"),
+                ]),
+            ],
+            Roles =
+            [
+                new Role(roleId, "Custom Role", [longPriv], "R.xml")
+                {
+                    PrivilegeLevels = [(longPriv, "Basic")],
+                    SettingsDigest = "rs",
+                    BodyDigest = "rb",
+                },
+            ],
+        };
+
+        var dupDiff = SolutionDiff.Compare(oldDup, newClean);
+        Assert.Empty(dupDiff.Changes);
+        Assert.False(dupDiff.Complete);
+        Assert.Equal(2, dupDiff.Unread.Count);
+        Assert.All(dupDiff.Unread, u =>
+        {
+            Assert.Equal("duplicate-key", u.Reason);
+            Assert.Equal(101, u.Key.Length);
+            Assert.EndsWith("…", u.Key);
+        });
+
+        // M1: direct in-memory orphan form/view mark unread, and unpacked orphan child edits mark complete: false.
+        var inMemoryOrphan = SolutionDiff.Compare(
+            B.Empty() with
+            {
+                Forms = [new SolutionForm("f-orphan", "stx_Missing", "main", "d1", "f.xml")],
+                Views = [new SolutionView("v-orphan", "stx_Missing", "V", "d1", "v.xml")],
+            },
+            B.Empty());
+        Assert.False(inMemoryOrphan.Complete);
+        Assert.Contains(new UnreadEntry("form", "f-orphan", "old", "unreadable-xml"), inMemoryOrphan.Unread);
+        Assert.Contains(new UnreadEntry("view", "v-orphan", "old", "unreadable-xml"), inMemoryOrphan.Unread);
+
+        using var orphanV1 = new TempFolder();
+        orphanV1.Write("Other/Solution.xml", SolutionXml.Manifest("OrphanV1", "1.0.0.0", "0", "sample", "stx"))
+            .Write("Entities/stx_Orphan/FormXml/main/{00000000-0000-0000-0000-000000000010}.xml", "<forms><systemform><formid>{00000000-0000-0000-0000-000000000010}</formid></systemform></forms>");
+        using var orphanV2 = new TempFolder();
+        orphanV2.Write("Other/Solution.xml", SolutionXml.Manifest("OrphanV1", "1.0.0.0", "0", "sample", "stx"))
+            .Write("Entities/stx_Orphan/FormXml/main/{00000000-0000-0000-0000-000000000010}.xml", "<forms><systemform><formid>{00000000-0000-0000-0000-000000000010}</formid><label>v2</label></systemform></forms>");
+        var orphanDiskDiff = SolutionDiff.Compare(
+            SolutionLoader.Load(orphanV1.Path, new LoadContext { IncludeStructure = true }),
+            SolutionLoader.Load(orphanV2.Path, new LoadContext { IncludeStructure = true }));
+        Assert.False(orphanDiskDiff.Complete);
+        Assert.Contains("Entities/: 1 file not compared by diff", orphanDiskDiff.NotCompared);
+
+        // L1: notCompared matches the canonical sorted order of unread then uncompared.
+        var unsortedOld = B.Empty() with
+        {
+            Unread = [new UnreadItem("view", "z", "unreadable-xml"), new UnreadItem("table", "a", "unreadable-xml")],
+            Uncompared = [new UncomparedItem("file", "z.bin", 1), new UncomparedItem("folder", "WebResources/", 2)],
+        };
+        var sortedDiff = SolutionDiff.Compare(unsortedOld, B.Empty());
+        Assert.Equal(4, sortedDiff.NotCompared.Count);
+        Assert.StartsWith("table 'a':", sortedDiff.NotCompared[0]);
+        Assert.StartsWith("view 'z':", sortedDiff.NotCompared[1]);
+        Assert.StartsWith("WebResources/:", sortedDiff.NotCompared[2]);
+        Assert.StartsWith("z.bin:", sortedDiff.NotCompared[3]);
+    }
 }

@@ -1215,10 +1215,19 @@ internal static partial class SolutionParser
             }
         }
 
-        // Mark all structural files in comparedPaths upfront so an unread file is never also emitted in uncompared.
+        var knownEntityFolders = paths.Values
+            .Where(p => EntityPath().IsMatch(p))
+            .Select(p => p.Split('/')[1])
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Mark structural files in comparedPaths upfront only for tables whose Entity.xml is present;
+        // orphaned child files without Entity.xml stay out of comparedPaths so uncompared reports them.
         foreach (var p in paths.Values)
         {
-            if (EntityPath().IsMatch(p) || RibbonPath().IsMatch(p) || FormXmlPath().IsMatch(p) || SavedQueryPath().IsMatch(p))
+            if (EntityPath().IsMatch(p)
+                || (RibbonPath().Match(p) is { Success: true } rm && knownEntityFolders.Contains(rm.Groups[1].Value))
+                || (FormXmlPath().Match(p) is { Success: true } fm && knownEntityFolders.Contains(fm.Groups[1].Value))
+                || (SavedQueryPath().Match(p) is { Success: true } sm && knownEntityFolders.Contains(sm.Groups[1].Value)))
             {
                 comparedPaths.Add(p);
             }
@@ -1301,92 +1310,68 @@ internal static partial class SolutionParser
         }
 
         // Inline Entities/Entity (export zip)
-        foreach (var entityEl in customizations?.Element("Entities")?.Elements("Entity") ?? [])
+        if (!diffBudget.Exceeded)
         {
-            var infoEntity = entityEl.Element("EntityInfo")?.Element("entity");
-            var tableName = Opt((string?)infoEntity?.Attribute("Name")) ?? Opt(entityEl.Element("Name")?.Value) ?? "unknown";
-            if (infoEntity is null)
+            foreach (var entityEl in customizations?.Element("Entities")?.Elements("Entity") ?? [])
             {
-                unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
-            }
-            else
-            {
-                var columns = (infoEntity.Element("attributes")?.Elements("attribute") ?? [])
-                    .Select(StructuralReader.ReadColumn)
-                    .ToList();
-                var ribbonDigest = entityEl.Element("RibbonDiffXml") is { HasElements: true } rib
-                    ? CanonicalXml.Sha256(CanonicalXml.CanonicalText(rib))
-                    : null;
-                tables.Add(new SolutionTable(tableName, customizationsPath!, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, columns));
-            }
-
-            foreach (var formsEl in entityEl.Element("FormXml")?.Elements("forms") ?? [])
-            {
-                var kind = Opt((string?)formsEl.Attribute("type")) ?? "unknown";
-                foreach (var sf in formsEl.Elements("systemform"))
+                var infoEntity = entityEl.Element("EntityInfo")?.Element("entity");
+                var tableName = Opt((string?)infoEntity?.Attribute("Name")) ?? Opt(entityEl.Element("Name")?.Value) ?? "unknown";
+                if (infoEntity is null)
                 {
-                    if (NormalizeId(Text(sf, "formid")) is not { } id)
-                    {
-                        unread.Add(new UnreadItem("form", $"{tableName}/{kind}", "unreadable-xml"));
-                    }
-                    else
-                    {
-                        forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), customizationsPath!));
-                    }
-                }
-            }
-
-            foreach (var sq in entityEl.Element("SavedQueries")?.Elements("savedqueries").SelectMany(s => s.Elements("savedquery")) ?? [])
-            {
-                if (NormalizeId(Text(sq, "savedqueryid")) is not { } id)
-                {
-                    unread.Add(new UnreadItem("view", tableName, "unreadable-xml"));
+                    unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
                 }
                 else
                 {
-                    views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), customizationsPath!));
+                    var columns = (infoEntity.Element("attributes")?.Elements("attribute") ?? [])
+                        .Select(StructuralReader.ReadColumn)
+                        .ToList();
+                    var ribbonDigest = entityEl.Element("RibbonDiffXml") is { HasElements: true } rib
+                        ? CanonicalXml.Sha256(CanonicalXml.CanonicalText(rib))
+                        : null;
+                    tables.Add(new SolutionTable(tableName, customizationsPath!, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, columns));
                 }
-            }
-        }
 
-        // Standalone RibbonDiff.xml without an Entity.xml
-        foreach (var p in paths.Values.Where(p => RibbonPath().IsMatch(p)).Order(StringComparer.Ordinal))
-        {
-            if (DiscardIfBudgetExceeded())
-            {
-                break;
-            }
-
-            var folderT = RibbonPath().Match(p).Groups[1].Value;
-            if (paths.ContainsKey($"Entities/{folderT}/Entity.xml"))
-            {
-                continue;
-            }
-
-            try
-            {
-                _ = LoadDiffRoot(p, "RibbonDiffXml");
-            }
-            catch (InvalidDataException)
-            {
-                if (DiscardIfBudgetExceeded())
+                foreach (var formsEl in entityEl.Element("FormXml")?.Elements("forms") ?? [])
                 {
-                    break;
+                    var kind = Opt((string?)formsEl.Attribute("type")) ?? "unknown";
+                    foreach (var sf in formsEl.Elements("systemform"))
+                    {
+                        if (NormalizeId(Text(sf, "formid")) is not { } id)
+                        {
+                            unread.Add(new UnreadItem("form", $"{tableName}/{kind}", "unreadable-xml"));
+                        }
+                        else
+                        {
+                            forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), customizationsPath!));
+                        }
+                    }
                 }
 
-                unread.Add(new UnreadItem("ribbon", tableNamesByFolder.GetValueOrDefault(folderT, folderT), "unreadable-xml"));
+                foreach (var sq in entityEl.Element("SavedQueries")?.Elements("savedqueries").SelectMany(s => s.Elements("savedquery")) ?? [])
+                {
+                    if (NormalizeId(Text(sq, "savedqueryid")) is not { } id)
+                    {
+                        unread.Add(new UnreadItem("view", tableName, "unreadable-xml"));
+                    }
+                    else
+                    {
+                        views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), customizationsPath!));
+                    }
+                }
             }
         }
 
-        // Unpacked FormXml (prefer unmanaged before _managed per (table, kind, stem))
+        // Unpacked FormXml (prefer unmanaged before _managed per (table, kind, stem); skip folders without Entity.xml)
         if (!diffBudget.Exceeded)
         {
             var formFiles = paths.Values
                 .Select(p => (Path: p, Match: FormXmlPath().Match(p)))
-                .Where(x => x.Match.Success)
+                .Where(x => x.Match.Success && knownEntityFolders.Contains(x.Match.Groups[1].Value))
                 .GroupBy(x => $"{x.Match.Groups[1].Value}/{x.Match.Groups[2].Value}/{x.Match.Groups[3].Value}", StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.OrderBy(x => x.Match.Groups[4].Success).ThenBy(x => x.Path, StringComparer.Ordinal).First())
-                .OrderBy(x => x.Path, StringComparer.Ordinal);
+                .Select(g => (
+                    Chosen: g.OrderBy(x => x.Match.Groups[4].Success).ThenBy(x => x.Path, StringComparer.Ordinal).First(),
+                    AllPaths: g.Select(x => x.Path).ToList()))
+                .OrderBy(x => x.Chosen.Path, StringComparer.Ordinal);
             foreach (var item in formFiles)
             {
                 if (DiscardIfBudgetExceeded())
@@ -1394,17 +1379,29 @@ internal static partial class SolutionParser
                     break;
                 }
 
-                var folderT = item.Match.Groups[1].Value;
-                var kind = item.Match.Groups[2].Value;
-                var fileStem = item.Match.Groups[3].Value;
+                var chosen = item.Chosen;
+                var folderT = chosen.Match.Groups[1].Value;
+                var kind = chosen.Match.Groups[2].Value;
+                var fileStem = chosen.Match.Groups[3].Value;
                 var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
                 try
                 {
-                    var root = LoadDiffRoot(item.Path, "forms");
-                    foreach (var sf in root.Elements("systemform"))
+                    var root = LoadDiffRoot(chosen.Path, "forms");
+                    var systemForms = root.Elements("systemform").ToList();
+                    if (systemForms.Count == 0)
+                    {
+                        foreach (var gp in item.AllPaths)
+                        {
+                            comparedPaths.Remove(gp);
+                        }
+
+                        continue;
+                    }
+
+                    foreach (var sf in systemForms)
                     {
                         var id = StructuralReader.IdOrStem(Text(sf, "formid"), fileStem);
-                        forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), item.Path));
+                        forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), chosen.Path));
                     }
                 }
                 catch (InvalidDataException)
@@ -1419,15 +1416,17 @@ internal static partial class SolutionParser
             }
         }
 
-        // Unpacked SavedQueries (prefer unmanaged before _managed per (table, stem))
+        // Unpacked SavedQueries (prefer unmanaged before _managed per (table, stem); skip folders without Entity.xml)
         if (!diffBudget.Exceeded)
         {
             var viewFiles = paths.Values
                 .Select(p => (Path: p, Match: SavedQueryPath().Match(p)))
-                .Where(x => x.Match.Success)
+                .Where(x => x.Match.Success && knownEntityFolders.Contains(x.Match.Groups[1].Value))
                 .GroupBy(x => $"{x.Match.Groups[1].Value}/{x.Match.Groups[2].Value}", StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.OrderBy(x => x.Match.Groups[3].Success).ThenBy(x => x.Path, StringComparer.Ordinal).First())
-                .OrderBy(x => x.Path, StringComparer.Ordinal);
+                .Select(g => (
+                    Chosen: g.OrderBy(x => x.Match.Groups[3].Success).ThenBy(x => x.Path, StringComparer.Ordinal).First(),
+                    AllPaths: g.Select(x => x.Path).ToList()))
+                .OrderBy(x => x.Chosen.Path, StringComparer.Ordinal);
             foreach (var item in viewFiles)
             {
                 if (DiscardIfBudgetExceeded())
@@ -1435,16 +1434,28 @@ internal static partial class SolutionParser
                     break;
                 }
 
-                var folderT = item.Match.Groups[1].Value;
-                var fileStem = item.Match.Groups[2].Value;
+                var chosen = item.Chosen;
+                var folderT = chosen.Match.Groups[1].Value;
+                var fileStem = chosen.Match.Groups[2].Value;
                 var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
                 try
                 {
-                    var root = LoadDiffRoot(item.Path, "savedqueries");
-                    foreach (var sq in root.Elements("savedquery"))
+                    var root = LoadDiffRoot(chosen.Path, "savedqueries");
+                    var savedQueries = root.Elements("savedquery").ToList();
+                    if (savedQueries.Count == 0)
+                    {
+                        foreach (var gp in item.AllPaths)
+                        {
+                            comparedPaths.Remove(gp);
+                        }
+
+                        continue;
+                    }
+
+                    foreach (var sq in savedQueries)
                     {
                         var id = StructuralReader.IdOrStem(Text(sq, "savedqueryid"), fileStem);
-                        views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), item.Path));
+                        views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), chosen.Path));
                     }
                 }
                 catch (InvalidDataException)

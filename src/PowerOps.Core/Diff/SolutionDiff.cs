@@ -304,6 +304,32 @@ public static class SolutionDiff
         var newTableNames = newTables.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var bothTableNames = oldTableNames.Intersect(newTableNames, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        if (!budgetExceeded)
+        {
+            foreach (var f in oldFormsRaw.Where(f => !oldTableNames.Contains(f.Table) && !suppressedTables.Contains(f.Table)))
+            {
+                oldUnread.Add(new UnreadItem("form", f.Id, "unreadable-xml"));
+            }
+
+            foreach (var f in newFormsRaw.Where(f => !newTableNames.Contains(f.Table) && !suppressedTables.Contains(f.Table)))
+            {
+                newUnread.Add(new UnreadItem("form", f.Id, "unreadable-xml"));
+            }
+
+            foreach (var v in oldViewsRaw.Where(v => !oldTableNames.Contains(v.Table) && !suppressedTables.Contains(v.Table)))
+            {
+                oldUnread.Add(new UnreadItem("view", v.Id, "unreadable-xml"));
+            }
+
+            foreach (var v in newViewsRaw.Where(v => !newTableNames.Contains(v.Table) && !suppressedTables.Contains(v.Table)))
+            {
+                newUnread.Add(new UnreadItem("view", v.Id, "unreadable-xml"));
+            }
+
+            suppressedForms = SuppressedKeys(oldUnread, newUnread, "form");
+            suppressedViews = SuppressedKeys(oldUnread, newUnread, "view");
+        }
+
         var oldCols = oldColsRaw.Where(c => !suppressedColumns.Contains(c.Key) && bothTableNames.Contains(c.Table)).ToList();
         var newCols = newColsRaw.Where(c => !suppressedColumns.Contains(c.Key) && bothTableNames.Contains(c.Table)).ToList();
 
@@ -449,7 +475,7 @@ public static class SolutionDiff
             var list = g.ToList();
             if (list.Count > 1)
             {
-                unread.Add(new UnreadItem(kind, Truncate(g.Key, 100), "duplicate-key"));
+                unread.Add(new UnreadItem(kind, g.Key, "duplicate-key"));
             }
             else
             {
@@ -569,7 +595,11 @@ public static class SolutionDiff
             result.Add(new UnreadEntry(k.Kind, oldKey ?? newKey!, side, k.Reason));
         }
 
-        return result;
+        return result
+            .OrderBy(u => UnreadKindOrder.GetValueOrDefault(u.Kind, int.MaxValue))
+            .ThenBy(u => u.Key, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(u => UnreadReasonOrder.GetValueOrDefault(u.Reason, int.MaxValue))
+            .ToList();
     }
 
     private static List<UncomparedEntry> MergeUncompared(IReadOnlyList<UncomparedItem> oldItems, IReadOnlyList<UncomparedItem> newItems)
@@ -604,7 +634,10 @@ public static class SolutionDiff
             result.Add(new UncomparedEntry(k.Kind, source, side, count));
         }
 
-        return result;
+        return result
+            .OrderBy(u => UncomparedKindOrder.GetValueOrDefault(u.Kind, int.MaxValue))
+            .ThenBy(u => u.Source, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static string FormatUnreadSentence(UnreadEntry u)
