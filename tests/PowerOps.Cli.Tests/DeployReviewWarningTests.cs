@@ -7,7 +7,7 @@ public class DeployReviewWarningTests : DeployTestBase
 {
     private const string NoneRecords = "no verify.md or security-solution.md under docs/plans records this zip's SHA-256 as its deploy-hash or its solution-hash";
 
-    private const string Tail = "; not compared by diff: security roles, tables, columns, forms, views, app modules and their role maps; this is evidence, not a link";
+    private const string Tail = "; business-rule XAML compared by name, category and state only; this is evidence, not a link";
 
     private Outcome Plan(string folder, FakeTarget? target = null, FakePac? pac = null) => Run(target ?? new FakeTarget(), pac ?? new FakePac(), "deploy", "plan", folder, "--target", TargetValue);
 

@@ -407,20 +407,13 @@ public partial class DocsDriftTests
         Assert.Equal(["line 2 has 1501 characters"], LongLines("short\n" + new string('x', 1501) + "\n" + new string('y', 1500)));
     }
 
-    // The deploy note names what diff doesn't compare in the verify role's words (step 3 of its Verify section), and the diff docs say it too.
+    // What the verify role stated when it was evaluated (kept under its blob pin until a later role milestone).
     [Fact]
-    public void What_diff_does_not_compare_is_named_alike_in_the_verify_skill_the_diff_docs_and_the_deploy_note()
+    public void The_verify_skill_names_what_diff_did_not_compare_when_the_role_was_evaluated()
     {
-        var parts = PowerOps.Core.Deploy.DeployReviews.NotComparedByDiff;
-        var phrase = $"{string.Join(", ", parts.SkipLast(1))} or {parts[^1]}";
         var step = File.ReadAllLines(Repo("skills", "powerops-verify", "SKILL.md")).Single(l => l.StartsWith("3. `diff` compares", StringComparison.Ordinal));
-        var commands = Page("docs/COMMANDS.md");
-        var start = commands.IndexOf("\n## diff\n", StringComparison.Ordinal);
-        var diff = commands[start..commands.IndexOf("\n## ", start + 1, StringComparison.Ordinal)];
 
-        Assert.Equal(6, parts.Count);
-        Assert.Contains(phrase, step, StringComparison.Ordinal);
-        Assert.Contains(phrase, diff, StringComparison.Ordinal);
+        Assert.Contains("security roles, tables, columns, forms, views or app modules and their role maps", step, StringComparison.Ordinal);
     }
 
     private static IEnumerable<string> Leaves(Command command, string prefix) =>
