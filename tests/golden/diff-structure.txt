@@ -1,0 +1,28 @@
+StructureSample 1.0.0.0 → StructureSample 1.1.0.0
+  changed solution version: 1.0.0.0 → 1.1.0.0
+  added rootComponent 1:stx_extra
+  removed rootComponent 1:stx_legacy [risk: removed-component]
+  added table stx_Extra
+  removed table stx_Legacy [risk: removed-component]
+  changed column stx_Item.stx_name: required: none → required
+  added column stx_Item.stx_notes
+  removed column stx_Item.stx_oldcode [risk: removed-component]
+  changed column stx_Item.stx_quantity: type: nvarchar → int
+  changed relationship stx_category_stx_item: definition changed
+  added relationship stx_extra_stx_item
+  removed relationship stx_legacy_stx_item [risk: removed-component]
+  removed role Legacy Reviewer (00000000-0000-0000-0000-000000000012) [risk: removed-component]
+  added role Item Approver (00000000-0000-0000-0000-000000000013)
+  removed rolePrivilege Item Clerk (00000000-0000-0000-0000-000000000011/prvDeletestx_item)
+  changed rolePrivilege Item Clerk (00000000-0000-0000-0000-000000000011/prvReadstx_item): level: Basic → Global
+  added rolePrivilege Item Clerk (00000000-0000-0000-0000-000000000011/prvWritestx_item)
+  changed form stx_Item main (00000000-0000-0000-0000-000000000021): definition changed
+  removed form stx_Item quick (00000000-0000-0000-0000-000000000022) [risk: removed-component]
+  added form stx_Item card (00000000-0000-0000-0000-000000000023)
+  changed view stx_Item: Active Items (00000000-0000-0000-0000-000000000031): definition changed
+  removed view stx_Item: Archived Items (00000000-0000-0000-0000-000000000032) [risk: removed-component]
+  added view stx_Item: Open Items (00000000-0000-0000-0000-000000000033)
+  removed appModule stx_LegacyApp [risk: removed-component]
+  changed appModule stx_OperationsApp: roles: +00000000-0000-0000-0000-000000000013, -00000000-0000-0000-0000-000000000012; definition chan…
+  added appModule stx_PortalApp
+26 changes (9 added, 9 removed, 8 changed)

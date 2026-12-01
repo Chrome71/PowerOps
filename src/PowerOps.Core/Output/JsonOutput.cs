@@ -5,8 +5,8 @@ public static class JsonOutput
 {
     public const int SchemaVersion = 1;
 
-    /// <summary><c>diff</c> is at 3: it gained closed-enum values (BUILD-PLAN decision 48 for 2, M53's <c>same-version</c> risk for 3).</summary>
-    public const int DiffSchemaVersion = 3;
+    /// <summary><c>diff</c> is at 4: it gained the eight structural components (M127), canonicalizer version, <c>complete</c>, closed-enum <c>unread</c>/<c>uncompared</c>, <c>mode</c>, and digests.</summary>
+    public const int DiffSchemaVersion = 4;
 
     /// <summary><c>deploy plan</c> is at 3: its <c>kind</c> enum gained <c>agent</c> (M73, 2) and <c>stays</c> (M106, 3), and <c>deploy apply</c> reads only plan files of this version.</summary>
     public const int DeployPlanSchemaVersion = 3;

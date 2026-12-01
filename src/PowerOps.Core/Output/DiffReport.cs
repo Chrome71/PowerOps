@@ -42,11 +42,15 @@ public static class DiffReport
     {
         var doc = new Doc(
             JsonOutput.DiffSchemaVersion,
+            Readers.CanonicalXml.CanonicalizerVersion,
             new Sol(result.Old.UniqueName, result.Old.Version),
             new Sol(result.New.UniqueName, result.New.Version),
-            result.Changes.Select(c => new Item(c.Kind, c.Component, c.Key, c.Name, c.Detail, c.Risks)).ToList(),
+            result.Changes.Select(c => new Item(c.Kind, c.Component, c.Key, c.Name, c.Detail, c.Risks, c.Mode, c.BeforeDigest, c.AfterDigest)).ToList(),
             result.NotCompared,
-            new Counts(Count(result, ChangeKind.Added), Count(result, ChangeKind.Removed), Count(result, ChangeKind.Changed)));
+            new Counts(Count(result, ChangeKind.Added), Count(result, ChangeKind.Removed), Count(result, ChangeKind.Changed)),
+            result.Complete,
+            result.Unread,
+            result.Uncompared);
         writer.Write(JsonSerializer.Serialize(doc, Options) + "\n");
     }
 
@@ -115,7 +119,9 @@ public static class DiffReport
 
     private static string Summary(DiffResult r) =>
         r.Changes.Count == 0
-            ? "no changes"
+            ? r.NotCompared.Count == 0
+                ? "no changes"
+                : $"no changes in the parts compared; {r.NotCompared.Count} not compared"
             : $"{r.Changes.Count} change{(r.Changes.Count == 1 ? "" : "s")} ({Count(r, ChangeKind.Added)} added, {Count(r, ChangeKind.Removed)} removed, {Count(r, ChangeKind.Changed)} changed)";
 
     private static int Count(DiffResult r, ChangeKind kind) => r.Changes.Count(c => c.Kind == kind);
@@ -149,11 +155,30 @@ public static class DiffReport
         return escaped[..cut] + "…";
     }
 
-    private sealed record Doc(int SchemaVersion, Sol Old, Sol New, IReadOnlyList<Item> Changes, IReadOnlyList<string> NotCompared, Counts Summary);
+    private sealed record Doc(
+        int SchemaVersion,
+        int CanonicalizerVersion,
+        Sol Old,
+        Sol New,
+        IReadOnlyList<Item> Changes,
+        IReadOnlyList<string> NotCompared,
+        Counts Summary,
+        bool Complete,
+        IReadOnlyList<UnreadEntry> Unread,
+        IReadOnlyList<UncomparedEntry> Uncompared);
 
     private sealed record Sol(string UniqueName, string Version);
 
-    private sealed record Item(ChangeKind Kind, string Component, string Key, string? Name, string? Detail, IReadOnlyList<string> Risks);
+    private sealed record Item(
+        ChangeKind Kind,
+        string Component,
+        string Key,
+        string? Name,
+        string? Detail,
+        IReadOnlyList<string> Risks,
+        string Mode,
+        string? BeforeDigest,
+        string? AfterDigest);
 
     private sealed record Counts(int Added, int Removed, int Changed);
 }

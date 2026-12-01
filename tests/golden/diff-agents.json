@@ -1,5 +1,6 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
+  "canonicalizerVersion": 1,
   "old": {
     "uniqueName": "PowerOpsSeed",
     "version": "1.0.0.0"
@@ -17,7 +18,8 @@
       "risks": [
         "agent-instructions",
         "same-version"
-      ]
+      ],
+      "mode": "semantic"
     },
     {
       "kind": "changed",
@@ -27,7 +29,8 @@
       "risks": [
         "agent-tool",
         "same-version"
-      ]
+      ],
+      "mode": "semantic"
     },
     {
       "kind": "added",
@@ -36,7 +39,8 @@
       "risks": [
         "agent-tool",
         "same-version"
-      ]
+      ],
+      "mode": "semantic"
     }
   ],
   "notCompared": [],
@@ -44,5 +48,8 @@
     "added": 1,
     "removed": 0,
     "changed": 2
-  }
+  },
+  "complete": true,
+  "unread": [],
+  "uncompared": []
 }

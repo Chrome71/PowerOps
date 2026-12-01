@@ -137,4 +137,40 @@ public class DiffReportTests
         Assert.Equal(200 + 1, cell.Length); // 100 escaped underscores (200 chars) and the ellipsis
         Assert.DoesNotContain("\\…", cell);
     }
+
+    [Fact]
+    public void Summary_with_no_changes_and_notCompared_reports_incomplete_coverage_and_json_emits_v4_fields()
+    {
+        var incompleteNoChanges = Many(0) with
+        {
+            NotCompared = ["WebResources/: 1 file not compared by diff"],
+            Uncompared = [new UncomparedEntry("folder", "WebResources/", "new", 1)],
+        };
+
+        var textOut = new StringWriter();
+        DiffReport.WriteText(incompleteNoChanges, textOut);
+        Assert.Equal("Demo 1.0.0.0 → Demo 1.0.0.0\nno changes in the parts compared; 1 not compared\n", textOut.ToString());
+        Assert.Contains("no changes in the parts compared; 1 not compared", Markdown(incompleteNoChanges));
+
+        var withStructural = SolutionDiff.Compare(
+            B.Empty(),
+            B.Empty() with
+            {
+                Roles = [new Role("00000000-0000-0000-0000-000000000001", "Reader", ["prvRead"], "R.xml") { PrivilegeLevels = [("prvRead", "Global")], SettingsDigest = "s", BodyDigest = "b" }],
+                Unread = [new UnreadItem("table", "stx_Shell", "missing-entity-info")],
+                Uncompared = [new UncomparedItem("folder", "WebResources/", 2)],
+            });
+
+        var jsonOut = new StringWriter();
+        DiffReport.WriteJson(withStructural, jsonOut);
+        var json = jsonOut.ToString();
+        Assert.Contains("\"schemaVersion\": 4", json);
+        Assert.Contains("\"canonicalizerVersion\": 1", json);
+        Assert.Contains("\"complete\": false", json);
+        Assert.Contains("\"mode\": \"canonical-structured\"", json);
+        Assert.Contains("\"afterDigest\":", json);
+        Assert.DoesNotContain("\"beforeDigest\":", json);
+        Assert.Contains("\"unread\": [", json);
+        Assert.Contains("\"uncompared\": [", json);
+    }
 }

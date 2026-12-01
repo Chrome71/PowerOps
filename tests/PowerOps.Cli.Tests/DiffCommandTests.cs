@@ -53,6 +53,20 @@ public class DiffCommandTests : IDisposable
     public void Markdown_matches_golden() => Golden.Verify(Run("diff", V1, V2, "--format", "markdown").Out, "diff-seed.md");
 
     [Fact]
+    public void Structure_diff_matches_text_json_and_markdown_goldens()
+    {
+        var s1 = Path.Combine(Fixtures, "structure", "v1");
+        var s2 = Path.Combine(Fixtures, "structure", "v2");
+
+        var text = Run("diff", s1, s2);
+        Assert.Equal(1, text.Code);
+        Assert.NotEqual("", text.Err);
+        Golden.Verify(text.Out, "diff-structure.txt");
+        Golden.Verify(Run("diff", s1, s2, "--format", "json").Out, "diff-structure.json");
+        Golden.Verify(Run("diff", s1, s2, "--format", "markdown").Out, "diff-structure.md");
+    }
+
+    [Fact]
     public void Out_writes_the_report_to_a_file_and_still_exits_one()
     {
         var file = Path.Combine(_temp, "diff.json");
@@ -61,7 +75,7 @@ public class DiffCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Equal("", output);
-        Assert.Contains("\"schemaVersion\": 3", File.ReadAllText(file));
+        Assert.Contains("\"schemaVersion\": 4", File.ReadAllText(file));
     }
 
     [Fact]
