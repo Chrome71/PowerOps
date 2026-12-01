@@ -1,9 +1,11 @@
 ---
-status: approved
+status: signed-off
 review: done
 environment: null
 depth: deep
 supersedes: null
+signed-off: 2026-12-01
+signed-off-hash: 4ad8b920c352188cca9e0b21f653e058a0867f43a6c545ff200c08899cb1328e
 ---
 
 # M127: structural `diff` of tables, columns, relationships, roles, forms, views and app modules
