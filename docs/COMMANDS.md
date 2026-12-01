@@ -1027,7 +1027,7 @@ An approved plan whose sketches predate them gets their problems as warnings and
 
 ### Output
 
-The text line of a plan reads `<path>: <status>, review <review>, <n> open questions, <m> admin questions`, and the JSON has `openQuestions` and `adminQuestions`, each counting the list items under its own heading (`## Open questions`, `## Questions for your admin`).
+The text line of a plan reads `<path>: <status>, review <review>, <n> open questions, <m> admin questions`, and when a `signed-off`, `implementing` or `done` plan fails its sign-off check, `<status>` on the text line is marked `<status> (not valid: changed since sign-off)` or `<status> (not valid: signed without the tool)`. The JSON keeps `status` as the header's word, `signedOff` as the header's date (saying nothing about validity), and adds `signOff` (`valid`, `none`, `changed`, `without-tool` or `unread`), along with `openQuestions` and `adminQuestions`, each counting the list items under its own heading (`## Open questions`, `## Questions for your admin`).
 
 `plan status` also lists the reports in each plan folder: `review.md`, `security-solution.md` and `verify.md`, in that order, when present.
 In the JSON, `reports` holds one entry for each, with `file`, `state`, `stale`, `input`, `solutionHash` and `solutionStale`, and is empty when there is none.

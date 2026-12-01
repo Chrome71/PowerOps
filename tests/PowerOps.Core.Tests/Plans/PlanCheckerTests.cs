@@ -1498,4 +1498,52 @@ public class PlanCheckerTests : IDisposable
         File.Delete(Path.Combine(Path.GetDirectoryName(PlanFile)!, "decisions.md"));
         Assert.Equal(0, SignOffWith(null, null, "# Plan\n\n## Screens\n\nNone.\n").ExitCode);
     }
+
+    [Fact]
+    public void Sign_off_field_distinguishes_all_five_states_and_keeps_signed_off_date()
+    {
+        Write(Plan("draft", "pending"));
+        Assert.Equal("none", Check().SignOff);
+
+        Write(Plan("approved", "done"));
+        Assert.Equal("none", Check().SignOff);
+
+        Write(Plan("approved", "skipped", body: "# Plan\n"));
+        Assert.Equal(0, SignOff("2026-10-19").ExitCode);
+        var valid = Check();
+        Assert.Equal("signed-off", valid.Status);
+        Assert.Equal("valid", valid.SignOff);
+        Assert.Equal("2026-10-19", valid.SignedOff);
+
+        // Implementing and done plans matching their body hash are also valid.
+        Write(File.ReadAllText(PlanFile).Replace("status: signed-off", "status: implementing", StringComparison.Ordinal));
+        Assert.Equal("valid", Check().SignOff);
+        Write(File.ReadAllText(PlanFile).Replace("status: implementing", "status: done", StringComparison.Ordinal));
+        Assert.Equal("valid", Check().SignOff);
+
+        // Editing the body after sign-off preserves status and signedOff date while reporting SignOff = "changed".
+        foreach (var status in new[] { "signed-off", "implementing", "done" })
+        {
+            Write(Plan(status, "skipped", body: "# Plan\nedited\n", hash: valid.BodyHash, date: "2026-10-19"));
+            var changed = Check();
+            Assert.Equal(status, changed.Status);
+            Assert.Equal("2026-10-19", changed.SignedOff);
+            Assert.Equal("changed", changed.SignOff);
+            Assert.Contains(changed.Violations, v => v.StartsWith("changed since sign-off", StringComparison.Ordinal));
+        }
+
+        // Signed without the tool across signed-off, implementing and done.
+        foreach (var status in new[] { "signed-off", "implementing", "done" })
+        {
+            Write(Plan(status, "skipped"));
+            Assert.Equal("without-tool", Check().SignOff);
+        }
+
+        // Malformed header and unreadable plan both give SignOff = "unread".
+        Write("---\nstatus: draft\n# Plan\n");
+        Assert.Equal("unread", Check().SignOff);
+
+        Write("\0");
+        Assert.Equal("unread", Check().SignOff);
+    }
 }

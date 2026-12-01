@@ -99,4 +99,34 @@ public class PlanStatusReportTests
             + "3 plans, 0 violations, 2 warnings\n",
             w.ToString().Replace("\r\n", "\n"));
     }
+
+    [Fact]
+    public void Text_and_json_mark_invalid_sign_off_and_leave_valid_or_unread_plain()
+    {
+        using var t = new TempFolder();
+        var body = "# Plan\n";
+        t.Write("docs/plans/a-draft/plan.md", Plan("draft", "pending", body));
+        t.Write("docs/plans/b-changed/plan.md", $"---\nstatus: signed-off\nreview: skipped\nsigned-off: 2026-10-19\nsigned-off-hash: {new string('a', 64)}\nenvironment: null\n---\n# Plan\nedited\n");
+        t.Write("docs/plans/c-without-tool/plan.md", Plan("implementing", "skipped", body));
+        t.Write("docs/plans/d-done-changed/plan.md", $"---\nstatus: done\nreview: skipped\nsigned-off: 2026-10-19\nsigned-off-hash: {new string('a', 64)}\nenvironment: null\n---\n# Plan\nedited\n");
+        t.Write("docs/plans/e-bad/plan.md", "---\nstatus: draft\n# Plan\n");
+
+        var plans = PlanChecker.Discover(t.Path).Select(f => PlanChecker.Check(f, t.Path)).ToList();
+        var textOut = new StringWriter();
+        PlanStatusReport.WriteText(plans, textOut);
+        var text = textOut.ToString().Replace("\r\n", "\n");
+
+        Assert.Contains("docs/plans/a-draft: draft, review pending,", text);
+        Assert.Contains("docs/plans/b-changed: signed-off (not valid: changed since sign-off), review skipped,", text);
+        Assert.Contains("docs/plans/c-without-tool: implementing (not valid: signed without the tool), review skipped,", text);
+        Assert.Contains("docs/plans/d-done-changed: done (not valid: changed since sign-off), review skipped,", text);
+        Assert.Contains("docs/plans/e-bad: malformed header\n", text);
+
+        var jsonOut = new StringWriter();
+        PlanStatusReport.WriteJson(plans, jsonOut);
+        var json = jsonOut.ToString();
+        Assert.Contains("\"signedOff\": \"2026-10-19\",\n      \"signOff\": \"changed\"", json.Replace("\r\n", "\n"));
+        Assert.Contains("\"signOff\": \"without-tool\"", json);
+        Assert.Contains("\"signOff\": \"unread\"", json);
+    }
 }

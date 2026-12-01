@@ -11,6 +11,7 @@ public sealed record PlanReport(
     string? Status,
     string? Review,
     string? SignedOff,
+    string SignOff,
     string? Environment,
     string? Depth,
     string? Supersedes,
@@ -135,7 +136,7 @@ public static partial class PlanChecker
         {
             // One unreadable plan.md is that plan's violation; the other plans are still checked. The runtime's own messages hold the full path, so they are not printed.
             var problem = ex is InvalidDataException ? ex.Message.Replace(planFile, Display(planFile, baseDir), StringComparison.Ordinal) : $"{Display(planFile, baseDir)}: could not be read";
-            return new PlanReport(Display(folder, baseDir), null, null, null, null, null, null, 0, 0, null, false, [problem], [], [], null);
+            return new PlanReport(Display(folder, baseDir), null, null, null, "unread", null, null, null, 0, 0, null, false, [problem], [], [], null);
         }
 
         var violations = new List<string>();
@@ -180,11 +181,21 @@ public static partial class PlanChecker
             warnings.AddRange(prototype.Warnings);
         }
 
+        var signOff = doc.Header is not { } header ? "unread"
+            : header.Status is "draft" or "approved" ? "none"
+            : SignOffFault(header, doc.BodyHash) switch
+            {
+                null => "valid",
+                SignedWithoutTool => "without-tool",
+                _ => "changed",
+            };
+
         return new PlanReport(
             Display(folder, baseDir),
             doc.Header?.Status,
             doc.Header?.Review,
             doc.Header?.SignedOff?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            signOff,
             doc.Header?.Environment,
             doc.Header?.Depth,
             doc.Header?.Supersedes,
