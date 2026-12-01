@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Role name="Item Clerk" id="{00000000-0000-0000-0000-000000000011}">
+  <IsCustomizable>1</IsCustomizable>
+  <IsAutoAssigned>0</IsAutoAssigned>
+  <RolePrivileges xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <RolePrivilege level="Local" name="prvWritestx_item" />
+    <RolePrivilege level="Global" name="prvReadstx_item" />
+    <RolePrivilege level="Global" name="prvReadAppModule" />
+  </RolePrivileges>
+</Role>

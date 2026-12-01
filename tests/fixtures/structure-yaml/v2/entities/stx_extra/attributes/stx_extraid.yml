@@ -1,0 +1,10 @@
+attribute:
+  '@PhysicalName': stx_ExtraId
+  Type: primarykey
+  Name: stx_extraid
+  LogicalName: stx_extraid
+  RequiredLevel: systemrequired
+  displaynames:
+    displayname:
+      '@description': Extra
+      '@languagecode': 1033

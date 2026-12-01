@@ -1,0 +1,17 @@
+Entity:
+  Name:
+    '@LocalizedName': Extra
+    '@OriginalName': Extra
+    '#text': stx_extra
+  EntityInfo:
+    entity:
+      '@Name': stx_extra
+      LocalizedNames:
+        LocalizedName:
+          '@description': Extra
+          '@languagecode': 1033
+      LocalizedCollectionNames:
+        LocalizedCollectionName:
+          '@description': Extras
+          '@languagecode': 1033
+      EntitySetName: stx_extras

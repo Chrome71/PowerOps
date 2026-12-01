@@ -1,0 +1,17 @@
+Entity:
+  Name:
+    '@LocalizedName': Item
+    '@OriginalName': Item
+    '#text': stx_item
+  EntityInfo:
+    entity:
+      '@Name': stx_item
+      LocalizedNames:
+        LocalizedName:
+          '@description': Item
+          '@languagecode': 1033
+      LocalizedCollectionNames:
+        LocalizedCollectionName:
+          '@description': Items
+          '@languagecode': 1033
+      EntitySetName: stx_items

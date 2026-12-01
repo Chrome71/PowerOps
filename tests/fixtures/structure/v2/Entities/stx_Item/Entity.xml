@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Entity>
+  <Name OriginalName="Item" LocalizedName="Item">stx_Item</Name>
+  <EntityInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <entity Name="stx_Item">
+      <LocalizedNames>
+        <LocalizedName languagecode="1033" description="Item" />
+      </LocalizedNames>
+      <LocalizedCollectionNames>
+        <LocalizedCollectionName languagecode="1033" description="Items" />
+      </LocalizedCollectionNames>
+      <EntitySetName>stx_items</EntitySetName>
+      <attributes>
+        <attribute PhysicalName="stx_Quantity">
+          <Type>int</Type>
+          <Name>stx_quantity</Name>
+          <LogicalName>stx_quantity</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <displaynames>
+            <displayname languagecode="1033" description="Quantity" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="stx_Notes">
+          <Type>ntext</Type>
+          <Name>stx_notes</Name>
+          <LogicalName>stx_notes</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <displaynames>
+            <displayname description="Notes" languagecode="1033" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="stx_Name">
+          <Type>nvarchar</Type>
+          <Name>stx_name</Name>
+          <LogicalName>stx_name</LogicalName>
+          <RequiredLevel>required</RequiredLevel>
+          <displaynames>
+            <displayname languagecode="1033" description="Name" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="stx_ItemId">
+          <Type>primarykey</Type>
+          <Name>stx_itemid</Name>
+          <LogicalName>stx_itemid</LogicalName>
+          <RequiredLevel>systemrequired</RequiredLevel>
+          <displaynames>
+            <displayname languagecode="1033" description="Item" />
+          </displaynames>
+        </attribute>
+      </attributes>
+    </entity>
+  </EntityInfo>
+</Entity>

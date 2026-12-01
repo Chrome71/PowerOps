@@ -1,6 +1,6 @@
 ## PowerOps analyze
 
-**23 solutions, 0 errors, 76 warnings**
+**27 solutions, 0 errors, 76 warnings**
 
 ### tests/fixtures/agents/dataverse-tools: PowerOpsAgentTools 1.0.0.0
 
@@ -188,6 +188,22 @@ Not checked:
 Not checked:
 
 - PO014, PO018 and PO036 not checked for canvas app 'Work Items': its package CanvasApps/pops\_workitems\_2af60\_DocumentUri.msapp is not in the solution (canvas packages are kept out of Git by default; analyze the exported zip to check it).
+
+### tests/fixtures/structure-yaml/v1: StructureYamlSample 1.0.0.0
+
+No findings.
+
+### tests/fixtures/structure-yaml/v2: StructureYamlSample 1.1.0.0
+
+No findings.
+
+### tests/fixtures/structure/v1: StructureSample 1.0.0.0
+
+No findings.
+
+### tests/fixtures/structure/v2: StructureSample 1.1.0.0
+
+No findings.
 
 ### tests/fixtures/zips/ColumnLevelSecuritySampleSolution.zip: ColumnLevelSecuritySampleSolution 1.0.0.0
 

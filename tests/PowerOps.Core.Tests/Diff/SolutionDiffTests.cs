@@ -1050,4 +1050,200 @@ public class SolutionDiffTests
         Assert.Equal(["FieldSecurityProfiles: 1 element not compared by diff"], diff.NotCompared);
         Assert.False(diff.Complete);
     }
+
+    [Fact]
+    public void Structure_xml_fixture_covers_all_structural_changes_reorders_and_unreads()
+    {
+        var diff = SolutionDiff.Compare(
+            SolutionLoader.Load(Fx("structure", "v1"), new LoadContext { IncludeStructure = true }),
+            SolutionLoader.Load(Fx("structure", "v2"), new LoadContext { IncludeStructure = true }));
+
+        Assert.Contains(diff.Changes, c => c is { Component: "table", Kind: ChangeKind.Added, Key: "stx_Extra", Mode: "canonical-structured" });
+        Assert.Contains(diff.Changes, c => c is { Component: "table", Kind: ChangeKind.Removed, Key: "stx_Legacy", Mode: "canonical-structured" } && c.Risks.Contains(Risk.RemovedComponent));
+        Assert.DoesNotContain(diff.Changes, c => c.Key is "00000000-0000-0000-0000-000000000026" or "00000000-0000-0000-0000-000000000035" or "stx_Extra.stx_extraid" or "stx_Legacy.stx_legacyid");
+        Assert.Contains(diff.Changes, c => c is { Component: "column", Kind: ChangeKind.Changed, Key: "stx_Item.stx_name", Detail: "required: none → required" });
+        Assert.Contains(diff.Changes, c => c is { Component: "column", Kind: ChangeKind.Changed, Key: "stx_Item.stx_quantity", Detail: "type: nvarchar → int" });
+        Assert.Contains(diff.Changes, c => c is { Component: "column", Kind: ChangeKind.Added, Key: "stx_Item.stx_notes" });
+        Assert.Contains(diff.Changes, c => c is { Component: "column", Kind: ChangeKind.Removed, Key: "stx_Item.stx_oldcode" });
+        Assert.Contains(diff.Changes, c => c is { Component: "relationship", Kind: ChangeKind.Changed, Key: "stx_category_stx_item", Detail: "definition changed" });
+        Assert.Contains(diff.Changes, c => c is { Component: "relationship", Kind: ChangeKind.Added, Key: "stx_extra_stx_item" });
+        Assert.Contains(diff.Changes, c => c is { Component: "relationship", Kind: ChangeKind.Removed, Key: "stx_legacy_stx_item" });
+        Assert.Contains(diff.Changes, c => c is { Component: "role", Kind: ChangeKind.Added, Key: "00000000-0000-0000-0000-000000000013" });
+        Assert.Contains(diff.Changes, c => c is { Component: "role", Kind: ChangeKind.Removed, Key: "00000000-0000-0000-0000-000000000012" });
+        Assert.Contains(diff.Changes, c => c is { Component: "rolePrivilege", Kind: ChangeKind.Changed, Key: "00000000-0000-0000-0000-000000000011/prvReadstx_item", Detail: "level: Basic → Global" });
+        Assert.Contains(diff.Changes, c => c is { Component: "rolePrivilege", Kind: ChangeKind.Added, Key: "00000000-0000-0000-0000-000000000011/prvWritestx_item" });
+        Assert.Contains(diff.Changes, c => c is { Component: "rolePrivilege", Kind: ChangeKind.Removed, Key: "00000000-0000-0000-0000-000000000011/prvDeletestx_item" } && c.Risks.Count == 0);
+        Assert.Contains(diff.Changes, c => c is { Component: "form", Kind: ChangeKind.Changed, Key: "00000000-0000-0000-0000-000000000021", Detail: "definition changed" });
+        Assert.Contains(diff.Changes, c => c is { Component: "form", Kind: ChangeKind.Removed, Key: "00000000-0000-0000-0000-000000000022" });
+        Assert.Contains(diff.Changes, c => c is { Component: "form", Kind: ChangeKind.Added, Key: "00000000-0000-0000-0000-000000000023" });
+        Assert.Contains(diff.Changes, c => c is { Component: "view", Kind: ChangeKind.Changed, Key: "00000000-0000-0000-0000-000000000031", Detail: "definition changed" });
+        Assert.Contains(diff.Changes, c => c is { Component: "view", Kind: ChangeKind.Removed, Key: "00000000-0000-0000-0000-000000000032" });
+        Assert.Contains(diff.Changes, c => c is { Component: "view", Kind: ChangeKind.Added, Key: "00000000-0000-0000-0000-000000000033" });
+        Assert.Contains(diff.Changes, c => c is { Component: "appModule", Kind: ChangeKind.Changed, Key: "stx_OperationsApp" });
+        Assert.Contains(diff.Changes, c => c is { Component: "appModule", Kind: ChangeKind.Removed, Key: "stx_LegacyApp" });
+        Assert.Contains(diff.Changes, c => c is { Component: "appModule", Kind: ChangeKind.Added, Key: "stx_PortalApp" });
+
+        // Reordered items and unreadable counterparts produce no change.
+        Assert.DoesNotContain(diff.Changes, c => c.Key is "00000000-0000-0000-0000-000000000024" or "00000000-0000-0000-0000-000000000034" or "stx_ReorderApp" or "stx_reorder_stx_item" or "stx_Shell" or "00000000-0000-0000-0000-000000000025" or "stx_Item");
+
+        Assert.Contains(new UnreadEntry("table", "stx_Shell", "new", "missing-entity-info"), diff.Unread);
+        Assert.Contains(new UnreadEntry("form", "00000000-0000-0000-0000-000000000025", "new", "unreadable-xml"), diff.Unread);
+        Assert.Equal([new UncomparedEntry("folder", "WebResources/", "new", 1)], diff.Uncompared);
+        Assert.False(diff.Complete);
+    }
+
+    [Fact]
+    public void Structure_yaml_fixture_and_pure_reorder_and_export_zip_parity_and_canvas_editor_state_behave_as_specified()
+    {
+        var yamlDiff = SolutionDiff.Compare(
+            SolutionLoader.Load(Fx("structure-yaml", "v1", "solutions", "StructureYamlSample", "solution.yml"), new LoadContext { IncludeStructure = true }),
+            SolutionLoader.Load(Fx("structure-yaml", "v2", "solutions", "StructureYamlSample", "solution.yml"), new LoadContext { IncludeStructure = true }));
+
+        Assert.Contains(yamlDiff.Changes, c => c is { Component: "table", Kind: ChangeKind.Added, Key: "stx_extra" });
+        Assert.Contains(yamlDiff.Changes, c => c is { Component: "table", Kind: ChangeKind.Removed, Key: "stx_legacy" });
+        Assert.Contains(yamlDiff.Changes, c => c is { Component: "column", Kind: ChangeKind.Changed, Key: "stx_item.stx_name", Detail: "required: none → required" });
+        Assert.Contains(yamlDiff.Changes, c => c is { Component: "column", Kind: ChangeKind.Changed, Key: "stx_item.stx_quantity", Detail: "type: nvarchar → int" });
+        Assert.Contains(yamlDiff.Changes, c => c is { Component: "relationship", Kind: ChangeKind.Changed, Key: "stx_category_stx_item", Detail: "definition changed" });
+        Assert.Contains(yamlDiff.Changes, c => c is { Component: "form", Kind: ChangeKind.Changed, Key: "00000000-0000-0000-0000-000000000021" });
+        Assert.Contains(yamlDiff.Changes, c => c is { Component: "view", Kind: ChangeKind.Changed, Key: "00000000-0000-0000-0000-000000000031" });
+        Assert.DoesNotContain(yamlDiff.Changes, c => c.Key is "00000000-0000-0000-0000-000000000024" or "00000000-0000-0000-0000-000000000034" or "stx_reorder_stx_item" or "stx_Shell" or "00000000-0000-0000-0000-000000000025" or "stx_item");
+        Assert.Contains(new UnreadEntry("table", "stx_Shell", "new", "missing-entity-info"), yamlDiff.Unread);
+        Assert.Contains(new UnreadEntry("form", "00000000-0000-0000-0000-000000000025", "new", "unreadable-xml"), yamlDiff.Unread);
+        Assert.Equal([new UncomparedEntry("folder", "WebResources/", "new", 1)], yamlDiff.Uncompared);
+        Assert.False(yamlDiff.Complete);
+
+        // Pure reorder of filenames, column order, privilege order, appModule siteMap/page/role map order, attribute order, namespaces and whitespace produces no changes.
+        using var origMaps = new TempFolder();
+        using var reorderedMaps = new TempFolder();
+        foreach (var file in Directory.EnumerateFiles(Fx("structure", "v1"), "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(Fx("structure", "v1"), file).Replace('\\', '/');
+            var origText = File.ReadAllText(file);
+            var reorderedRel = rel;
+            var reorderedText = origText;
+            if (rel.Equals("AppModules/stx_ReorderApp/AppModule.xml", StringComparison.Ordinal))
+            {
+                origText = """
+                    <AppModule>
+                      <UniqueName>stx_ReorderApp</UniqueName>
+                      <AppModuleComponents>
+                        <AppModuleComponent type="62" schemaName="stx_MapA" />
+                        <AppModuleComponent type="62" schemaName="stx_MapB" />
+                      </AppModuleComponents>
+                      <appelements>
+                        <appelement><canvasappid><name>stx_page1</name></canvasappid></appelement>
+                        <appelement><canvasappid><name>stx_page2</name></canvasappid></appelement>
+                      </appelements>
+                      <AppModuleRoleMaps>
+                        <Role id="{00000000-0000-0000-0000-000000000011}" />
+                        <Role id="{627090ff-40a3-4053-8790-584edc5be201}" />
+                      </AppModuleRoleMaps>
+                    </AppModule>
+                    """;
+                reorderedText = """
+                    <AppModule xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+                      <UniqueName>stx_ReorderApp</UniqueName>
+                      <AppModuleComponents>
+                        <AppModuleComponent schemaName="stx_MapB" type="62" />
+                        <AppModuleComponent schemaName="stx_MapA" type="62" />
+                      </AppModuleComponents>
+                      <appelements>
+                        <appelement><canvasappid><name>stx_page2</name></canvasappid></appelement>
+                        <appelement><canvasappid><name>stx_page1</name></canvasappid></appelement>
+                      </appelements>
+                      <AppModuleRoleMaps>
+                        <Role id="{627090ff-40a3-4053-8790-584edc5be201}" />
+                        <Role id="{00000000-0000-0000-0000-000000000011}" />
+                      </AppModuleRoleMaps>
+                    </AppModule>
+                    """;
+            }
+            else if (rel.Equals("Other/Relationships/A_Reorder.xml", StringComparison.Ordinal))
+            {
+                reorderedRel = "Other/Relationships/Z_Renamed.xml";
+                reorderedText = origText.Replace("<EntityRelationships xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">", "<EntityRelationships>").Replace("<EntityRelationship Name=\"stx_reorder_stx_item\">", "<EntityRelationship Name=\"stx_reorder_stx_item\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">");
+            }
+            else if (rel.Equals("Roles/Item Clerk.xml", StringComparison.Ordinal))
+            {
+                reorderedText = origText
+                    .Replace(
+                        "    <RolePrivilege name=\"prvReadAppModule\" level=\"Global\" />\n    <RolePrivilege name=\"prvReadstx_item\" level=\"Basic\" />\n    <RolePrivilege name=\"prvDeletestx_item\" level=\"Basic\" />",
+                        "    <RolePrivilege level=\"Basic\" name=\"prvDeletestx_item\" />\n    <RolePrivilege name=\"prvReadstx_item\" level=\"Basic\" />\n    <RolePrivilege name=\"prvReadAppModule\" level=\"Global\" />");
+            }
+            else if (rel.Equals("Entities/stx_Item/Entity.xml", StringComparison.Ordinal))
+            {
+                reorderedText = origText
+                    .Replace("<attribute PhysicalName=\"stx_ItemId\">", "<attribute PhysicalName=\"stx_ItemId\"  >")
+                    .Replace("<displayname description=\"Name\" languagecode=\"1033\" />", "<displayname languagecode=\"1033\" description=\"Name\" />");
+            }
+
+            origMaps.Write(rel, origText);
+            reorderedMaps.Write(reorderedRel, reorderedText);
+        }
+
+        var v1Loaded = SolutionLoader.Load(Fx("structure", "v1"), new LoadContext { IncludeStructure = true });
+        var reorderedDiff = SolutionDiff.Compare(
+            SolutionLoader.Load(origMaps.Path, new LoadContext { IncludeStructure = true }),
+            SolutionLoader.Load(reorderedMaps.Path, new LoadContext { IncludeStructure = true }));
+        Assert.Empty(reorderedDiff.Changes);
+        Assert.True(reorderedDiff.Complete);
+
+        // Disk-loaded AppModule siteMaps/pages/roles diff formatting.
+        reorderedMaps.Write("AppModules/stx_ReorderApp/AppModule.xml", """
+            <AppModule>
+              <UniqueName>stx_ReorderApp</UniqueName>
+              <AppModuleComponents><AppModuleComponent type="62" schemaName="stx_MapB" /><AppModuleComponent type="62" schemaName="stx_MapC" /></AppModuleComponents>
+              <appelements><appelement><canvasappid><name>stx_page2</name></canvasappid></appelement><appelement><canvasappid><name>stx_page3</name></canvasappid></appelement></appelements>
+              <AppModuleRoleMaps><Role id="{00000000-0000-0000-0000-000000000011}" /></AppModuleRoleMaps>
+            </AppModule>
+            """);
+        var appMapDiff = SolutionDiff.Compare(
+            SolutionLoader.Load(origMaps.Path, new LoadContext { IncludeStructure = true }),
+            SolutionLoader.Load(reorderedMaps.Path, new LoadContext { IncludeStructure = true }));
+        var appMapChange = Assert.Single(appMapDiff.Changes, c => c is { Component: "appModule", Key: "stx_ReorderApp" });
+        Assert.StartsWith("siteMaps: +stx_MapC, -stx_MapA; pages: +stx_page3, -stx_page1; roles: -627090ff-40a3-4053-8790-5", appMapChange.Detail);
+
+        // Structure v1 unpacked folder vs export-shaped managed zip matches on every Row 1 structural kind.
+        using var z = new TempFolder();
+        var exportZip = Path.Combine(z.Path, "structure-export.zip");
+        SolutionZip.CreateExport(Fx("structure", "v1"), exportZip, managed: true);
+        var exportDiff = SolutionDiff.Compare(v1Loaded, SolutionLoader.Load(exportZip, new LoadContext { IncludeStructure = true }));
+        var onlyManaged = Assert.Single(exportDiff.Changes);
+        Assert.Equal(("solution", "managed", "unmanaged → managed"), (onlyManaged.Component, onlyManaged.Key, onlyManaged.Detail));
+        Assert.True(exportDiff.Complete);
+
+        // powerops-seed-yaml v1 vs v2 is complete, _EditorState.pa.yaml edits are ignored, and Screen1.pa.yaml edits emit definition changed.
+        var seedYamlDiff = SolutionDiff.Compare(
+            SolutionLoader.Load(Fx("powerops-seed-yaml", "v1", "solutions", "PowerOpsSeed", "solution.yml"), new LoadContext { IncludeStructure = true }),
+            SolutionLoader.Load(Fx("powerops-seed-yaml", "v2", "solutions", "PowerOpsSeed", "solution.yml"), new LoadContext { IncludeStructure = true }));
+        Assert.True(seedYamlDiff.Complete);
+        Assert.Empty(seedYamlDiff.Unread);
+        Assert.Empty(seedYamlDiff.Uncompared);
+
+        using var yamlCopy = new TempFolder();
+        foreach (var file in Directory.EnumerateFiles(Fx("powerops-seed-yaml", "v1"), "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(Fx("powerops-seed-yaml", "v1"), file).Replace('\\', '/');
+            var text = File.ReadAllText(file);
+            if (rel.EndsWith("_EditorState.pa.yaml", StringComparison.OrdinalIgnoreCase))
+            {
+                text += "\n# editor-only change\n";
+            }
+
+            yamlCopy.Write(rel, text);
+        }
+
+        var seedV1 = SolutionLoader.Load(Fx("powerops-seed-yaml", "v1", "solutions", "PowerOpsSeed", "solution.yml"), new LoadContext { IncludeStructure = true });
+        var editorDiff = SolutionDiff.Compare(seedV1, SolutionLoader.Load(Path.Combine(yamlCopy.Path, "solutions", "PowerOpsSeed", "solution.yml"), new LoadContext { IncludeStructure = true }));
+        Assert.Empty(editorDiff.Changes);
+        Assert.True(editorDiff.Complete);
+
+        var screenRel = Directory.EnumerateFiles(yamlCopy.Path, "*.pa.yaml", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(yamlCopy.Path, f).Replace('\\', '/'))
+            .First(p => !p.EndsWith("_EditorState.pa.yaml", StringComparison.OrdinalIgnoreCase));
+        yamlCopy.Write(screenRel, File.ReadAllText(Path.Combine(yamlCopy.Path, screenRel)).Replace("Label", "UpdatedLabel", StringComparison.Ordinal) + "\nScreens:\n  Changed: true\n");
+        var screenDiff = SolutionDiff.Compare(seedV1, SolutionLoader.Load(Path.Combine(yamlCopy.Path, "solutions", "PowerOpsSeed", "solution.yml"), new LoadContext { IncludeStructure = true }));
+        var screenChange = Assert.Single(screenDiff.Changes);
+        Assert.Equal((ChangeKind.Changed, "canvasApp", "pops_workitems_2af60", "definition changed"), (screenChange.Kind, screenChange.Component, screenChange.Key, screenChange.Detail));
+    }
 }

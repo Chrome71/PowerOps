@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppModule>
+  <UniqueName>stx_ReorderApp</UniqueName>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <Descriptions>
+    <Description description="Reorder app" languagecode="1033" />
+  </Descriptions>
+  <AppModuleRoleMaps>
+    <Role id="{00000000-0000-0000-0000-000000000011}" />
+    <Role id="{627090ff-40a3-4053-8790-584edc5be201}" />
+  </AppModuleRoleMaps>
+</AppModule>

@@ -49,7 +49,7 @@ The ten solution cases include their plans, decision logs, previous/current fold
 
 ## Other PowerOps fixtures
 
-These project fixtures are Apache-2.0. Each synthetic flow in the final six rows has its own scenario. For split assignment they share one conservative group because the later fixtures successively reuse the earlier file layouts. The notice distinguishes observed layouts from tenant exports. [Fixture notice](../tests/fixtures/NOTICE.md)
+These project fixtures are Apache-2.0. Each synthetic fixture in the final rows has its own scenario. For split assignment they share one conservative group because the later fixtures successively reuse the earlier file layouts. The notice distinguishes observed layouts from tenant exports. [Fixture notice](../tests/fixtures/NOTICE.md)
 
 | lineage_id | Tracked fixture | Provenance | Origin and transformations |
 |---|---|---|---|
@@ -65,6 +65,7 @@ These project fixtures are Apache-2.0. Each synthetic flow in the final six rows
 | `synthetic-dataverse-flows` | `tests/fixtures/flow-limits/` | hand-written | M99, 2026-11-12. Recurrence, static result, silent catch and approval timeout in the skipped-body layout. |
 | `synthetic-dataverse-flows` | `tests/fixtures/flow-secrets/` | hand-written | M100, 2026-11-12. Three synthetic variables and one flow in the limits layout. No real secret values. |
 | `synthetic-dataverse-flows` | `tests/fixtures/flow-credits/` | hand-written | M123, 2026-11-22. Agent-flow and AI Builder examples in the secrets layout with a fake prompt ID. |
+| `synthetic-dataverse-flows` | `tests/fixtures/structure/`, `tests/fixtures/structure-yaml/` | hand-written | M127, 2026-12-01. Synthetic unpacked XML and Dataverse Git YAML structural diff pairs (`stx` prefix, fake IDs, no tenant export). |
 
 ## Plan cases and pilot
 

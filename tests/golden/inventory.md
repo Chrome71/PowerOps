@@ -875,6 +875,150 @@ None.
 
 None.
 
+## tests/fixtures/structure-yaml/v1 (StructureYamlSample)
+
+### licenceDrivers
+
+None.
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+| Not read |
+|---|
+| canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported |
+
+## tests/fixtures/structure-yaml/v2 (StructureYamlSample)
+
+### licenceDrivers
+
+None.
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+| Not read |
+|---|
+| canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported |
+
+## tests/fixtures/structure/v1 (StructureSample)
+
+### licenceDrivers
+
+| Driver | Needs | Where | Sources |
+|---|---|---|---|
+| model-driven-app | A model-driven app is premium: its users need Power Apps Premium or per app. | stx\_LegacyApp; stx\_OperationsApp; stx\_ReorderApp | https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq |
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+None.
+
+## tests/fixtures/structure/v2 (StructureSample)
+
+### licenceDrivers
+
+| Driver | Needs | Where | Sources |
+|---|---|---|---|
+| model-driven-app | A model-driven app is premium: its users need Power Apps Premium or per app. | stx\_OperationsApp; stx\_PortalApp; stx\_ReorderApp | https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq |
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+None.
+
 ## tests/fixtures/zips/ColumnLevelSecuritySampleSolution.zip (ColumnLevelSecuritySampleSolution)
 
 ### licenceDrivers

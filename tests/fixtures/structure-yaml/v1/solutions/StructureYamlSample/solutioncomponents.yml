@@ -1,0 +1,19 @@
+SolutionComponents:
+  Component:
+  - '@path': /entities/stx_item
+  - '@path': /entities/stx_item/attributes/stx_itemid.yml
+  - '@path': /entities/stx_item/attributes/stx_name.yml
+  - '@path': /entities/stx_item/attributes/stx_quantity.yml
+  - '@path': /entities/stx_item/attributes/stx_oldcode.yml
+  - '@path': /entities/stx_item/formxml/main/00000000-0000-0000-0000-000000000021
+  - '@path': /entities/stx_item/formxml/quick/00000000-0000-0000-0000-000000000022
+  - '@path': /entities/stx_item/formxml/main/00000000-0000-0000-0000-000000000024
+  - '@path': /entities/stx_item/savedqueries/00000000-0000-0000-0000-000000000031
+  - '@path': /entities/stx_item/savedqueries/00000000-0000-0000-0000-000000000032
+  - '@path': /entities/stx_item/savedqueries/00000000-0000-0000-0000-000000000034
+  - '@path': /entities/stx_legacy
+  - '@path': /entities/stx_legacy/attributes/stx_legacyid.yml
+  - '@path': /entityrelationships/stx_category_stx_item
+  - '@path': /entityrelationships/stx_legacy_stx_item
+  - '@path': /entityrelationships/stx_reorder_stx_item
+  - '@path': /publishers/stxpublisher

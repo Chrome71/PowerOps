@@ -1484,6 +1484,86 @@
       "notRead": []
     },
     {
+      "path": "tests/fixtures/structure-yaml/v1",
+      "uniqueName": "StructureYamlSample",
+      "licenceDrivers": [],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": [
+        "canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported"
+      ]
+    },
+    {
+      "path": "tests/fixtures/structure-yaml/v2",
+      "uniqueName": "StructureYamlSample",
+      "licenceDrivers": [],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": [
+        "canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported"
+      ]
+    },
+    {
+      "path": "tests/fixtures/structure/v1",
+      "uniqueName": "StructureSample",
+      "licenceDrivers": [
+        {
+          "id": "model-driven-app",
+          "need": "A model-driven app is premium: its users need Power Apps Premium or per app.",
+          "sources": [
+            "https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq"
+          ],
+          "verified": "2026-11-12",
+          "where": [
+            "stx_LegacyApp",
+            "stx_OperationsApp",
+            "stx_ReorderApp"
+          ]
+        }
+      ],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": []
+    },
+    {
+      "path": "tests/fixtures/structure/v2",
+      "uniqueName": "StructureSample",
+      "licenceDrivers": [
+        {
+          "id": "model-driven-app",
+          "need": "A model-driven app is premium: its users need Power Apps Premium or per app.",
+          "sources": [
+            "https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq"
+          ],
+          "verified": "2026-11-12",
+          "where": [
+            "stx_OperationsApp",
+            "stx_PortalApp",
+            "stx_ReorderApp"
+          ]
+        }
+      ],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": []
+    },
+    {
       "path": "tests/fixtures/zips/ColumnLevelSecuritySampleSolution.zip",
       "uniqueName": "ColumnLevelSecuritySampleSolution",
       "licenceDrivers": [],

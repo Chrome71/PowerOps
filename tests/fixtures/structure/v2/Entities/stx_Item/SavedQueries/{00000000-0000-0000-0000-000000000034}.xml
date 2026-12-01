@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<savedqueries>
+  <savedquery xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <IsCustomizable>1</IsCustomizable>
+    <isdefault>1</isdefault>
+    <savedqueryid>{00000000-0000-0000-0000-000000000034}</savedqueryid>
+    <querytype>0</querytype>
+    <fetchxml>
+      <fetch mapping="logical" version="1.0">
+        <entity name="stx_item">
+          <attribute name="stx_itemid" />
+          <filter type="and">
+            <condition value="0" operator="eq" attribute="statecode" />
+          </filter>
+        </entity>
+      </fetch>
+    </fetchxml>
+    <LocalizedNames>
+      <LocalizedName languagecode="1033" description="Reorder View" />
+    </LocalizedNames>
+  </savedquery>
+</savedqueries>

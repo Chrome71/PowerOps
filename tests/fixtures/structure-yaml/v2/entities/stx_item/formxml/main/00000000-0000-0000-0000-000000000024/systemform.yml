@@ -1,0 +1,26 @@
+systemform:
+  formid: '{00000000-0000-0000-0000-000000000024}'
+  IntroducedVersion: 1.0
+  form:
+    tabs:
+      tab:
+        '@id': '{00000000-0000-0000-0000-000000000024}'
+        '@verticallayout': true
+        labels:
+          label:
+            '@languagecode': 1033
+            '@description': Reorder
+        columns:
+          column:
+            '@width': 100%
+            sections:
+              section:
+                '@showbar': false
+                '@id': '{00000000-0000-0000-0000-000000000091}'
+                rows:
+                  row:
+                  - cell:
+                      '@id': '{00000000-0000-0000-0000-000000000092}'
+                      control:
+                        '@datafieldname': stx_name
+                        '@id': stx_name

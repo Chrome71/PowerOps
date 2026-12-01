@@ -1,0 +1,10 @@
+attribute:
+  '@PhysicalName': stx_Name
+  Type: nvarchar
+  Name: stx_name
+  LogicalName: stx_name
+  RequiredLevel: required
+  displaynames:
+    displayname:
+      '@description': Name
+      '@languagecode': 1033

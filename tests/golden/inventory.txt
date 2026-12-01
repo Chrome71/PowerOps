@@ -426,6 +426,74 @@ tests/fixtures/powerops-seed/v2 (PowerOpsSeed)
     none
   notRead (0):
     none
+tests/fixtures/structure-yaml/v1 (StructureYamlSample)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (1):
+    canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported
+tests/fixtures/structure-yaml/v2 (StructureYamlSample)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (1):
+    canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported
+tests/fixtures/structure/v1 (StructureSample)
+  licenceDrivers (1):
+    model-driven-app: A model-driven app is premium: its users need Power Apps Premium or per app. where: stx_LegacyApp; stx_OperationsApp; stx_ReorderApp sources: https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/structure/v2 (StructureSample)
+  licenceDrivers (1):
+    model-driven-app: A model-driven app is premium: its users need Power Apps Premium or per app. where: stx_OperationsApp; stx_PortalApp; stx_ReorderApp sources: https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
 tests/fixtures/zips/ColumnLevelSecuritySampleSolution.zip (ColumnLevelSecuritySampleSolution)
   licenceDrivers (0):
     none

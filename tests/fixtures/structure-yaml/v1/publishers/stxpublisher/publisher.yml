@@ -1,0 +1,9 @@
+Publisher:
+  UniqueName: stxpublisher
+  LocalizedNames:
+    LocalizedName:
+      '@description': Structure Publisher
+      '@languagecode': 1033
+  Descriptions: 
+  CustomizationPrefix: stx
+  CustomizationOptionValuePrefix: 10000

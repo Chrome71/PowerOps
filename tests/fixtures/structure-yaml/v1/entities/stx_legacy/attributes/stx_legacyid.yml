@@ -1,0 +1,10 @@
+attribute:
+  '@PhysicalName': stx_LegacyId
+  Type: primarykey
+  Name: stx_legacyid
+  LogicalName: stx_legacyid
+  RequiredLevel: systemrequired
+  displaynames:
+    displayname:
+      '@description': Legacy
+      '@languagecode': 1033
