@@ -216,12 +216,19 @@ Options:
 
 ### What it does
 
-It loads both solutions and compares the solution unique name, version, managed flag and publisher, root components, missing dependencies, connection references, environment variables, flows, canvas apps, and Copilot Studio agents (their instructions and Work IQ workloads) and agent tools (their action, MCP flag and mode, and for an `McpTool` of the new authoring UI also its connection reference and operation id), read as `analyze` reads them (so keys that start with `@` or `#` in an agent's YAML are read as names, and only a key that is not plain text or is empty leaves a tool file unread and its tool uncompared).
+It loads both solutions (with structural loading enabled) and compares:
+
+- the solution unique name, version, managed flag and publisher,
+- root components, missing dependencies, connection references, environment variables, flows and canvas apps (including YAML `canvasapps/<n>/<n>_DocumentUri/Src/*.pa.yaml` formulas, excluding `*_EditorState.pa.yaml`, folded into the canvas app's canonical digest),
+- Copilot Studio agents (their instructions and Work IQ workloads) and agent tools (their action, MCP flag and mode, and for an `McpTool` of the new authoring UI also its connection reference and operation id), read as `analyze` reads them (so keys that start with `@` or `#` in an agent's YAML are read as names, and only a key that is not plain text or is empty leaves a tool file unread and its tool uncompared),
+- and the eight structural component kinds: `table` (including `RibbonDiff` / `ribbondiff.yml`), `column` (type, requiredness and canonical settings), `relationship` (`type`, `referencing`, `referenced` and canonical settings), `role` (`name` and canonical settings), `rolePrivilege` (`level`), `form`, `view` and `appModule` (`siteMaps`, `pages`, `roles` and canonical settings). In the YAML layout, `role` and `appModule` files stay uncompared (`notCompared` / `uncompared`).
+
+When a parent `table` is added or removed as a whole, its child `column`, `form` and `view` items are suppressed (`table` only, carrying the composite subtree digest); when a parent `role` is added or removed as a whole, its child `rolePrivilege` items are suppressed (`role` only, carrying the composite role + privileges digest). Duplicate case-insensitive keys within one side are rejected and recorded in `unread` (`duplicate-key`) for those eight new kinds; existing kinds keep first-wins matching.
 
 For an agent it compares its instructions (the text of its single Custom GPT component, or of `configuration.json`'s segments when it has no such component), its tools, and its Work IQ workloads (`IQCapability` components, matched by schema name and compared by capability and access, inside the agent's change as `IQCapability <schema name>: <capability> <access> → <capability> <access>`; a workload change carries no risk label).
 The logical name of an `McpTool`'s connection reference is printed when it changes.
 
-File paths, ordering, flow JSON key order and whitespace, `operationMetadataId` in an action's or a trigger's `metadata` under `properties.definition` (nested actions included; it is compared anywhere else, and in a flow of any other layout), and XML whitespace in canvas app metadata are not differences, so a folder and its exported zip compare equal.
+File paths, file names, ordering (tables, columns, privileges, app-module role/site-map/page sets), flow JSON key order and whitespace, `operationMetadataId` in an action's or a trigger's `metadata` under `properties.definition` (nested actions included; it is compared anywhere else, and in a flow of any other layout), XML attribute order, namespace-declaration placement and insignificant whitespace are not differences, so a folder and its exported zip of the same layout compare equal on structural components.
 Classic workflows and business rules are compared by name, category and state only (their XAML is not read).
 Environment variable current values are reported as changed, added or removed but never printed.
 A canvas app whose `AppVersion` timestamp changed is reported as republished, since an edit changes the app package and the timestamp.
@@ -230,16 +237,17 @@ A canvas app whose `AppVersion` timestamp changed is reported as republished, si
 
 Some changes carry a risk label:
 
-- `removed-component` (a managed upgrade deletes components that are no longer in the new version, [per Microsoft Learn](https://learn.microsoft.com/en-us/power-platform/alm/solution-concepts-alm)),
+- `removed-component` (a managed upgrade deletes components that are no longer in the new version, [per Microsoft Learn](https://learn.microsoft.com/en-us/power-platform/alm/solution-concepts-alm); emitted for removed `table`, `column`, `relationship`, `role`, `form`, `view` and `appModule` as well as existing component kinds, and not for `rolePrivilege`),
 - `flow-state` (a cloud flow was turned on or off),
 - `connection-reference` and `environment-variable` (added or removed),
 - `agent-tool` (an agent tool was added or removed, or its mode, whose credentials it uses, changed),
 - `agent-instructions` (an agent's instructions changed; the text is never printed)
 - and `same-version` (on every change when the two solutions have the same unique name, ignoring case, and equal versions, compared as `deploy plan` compares them: `deploy plan` would `skip` a zip built from the new one, so raise the version; the label belongs to the pair, so it is on every change of such a diff and a consumer may read it from any one).
 
+When `changes` is empty and `notCompared` is non-empty, text and Markdown summarize the run as `no changes in the parts compared; <n> not compared` instead of `no changes`.
 Markdown is cut at a whole row below 60,000 characters, with a note on how many changes were left out, so it fits in a pull request comment.
 JSON follows [docs/schemas/diff.schema.json](schemas/diff.schema.json).
-Its `schemaVersion` is 3 (`deploy plan` is at 3, `drift` and `inventory` at 2, and every other output is at 1): version 2 added the `agent` and `agentTool` components and the two agent risk labels, version 3 added the `same-version` risk label, and neither removed or renamed anything, so a consumer that checks the version accepts 3, and one that validates the output takes the new schema ([Versioning](schemas/README.md#versioning)).
+Its `schemaVersion` is 4 (`deploy plan` is at 3, `drift` and `inventory` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, and version 4 added the eight structural component kinds, top-level `canonicalizerVersion` (`1`), `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes ([Versioning](schemas/README.md#versioning)).
 
 ### Exit codes
 
@@ -247,13 +255,14 @@ Exit codes: `0` no differences, `1` differences found, `2` usage error (bad opti
 
 ### Limits
 
-It does not compare an agent's authentication mode, recognizer, settings other than the instructions (such as the model and web search), components of a type other than topics and tools, a tool's or workload's name, description or state, or an `McpTool`'s `connectorId` (its connection reference is compared).
-An empty `notCompared` therefore means the instructions, tools and Work IQ workloads were read, not that the agent is equal.
+Forms (`systemform`), views (`savedquery`), ribbons (`RibbonDiffXml`) and the remaining settings of tables, columns, relationships, roles and app modules are compared canonically only (`definition changed`), never with their XML/FetchXML content printed.
+Classic workflows and business-rule XAML files are compared by name, category and state only.
+It also does not compare an agent's authentication mode, recognizer, settings other than the instructions (such as the model and web search), components of a type other than topics and tools, a tool's or workload's name, description or state, or an `McpTool`'s `connectorId` (its connection reference is compared).
+An empty `notCompared` (`complete: true`) therefore means every compared file and structural part was read and no uncompared folder, file or element was present, not that business-rule XAML or ignored agent settings are equal.
 
-An agent whose instructions it can't read in one of the two versions (no single Custom GPT component whose instructions are text, and no `configuration.json` segments it reads: only `StaticSegment` items with text are read), an agent whose Custom GPT component sits beside `configuration.json` instructions that differ from it or can't be read (only the component's are compared), or whose type-9 components are of a kind it doesn't read (any kind but `TaskDialog`, `McpTool` and `IQCapability` with the fields it reads, topics (`AdaptiveDialog`) and child agents (`AgentDialog`), such as the other tool kinds of the GitHub Copilot harness), is listed as not compared: one `note:` line on stderr per item (at most 20, then a count), the JSON's `notCompared` and a `Not compared:` list in the Markdown above the table.
-The exit code doesn't change, so `no changes` beside such a note means those parts were not compared, not that they are equal.
-
-It does not compare security roles, tables, columns, forms, views or app modules and their role maps, or other components it does not read yet, so its `no changes` says nothing about them.
+Remaining files, folders, uncompared `Customizations.xml` / `Other/*.xml` elements (including `WebResources/`, `PluginAssemblies/`, `AppModuleSiteMaps/`, binary `.msapp` packages, `Workflows/*.xaml`, and YAML `roles/` and `appmodules/`), unreadable or over-budget structural files (`unreadable-xml`, `missing-entity-info`, `read-budget`), duplicate structural keys (`duplicate-key`), and unreadable agent instructions or unsupported agent subcomponent kinds are reported in `notCompared` (as well as `unread` / `uncompared` in JSON, setting `complete: false`): one `note:` line on stderr per item (at most 20, then a count), and a `Not compared:` list in Markdown above the table.
+The exit code doesn't change, so `no changes in the parts compared; <n> not compared` means those parts were unread or not compared, not that they are equal.
+When comparing an unpacked XML solution or exported zip directly against a Dataverse Git YAML solution, canonical/composite digests can report `definition changed` where exported XML includes elements or child ordering that YAML omits, and YAML `roles/` and `appmodules/` stay in `uncompared`.
 
 ## manifest
 
@@ -269,7 +278,7 @@ The exit codes and the stderr notes do not change.
 
 ### What it does
 
-`diff` compares only what its section lists; `manifest` is the check for the rest of a solution (security roles, tables, forms, views, app modules), because it says whether any file of it differs.
+`diff` compares what its section lists; `manifest` is the check for the rest of a solution (web resources, plug-in assemblies, site maps, business-rule XAML, binary `.msapp` packages and exact file bytes), because it says whether any file of it differs.
 
 ### Output
 
@@ -712,11 +721,11 @@ With no such `docs/plans` it says nothing about reports, and when that folder ca
 The check reads only those reports: it changes neither the report, the plan file, the hash nor the exit code.
 
 For a zip that no report records, it also prints `note: <zip>: ...` lines as evidence, never as a cover.
-For each ready report whose `input:` (a folder or a zip under the repository root) is of a solution with the zip's unique name and still has the digest the report recorded, one note says `docs/plans/<name>: reviewed '<input>' (digest current); diff against the zip: <n> changes besides the managed flag; not compared by diff: security roles, tables, columns, forms, views, app modules and their role maps; this is evidence, not a link` (reviews of one input share a note, which names up to three plan folders and then `and <m> more`; `; diff could not read <k> parts` follows the count when `diff` left a part unread).
+For each ready report whose `input:` (a folder or a zip under the repository root) is of a solution with the zip's unique name and still has the digest the report recorded, one note says `docs/plans/<name>: reviewed '<input>' (digest current); diff against the zip: <n> changes besides the managed flag; business-rule XAML compared by name, category and state only; this is evidence, not a link` (reviews of one input share a note, which names up to three plan folders and then `and <m> more`; `; diff could not read <m> parts` follows when `diff` left a part unread, and `; <k> parts not compared` follows when `diff` left parts uncompared).
 
 When no such input is current but ready reports of that solution name an input that changed since, one line says `<c> ready reports under docs/plans reviewed this solution, each in an input that changed since the review; none was compared with the zip`.
 An input that is missing, is or passes through a symbolic link, leaves the repository or can't be read gives no note and no error.
-A note shows that the reviewed input is unchanged and how many changes `diff` finds between it and the zip; it does not show that the zip equals the input in anything `diff` doesn't compare, and it does not make the review cover the zip.
+A note shows that the reviewed input is unchanged and how many changes `diff` finds between it and the zip; it does not show that the zip equals the input in anything `diff` compares only canonically (or by metadata only, such as business-rule XAML) or does not compare, and it does not make the review cover the zip.
 
 `deploy apply` prints the warning lines, not the notes ([deploy apply](#deploy-apply)).
 The MCP tool `deploy_plan` returns the lines with the JSON, and the Action's job log shows them; the PR comment does not.
