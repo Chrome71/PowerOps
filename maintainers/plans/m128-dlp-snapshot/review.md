@@ -26,22 +26,22 @@ No findings.
 - Area: 13. Buildability (the fail-closed promise in Goal and Constraints)
 - Finding: A policy with `scope: "only"` applies when the target id is in `environments`, compared ignoring case and nothing else. Data row 1 lets `environment.id` and each `environments[]` item carry leading or trailing spaces (only one non-space character is required), and `--environment` is trimmed while the snapshot values are not. An item that differs from the target id by a space, or by any typo, makes the policy non-applicable, so it is ignored and the result can be `permitted`. Risks names this for connector ids but not for environment ids.
 - Suggested fix: Reject leading and trailing whitespace on `environment.id` and `environments[]` items in the schema and in `DlpSnapshot` (or trim both sides before comparing), with one test. Name the remaining typo risk in Risks and in the `## dlp` section, and consider printing the count of policies ignored as non-applicable so a reader can spot a dropped one.
-- Resolution: open
+- Resolution: accepted
 
 #### R2. A YAML-layout solution can never be `permitted`, and the plan doesn't say so
 - Area: 9. Testability
 - Finding: `InventoryReport` adds its YAML not-read line to every solution loaded from the YAML layout, and Data row 2 turns every `notRead` line into an overall `incomplete` reason. So `dlp` exits `1` for every YAML-layout solution, whatever the policies. Risks lists the causes of `incomplete` but not this one, the docs list in Done 6 names the YAML layout only for the display path, and Data row 5 has no test of it.
 - Suggested fix: Add the YAML layout to the `incomplete` causes in Risks and to the `## dlp` section of `docs/COMMANDS.md`, and add one CLI or evaluator test that a YAML-layout solution reports `incomplete` with that reason.
-- Resolution: open
+- Resolution: accepted
 
 #### R3. What a `scope: "unknown"` policy still evaluates is left to the reader
 - Area: 13. Buildability
 - Finding: In Data row 2 the scope-unknown bullet marks the resource `incomplete`, and the next bullet starts "Otherwise", so the group rules (blocked, mixed groups, null default group) are skipped for that policy. The `unsupported` bullet and the precedence bullet (`prohibited` > `incomplete` > `permitted` per applicable policy) follow without that word, so it is unclear whether a scope-unknown policy that blocks a used connector reports `incomplete` or `prohibited`, and whether its `unsupported` reasons are added. Data row 5 tests only the `incomplete` case.
 - Suggested fix: State in one line that a scope-unknown policy yields only its `scope unknown` reason and the verdict `incomplete` (no group, blocked or `unsupported` evaluation), or the opposite, and add the test: a scope-unknown policy that lists a used connector as blocked.
-- Resolution: open
+- Resolution: accepted
 
 #### R4. Two schema-and-parser edges are in neither parity list
 - Area: 9. Testability
 - Finding: (a) `source` and `unsupported[].kind` are bounded by `string.Length` in the parser, which counts UTF-16 units, while a JSON Schema length counts characters; a value of characters outside the basic plane can pass the schema and fail the parser, and the "rejected by both" list treats length as shared. (b) `capturedAt` allows any number of fractional-second digits in the pattern, and the plan does not say whether a value with more than seven digits parses; it is in neither the accepted nor the parser-only list.
 - Suggested fix: Either bound both in the schema and the parser the same way (for example, at most seven fractional digits), or add both cases to the parser-only list in Data row 5 with a test each.
-- Resolution: open
+- Resolution: accepted

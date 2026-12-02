@@ -1,9 +1,11 @@
 ---
-status: approved
+status: implementing
 review: done
 environment: null
 depth: deep
 supersedes: null
+signed-off: 2026-12-02
+signed-off-hash: aabb83289785c831143d017e3c2f0ec3fce6f6f6713c655aa41668e2f004fc99
 ---
 
 # M128: offline evaluation of dated DLP policy snapshots
