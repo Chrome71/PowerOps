@@ -13,6 +13,7 @@ powerops rules                        # list every rule with its severity, title
 powerops diff old.zip new.zip         # compare two versions component by component (zip or unpacked folder; --format text|json|markdown, --out <file>)
 powerops manifest path/to/unpacked    # list a solution's files with a SHA-256 for each and one digest (a .zip prints its SHA-256); with two unpacked folders, compare them file by file; --format json prints the same as JSON
 powerops inventory path/to/solution    # what a solution connects to and what makes it premium: connectors, HTTP actions, request triggers, child flows, licence drivers (--format text|json|markdown, --out <file>, --show-values)
+powerops dlp path/to/solution --policies policies.json   # check a solution against a dated DLP policy snapshot (--environment <id>, --format text|json)
 powerops test path/to/solution --tests tests/flows   # run offline flow tests (*.flowtest.json) against the cloud flows, with mocked connector actions (--format text|json|markdown, --out <file>)
 powerops settings generate path/to/solution --out deploymentsettings.json   # pac deployment settings with empty values to fill in
 powerops settings validate path/to/solution --settings deploymentsettings.json   # missing or extra entries, empty connection ids and values
@@ -350,6 +351,40 @@ By default, URLs, GUIDs (with or without hyphens and braces) and email addresses
 ### Exit codes
 
 `0` with a report (never `1`: it is not a check); `2` for a path that does not exist, no solution found, or a refused `--out`; `3` for an unreadable solution or flow (the message starts with the solution path, then the flow file).
+
+## dlp
+
+### Synopsis
+
+`dlp [path...] --policies <file> [--environment <id>] [--format text|json]` evaluates discovered solutions offline and read-only against one dated, closed-schema snapshot of the classic data policies covering an environment ([dlp-snapshot.schema.json](schemas/dlp-snapshot.schema.json)), taking the same `path` arguments as `analyze` and `inventory` (default `.`).
+
+### Options
+
+- `--policies <file>`: required closed-schema JSON snapshot of the target environment's data policies (`schemaVersion` 1, read up to 4 MB, UTF-8 BOM and CRLF accepted, duplicate JSON keys and unknown properties rejected).
+- `--environment <id>`: optional target environment id (trimmed, case-insensitive match against the snapshot's `environment.id`). An empty value or mismatch exits `2`.
+- `--format text|json` (default `text`): JSON has `schemaVersion` 1 and follows [dlp.schema.json](schemas/dlp.schema.json). `dlp` has no `--out` option, no `--show-values` option, and no MCP tool.
+
+### Output
+
+`dlp` prints one result per evaluated resource across all discovered solutions (cloud flows, canvas apps, custom pages, code apps, Copilot Studio `agentTool` references, and unused or unreadable solution connection references) and one overall result: `permitted`, `prohibited` (blocked connector, mixed business and non-business connectors in one resource including canvas `Tables` Dataverse usage, or conflict between policies), or `incomplete` (`prohibited` > `incomplete` > `permitted`).
+
+In text mode it prints `solution: <path> (<uniqueName>)` for each loaded solution, `<solution> <kind> '<name>' [<connectors or none>]: <result>` (with reasons in parentheses when non-permitted) for each resource, `note: <reason>` lines for solution- or snapshot-wide coverage gaps, and a final `dlp: <result> for <environment name> (policies captured <capturedAt>)` summary line. In JSON mode, `solutions` lists each discovered solution with its redacted `uniqueName` and its display `path` (relative with `/` when under the current folder, otherwise as discovered with `/` and any trailing separator trimmed — showing a YAML solution's root folder rather than `solution.yml`).
+
+### Redaction
+
+Policy and connector-group matching runs on raw connector ids before redaction. In stdout reports, `solutions[].uniqueName`, `solution`, `resources[].name`, `resources[].connectors[]`, connector ids inside `reasons`, and skipped symbolic-link paths pass through `inventory`'s default redaction (`[redacted URL]`, `[id]`, `[redacted address]`) after stripping control and format characters (`TextReport.Clean`); `dlp` forwards skipped-link and `notRead` notes to stderr with identical redaction and wraps stderr in URL redaction. By contrast, `environment.id`, `environment.name`, `solutions[].path`, policy `name`, and `unsupported[].kind` are stripped of control and format characters without URL/GUID redaction so callers see exact environment, path, and policy labels. The snapshot `source` string is validated on load and never printed on stdout or stderr, and snapshot parse errors omit inner exceptions and raw field values even when `POWEROPS_DEBUG=1` is set.
+
+### Exit codes
+
+`0` when the overall `result` is `permitted`; `1` when overall `result` is `prohibited` or `incomplete` (fail-closed); `2` for usage errors (`--policies` missing, missing file or pointing to a folder, empty or mismatched `--environment`, unknown `--format`, missing `path`, or no solutions found); `3` for an unreadable or schema-invalid snapshot file or an unreadable solution or flow.
+
+### Limits
+
+- **Snapshot only, no age gate:** `dlp` evaluates only the supplied snapshot and does not contact a live tenant (`pac admin` is not run). Callers check `capturedAt` to decide whether the snapshot is stale.
+- **Mistyped policy environments:** a mistyped environment id inside an `"only"` policy's `environments` list makes that policy not apply without warning. Always pass `--environment <id>` and verify snapshot inputs.
+- **Fail-closed offline coverage:** whenever at least one resource or overall gap exists, covered unverified surfaces report `incomplete` rather than `permitted` (unless an applicable policy already returns `prohibited`): `enumeration` not `"complete"`, `advancedConnectorPolicies` not `"none"`, applicable policy `scope: "unknown"`, an unlisted standard connector when `defaultGroup` is `null`, an applicable `unsupported` restriction (such as endpoint filtering or connector action rules), an unreadable connector id, a non-business-rule workflow without readable cloud-flow `ClientData`, an `Http` or `HttpWebhook` flow action or trigger, a `Request` flow trigger, a declared or undeclared custom connector (unlisted custom connectors skip `policy.defaultGroup` offline because snapshots do not expose tenant URL-pattern rules vs environment-level rules), Copilot Studio agents or `agentTool` references, `notRead` items (so YAML-layout solutions always report `incomplete`), or symbolic links skipped inside a solution folder.
+- **Discovery skip rules (`SolutionDiscovery`):** matching `analyze` and `inventory`, symbolic links (reparse points) and inaccessible directories encountered while scanning folders are skipped without appearing in `solutions`, `bin`, `obj`, `.git`, and `node_modules` folders are ignored, folder descent stops once a solution root is found, hitting the 100,000-folder cap exits `3`, and inside a scanned folder a `.zip` without the zip signature or with no root `solution.xml` entry is skipped (whereas an unreadable/over-cap real zip exits `3`, and an explicitly named `.zip` argument is taken as given). Inspect `solutions` (`solution:` lines) to verify every expected solution was loaded.
+- **Unmodeled component types:** readers inspect modeled solution components (cloud flows, canvas/custom-page/code-app metadata, agent `McpTool` references, declared custom connectors, and solution connection references); other solution components are not evaluated.
 
 ## test
 

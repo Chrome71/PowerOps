@@ -441,7 +441,7 @@ public partial class DocsDriftTests
         var leaves = Leaves(Tree, "").ToList();
         var readme = Page("README.md");
 
-        Assert.Equal(20, leaves.Count);
+        Assert.Equal(21, leaves.Count);
         Assert.Empty(CommandRowProblems(readme, leaves));
         Assert.Equal(["no row for doctor"], CommandRowProblems(readme.Replace("| [`doctor`]", "| [`dr`]"), leaves));
         Assert.Equal(["two rows for rules"], CommandRowProblems(readme.Replace("| [`diff`]", "| [`rules`]"), leaves.Where(l => l != "diff")));

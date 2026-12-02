@@ -420,4 +420,35 @@ public class DlpEvaluatorTests
         Assert.All(result.OverallNotes, n => Assert.DoesNotContain(guid, n, StringComparison.OrdinalIgnoreCase));
         Assert.Equal("and 2 more links, not followed and not read", result.OverallNotes[^1]);
     }
+
+    [Fact]
+    public void Post_redaction_connectors_are_deduplicated_and_sorted_ordinally()
+    {
+        var g1 = "11111111-1111-1111-1111-111111111111";
+        var g2 = "22222222-2222-2222-2222-222222222222";
+        var s = B.Empty() with
+        {
+            Workflows =
+            [
+                CustomFlow(
+                    id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                    name: "SortedRedacted",
+                    connectionReferences: new()
+                    {
+                        ["c1"] = new { api = new { name = $"shared_a-{g1}" } },
+                        ["c2"] = new { api = new { name = $"shared_a-{g2}" } },
+                        ["c3"] = new { api = new { name = "shared_a_b" } },
+                    }),
+            ],
+        };
+
+        var snap = Snapshot(policies: Policy(business: [$"shared_a-{g1}", $"shared_a-{g2}"], nonBusiness: ["shared_a_b"]));
+        var result = Eval(snap, Loaded(s));
+
+        Assert.Equal("prohibited", result.Result);
+        var res = Assert.Single(result.Resources);
+        // Raw ordinal order puts "shared_a-..." (0x2D) before "shared_a_b" (0x5F), and after redaction '[' (0x5B) < '_' (0x5F).
+        // Two distinct raw GUID connectors collapsing to "shared_a-[id]" must deduplicate and remain strictly sorted.
+        Assert.Equal(["shared_a-[id]", "shared_a_b"], res.Connectors);
+    }
 }

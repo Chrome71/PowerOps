@@ -389,7 +389,7 @@ public static class DlpEvaluator
 
     private static DlpResourceResult EvaluateResource(ResourceCandidate c, IReadOnlyList<DlpPolicy> applicable)
     {
-        var displayConnectors = c.RawConnectors.Select(DisplayRedact).ToList();
+        var displayConnectors = DisplaySorted(c.RawConnectors);
         var coverageReasons = BuildCoverageReasons(c);
         var policyVerdicts = new List<DlpPolicyVerdict>(applicable.Count);
         var policyReasons = new List<string>();
@@ -488,7 +488,7 @@ public static class DlpEvaluator
         if (business.Count > 0 && nonBusiness.Count > 0)
         {
             hasProhibited = true;
-            policyReasons.Add($"policy '{cleanPolicyName}': combines business ({string.Join(", ", business.Select(DisplayRedact))}) and non-business ({string.Join(", ", nonBusiness.Select(DisplayRedact))}) connectors");
+            policyReasons.Add($"policy '{cleanPolicyName}': combines business ({string.Join(", ", DisplaySorted(business))}) and non-business ({string.Join(", ", DisplaySorted(nonBusiness))}) connectors");
         }
 
         foreach (var rawId in noGroup)
@@ -598,11 +598,14 @@ public static class DlpEvaluator
             return cmp;
         }
 
-        var connA = string.Join(",", a.RawConnectors.Select(DisplayRedact));
-        var connB = string.Join(",", b.RawConnectors.Select(DisplayRedact));
+        var connA = string.Join(",", DisplaySorted(a.RawConnectors));
+        var connB = string.Join(",", DisplaySorted(b.RawConnectors));
         cmp = string.CompareOrdinal(connA, connB);
         return cmp != 0 ? cmp : string.CompareOrdinal(a.RawIdentity, b.RawIdentity);
     }
+
+    private static List<string> DisplaySorted(IEnumerable<string> rawConnectors) =>
+        rawConnectors.Select(DisplayRedact).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
 
     private static string DetermineOverallResult(IReadOnlyList<DlpResourceResult> resources, IReadOnlyList<string> overallNotes) =>
         resources.Any(r => r.Result == "prohibited") ? "prohibited"

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "id": "00000000-0000-0000-0000-000000000001",
+    "name": "Contoso Test"
+  },
+  "capturedAt": "2026-12-01T12:00:00Z",
+  "result": "incomplete",
+  "reasons": [
+    "advancedConnectorPolicies is 'present'",
+    "PowerOpsFlowLimits flow 'Quarterly cleanup': incomplete (flow uses HTTP or HTTP webhook actions or triggers whose classic data-policy connector id and endpoint rules are not evaluated offline)",
+    "PowerOpsFlowLimits flow 'Request long approval': incomplete (flow uses a Request trigger whose classic data-policy classification is not evaluated offline)"
+  ],
+  "solutions": [
+    {
+      "path": "tests/fixtures/flow-limits",
+      "uniqueName": "PowerOpsFlowLimits"
+    }
+  ],
+  "resources": [
+    {
+      "solution": "PowerOpsFlowLimits",
+      "kind": "flow",
+      "name": "Quarterly cleanup",
+      "connectors": [],
+      "result": "incomplete",
+      "reasons": [
+        "flow uses HTTP or HTTP webhook actions or triggers whose classic data-policy connector id and endpoint rules are not evaluated offline"
+      ],
+      "policies": [
+        {
+          "name": "Baseline Standard",
+          "result": "permitted"
+        }
+      ]
+    },
+    {
+      "solution": "PowerOpsFlowLimits",
+      "kind": "flow",
+      "name": "Request long approval",
+      "connectors": [
+        "shared_approvals"
+      ],
+      "result": "incomplete",
+      "reasons": [
+        "flow uses a Request trigger whose classic data-policy classification is not evaluated offline"
+      ],
+      "policies": [
+        {
+          "name": "Baseline Standard",
+          "result": "permitted"
+        }
+      ]
+    }
+  ]
+}

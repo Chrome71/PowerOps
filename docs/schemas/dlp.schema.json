@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Chrome71/PowerOps/main/docs/schemas/dlp.schema.json",
+  "title": "powerops dlp --format json",
+  "description": "The JSON written by 'powerops dlp --format json': offline evaluation of one dated classic data-policy snapshot against discovered Power Platform solutions. Never returns 'permitted' on covered unverified surfaces.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "environment",
+    "capturedAt",
+    "result",
+    "reasons",
+    "solutions",
+    "resources"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1,
+      "description": "Version of this output format."
+    },
+    "environment": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string", "description": "Target environment id from the snapshot, cleaned." },
+        "name": { "type": "string", "description": "Target environment name from the snapshot, cleaned." }
+      }
+    },
+    "capturedAt": {
+      "type": "string",
+      "description": "Validated UTC ISO-8601 capture timestamp echoed verbatim from the snapshot."
+    },
+    "result": {
+      "$ref": "#/$defs/verdict",
+      "description": "Overall verdict across all evaluated resources and coverage checks (prohibited > incomplete > permitted)."
+    },
+    "reasons": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Overall coverage notes followed by one summary reason per non-permitted resource."
+    },
+    "solutions": {
+      "type": "array",
+      "description": "Discovered solutions evaluated in this run, in load order.",
+      "items": {
+        "type": "object",
+        "required": ["path", "uniqueName"],
+        "properties": {
+          "path": { "type": "string", "description": "Display path of the solution (relative with / under the current folder, otherwise as discovered)." },
+          "uniqueName": { "type": "string", "description": "Redacted unique name of the solution." }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "description": "Evaluated flows, apps, agent tools, and unused or unreadable connection references.",
+      "items": {
+        "type": "object",
+        "required": ["solution", "kind", "name", "connectors", "result", "reasons", "policies"],
+        "properties": {
+          "solution": { "type": "string", "description": "Redacted unique name of the owning solution." },
+          "kind": {
+            "enum": ["flow", "canvasApp", "customPage", "codeApp", "agentTool", "connectionReference"]
+          },
+          "name": { "type": "string", "description": "Redacted display name or logical name of the resource." },
+          "connectors": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Sorted redacted last-segment connector ids detected on the resource."
+          },
+          "result": { "$ref": "#/$defs/verdict" },
+          "reasons": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Distinct per-resource reasons explaining prohibited or incomplete verdicts."
+          },
+          "policies": {
+            "type": "array",
+            "description": "Verdict from each applicable policy for this resource.",
+            "items": {
+              "type": "object",
+              "required": ["name", "result"],
+              "properties": {
+                "name": { "type": "string" },
+                "result": { "$ref": "#/$defs/verdict" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "enum": ["permitted", "prohibited", "incomplete"]
+    }
+  }
+}
