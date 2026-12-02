@@ -284,7 +284,7 @@ public static partial class InventoryReport
     }
 
     /// <summary>The last <c>/</c>-segment of a connector id or api name, in lower case; null when there is none.</summary>
-    private static string? Segment(string? raw) =>
+    internal static string? Segment(string? raw) =>
         string.IsNullOrEmpty(raw) ? null : NullIfEmpty(raw[(raw.LastIndexOf('/') + 1)..].ToLowerInvariant());
 
     private static string? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;

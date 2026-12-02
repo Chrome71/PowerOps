@@ -1,0 +1,423 @@
+using System.Text.Json;
+
+using PowerOps.Core.Dlp;
+using PowerOps.Core.Model;
+using PowerOps.Core.Output;
+using PowerOps.Core.Readers;
+using PowerOps.Core.Tests.Readers;
+using PowerOps.Core.Tests.Rules;
+using PowerOps.Tests.Shared;
+
+namespace PowerOps.Core.Tests.Dlp;
+
+public class DlpEvaluatorTests
+{
+    private const string EnvId = "00000000-0000-0000-0000-000000000001";
+    private const string OtherEnvId = "00000000-0000-0000-0000-000000000002";
+
+    private static DlpSnapshot Snapshot(
+        string envId = EnvId,
+        string envName = "Contoso Test",
+        string enumeration = "complete",
+        string acp = "none",
+        params DlpPolicy[] policies) =>
+        new(1, "2026-12-01T12:00:00Z", "Synthetic test", new DlpEnvironment(envId, envName), enumeration, acp, policies);
+
+    private static DlpPolicy Policy(
+        string name = "Baseline",
+        string scope = "all-environments",
+        string[]? environments = null,
+        string? defaultGroup = "non-business",
+        string[]? business = null,
+        string[]? nonBusiness = null,
+        string[]? blocked = null,
+        params DlpUnsupported[] unsupported) =>
+        new(name, scope, environments ?? [], defaultGroup, business ?? [], nonBusiness ?? [], blocked ?? [], unsupported);
+
+    private static LoadedSolution Loaded(Solution s, string path = "sol", bool fromYaml = false) => new(path, s, fromYaml);
+
+    private static Workflow CustomFlow(
+        string id = "11111111-1111-1111-1111-111111111111",
+        string name = "FlowA",
+        Dictionary<string, object>? connectionReferences = null,
+        object? triggers = null,
+        Dictionary<string, object>? actions = null)
+    {
+        var json = JsonSerializer.Serialize(new
+        {
+            properties = new
+            {
+                connectionReferences = connectionReferences ?? new Dictionary<string, object>(),
+                definition = new
+                {
+                    triggers = triggers ?? new { },
+                    actions = (object?)actions ?? new { },
+                },
+            },
+        });
+        return new Workflow(id, name, 5, 1, $"Workflows/{name}-{id}.json", json);
+    }
+
+    private static DlpEvaluation Eval(DlpSnapshot snapshot, params LoadedSolution[] solutions) =>
+        DlpEvaluator.Evaluate(snapshot, solutions, []);
+
+    [Fact]
+    public void Permitted_when_certified_connectors_are_in_same_group_and_app_tables_allowed()
+    {
+        var flow = CustomFlow(
+            connectionReferences: new()
+            {
+                ["r1"] = new { connection = new { connectionReferenceLogicalName = "demo_dv" }, api = new { name = "shared_commondataserviceforapps" } },
+                ["r2"] = new { connection = new { connectionReferenceLogicalName = "demo_app" }, api = new { name = "shared_approvals" } },
+            });
+        var app = B.CodeApp("MyApp", tables: ["account"], connectors: [], type: null);
+        var s = B.Empty() with
+        {
+            Workflows = [flow],
+            CanvasApps = [app],
+            ConnectionReferences =
+            [
+                B.Ref("demo_dv", "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"),
+                B.Ref("demo_app", "/providers/Microsoft.PowerApps/apis/shared_approvals"),
+                B.Ref("demo_unused", "/providers/Microsoft.PowerApps/apis/shared_msnweather"),
+            ],
+        };
+        var snap = Snapshot(policies: Policy(
+            business: ["shared_commondataserviceforapps", "shared_approvals"],
+            nonBusiness: ["shared_msnweather"]));
+
+        var result = Eval(snap, Loaded(s, "solution-dir"));
+
+        Assert.Equal("permitted", result.Result);
+        Assert.Empty(result.Reasons);
+        Assert.Single(result.Solutions);
+        Assert.Equal(new DlpEvaluatedSolution("solution-dir", "Demo"), result.Solutions[0]);
+        Assert.Equal(3, result.Resources.Count);
+        Assert.All(result.Resources, r => Assert.Equal("permitted", r.Result));
+        Assert.Contains(result.Resources, r => r.Kind == "connectionReference" && r.Name == "demo_unused" && r.Connectors.SequenceEqual(["shared_msnweather"]));
+        Assert.Contains(result.Resources, r => r.Kind == "canvasApp" && r.Connectors.SequenceEqual(["shared_commondataserviceforapps"]));
+    }
+
+    [Fact]
+    public void Prohibited_when_connector_is_blocked_or_groups_split_including_canvas_tables_and_unused_ref()
+    {
+        var splitFlow = CustomFlow(
+            name: "SplitFlow",
+            connectionReferences: new()
+            {
+                ["r1"] = new { api = new { name = "shared_commondataserviceforapps" } },
+                ["r2"] = new { api = new { name = "shared_msnweather" } },
+            });
+        var appWithTableAndNonBusiness = new CanvasAppMeta(
+            "MixedApp",
+            null,
+            new Dictionary<string, string> { ["c1"] = "/providers/Microsoft.PowerApps/apis/shared_msnweather" },
+            "CanvasApps/MixedApp.meta.xml",
+            ["contact"],
+            [],
+            []);
+        var unusedBlocked = B.Ref("demo_blocked_unused", "/providers/Microsoft.PowerApps/apis/shared_twitter");
+        var s = B.Empty() with
+        {
+            Workflows = [splitFlow],
+            CanvasApps = [appWithTableAndNonBusiness],
+            ConnectionReferences = [unusedBlocked],
+        };
+        var snap = Snapshot(policies: Policy(
+            business: ["shared_commondataserviceforapps"],
+            nonBusiness: ["shared_msnweather"],
+            blocked: ["shared_twitter"]));
+
+        var result = Eval(snap, Loaded(s));
+
+        Assert.Equal("prohibited", result.Result);
+        Assert.All(result.Resources, r => Assert.Equal("prohibited", r.Result));
+        Assert.Contains(result.Resources, r => r.Kind == "flow" && r.Reasons.Any(m => m.Contains("combines business")));
+        Assert.Contains(result.Resources, r => r.Kind == "canvasApp" && r.Reasons.Any(m => m.Contains("combines business")));
+        Assert.Contains(result.Resources, r => r.Kind == "connectionReference" && r.Reasons.Any(m => m.Contains("is blocked")));
+    }
+
+    [Fact]
+    public void Conflicting_policies_report_prohibited_and_name_both_while_excluded_policy_is_ignored()
+    {
+        var flow = CustomFlow(connectionReferences: new()
+        {
+            ["r1"] = new { api = new { name = "shared_commondataserviceforapps" } },
+        });
+        var s = B.Empty() with { Workflows = [flow] };
+        var pBlock = Policy(name: "Strict Tenant", scope: "all-except", environments: [OtherEnvId], blocked: ["shared_commondataserviceforapps"]);
+        var pAllow = Policy(name: "Allow Env", scope: "only", environments: [$"  {EnvId.ToUpperInvariant()}  "], business: ["shared_commondataserviceforapps"]);
+        var pIgnoredOnly = Policy(name: "Ignored Only", scope: "only", environments: [OtherEnvId], blocked: ["shared_commondataserviceforapps"]);
+        var pIgnoredExcept = Policy(name: "Ignored Except", scope: "all-except", environments: [EnvId], blocked: ["shared_commondataserviceforapps"]);
+        var snap = Snapshot(envId: $" {EnvId} ", policies: [pBlock, pAllow, pIgnoredOnly, pIgnoredExcept]);
+
+        var result = Eval(snap, Loaded(s));
+
+        Assert.Equal("prohibited", result.Result);
+        var res = Assert.Single(result.Resources);
+        Assert.Equal(["Strict Tenant", "Allow Env"], res.Policies.Select(p => p.Name).ToArray());
+        Assert.Equal(["prohibited", "permitted"], res.Policies.Select(p => p.Result).ToArray());
+        Assert.Contains(res.Reasons, r => r.Contains("conflicting policies: prohibited by Strict Tenant, permitted by Allow Env"));
+    }
+
+    [Fact]
+    public void Zero_applicable_policies_with_complete_enumeration_returns_permitted()
+    {
+        var flow = CustomFlow(connectionReferences: new() { ["r1"] = new { api = new { name = "shared_commondataserviceforapps" } } });
+        var snap = Snapshot(policies: Policy(name: "Other", scope: "only", environments: [OtherEnvId], blocked: ["shared_commondataserviceforapps"]));
+
+        var result = Eval(snap, Loaded(B.Empty() with { Workflows = [flow] }));
+
+        Assert.Equal("permitted", result.Result);
+        var res = Assert.Single(result.Resources);
+        Assert.Empty(res.Policies);
+    }
+
+    [Theory]
+    [InlineData("partial", "none")]
+    [InlineData("unknown", "none")]
+    [InlineData("complete", "present")]
+    [InlineData("complete", "unknown")]
+    public void Incomplete_snapshot_flags_overall_result(string enumeration, string acp)
+    {
+        var snap = Snapshot(enumeration: enumeration, acp: acp);
+
+        var result = Eval(snap, Loaded(B.Empty()));
+
+        Assert.Equal("incomplete", result.Result);
+        Assert.NotEmpty(result.Reasons);
+    }
+
+    [Fact]
+    public void Scope_unknown_skips_blocked_checks_and_zero_resource_clean_solution_stays_permitted()
+    {
+        var unknownPolicy = Policy(name: "UnknownPol", scope: "unknown", blocked: ["shared_commondataserviceforapps"]);
+        var snap = Snapshot(policies: unknownPolicy);
+
+        var cleanEmpty = Eval(snap, Loaded(B.Empty()));
+        Assert.Equal("permitted", cleanEmpty.Result);
+
+        var withFlow = Eval(snap, Loaded(B.Empty() with
+        {
+            Workflows = [CustomFlow(connectionReferences: new() { ["r1"] = new { api = new { name = "shared_commondataserviceforapps" } } })],
+        }));
+        Assert.Equal("incomplete", withFlow.Result);
+        var res = Assert.Single(withFlow.Resources);
+        Assert.Equal("incomplete", res.Result);
+        Assert.Equal(["policy 'UnknownPol': scope unknown"], res.Reasons);
+        Assert.Equal("incomplete", Assert.Single(res.Policies).Result);
+    }
+
+    [Fact]
+    public void Null_default_group_and_unsupported_items_mark_incomplete_unless_prohibited_outranks()
+    {
+        var flow = CustomFlow(
+            name: "F1",
+            connectionReferences: new() { ["r1"] = new { api = new { name = "shared_sharepointonline" } } });
+        var s = B.Empty() with { Workflows = [flow] };
+
+        var snapIncomplete = Snapshot(policies: Policy(
+            defaultGroup: null,
+            unsupported: [new DlpUnsupported("endpoint-filtering", "shared_sharepointonline"), new DlpUnsupported("connector-action-rule", null)]));
+        var incomplete = Eval(snapIncomplete, Loaded(s));
+        Assert.Equal("incomplete", incomplete.Result);
+        var r1 = Assert.Single(incomplete.Resources);
+        Assert.Contains(r1.Reasons, m => m.Contains("defaultGroup is null"));
+        Assert.Contains(r1.Reasons, m => m.Contains("unsupported restriction 'endpoint-filtering' on 'shared_sharepointonline'"));
+        Assert.Contains(r1.Reasons, m => m.Contains("unsupported restriction 'connector-action-rule'"));
+
+        var snapMixed = Snapshot(policies:
+        [
+            Policy(name: "Incomp", defaultGroup: null),
+            Policy(name: "Block", blocked: ["shared_sharepointonline"]),
+        ]);
+        var prohibited = Eval(snapMixed, Loaded(s));
+        Assert.Equal("prohibited", prohibited.Result);
+    }
+
+    [Theory]
+    [InlineData("Http")]
+    [InlineData("HttpWebhook")]
+    public void Flow_with_http_action_or_http_trigger_without_actions_is_incomplete(string triggerType)
+    {
+        var httpTriggerFlow = CustomFlow(
+            name: "TrigOnly",
+            triggers: new Dictionary<string, object> { ["trig"] = new { type = triggerType } });
+        var httpActionFlow = CustomFlow(
+            id: "22222222-2222-2222-2222-222222222222",
+            name: "ActOnly",
+            actions: new Dictionary<string, object>
+            {
+                ["Call"] = new { type = "Http", inputs = new { uri = "https://api.example.com" } },
+            });
+        var snap = Snapshot(policies: Policy());
+
+        var result = Eval(snap, Loaded(B.Empty() with { Workflows = [httpTriggerFlow, httpActionFlow] }));
+
+        Assert.Equal("incomplete", result.Result);
+        Assert.Equal(2, result.Resources.Count);
+        Assert.All(result.Resources, r => Assert.Equal("incomplete", r.Result));
+    }
+
+    [Theory]
+    [InlineData("Http")]
+    [InlineData("Button")]
+    [InlineData("PowerApp")]
+    [InlineData(null)]
+    public void Request_trigger_always_marks_incomplete_regardless_of_kind(string? kind)
+    {
+        var triggerObj = kind is null
+            ? (object)new { type = "Request" }
+            : new { type = "Request", kind };
+        var flow = CustomFlow(triggers: new Dictionary<string, object> { ["manual"] = triggerObj });
+        var result = Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [flow] }));
+
+        Assert.Equal("incomplete", result.Result);
+        var res = Assert.Single(result.Resources);
+        Assert.Contains(res.Reasons, r => r.Contains("Request trigger"));
+    }
+
+    [Fact]
+    public void Action_apiId_outside_connectionReferences_and_logical_name_resolution_are_evaluated()
+    {
+        var flow = CustomFlow(
+            connectionReferences: new()
+            {
+                ["badRef"] = new { connection = new { connectionReferenceLogicalName = "demo_solRef" } },
+            },
+            actions: new Dictionary<string, object>
+            {
+                ["HiddenAction"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_twitter" } } },
+            });
+        var s = B.Empty() with
+        {
+            Workflows = [flow],
+            ConnectionReferences = [B.Ref("demo_solRef", "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps")],
+        };
+
+        var snap = Snapshot(policies: Policy(business: ["shared_commondataserviceforapps"], blocked: ["shared_twitter"]));
+        var result = Eval(snap, Loaded(s));
+
+        Assert.Equal("prohibited", result.Result);
+        var res = Assert.Single(result.Resources);
+        Assert.Equal(["shared_commondataserviceforapps", "shared_twitter"], res.Connectors);
+        Assert.Contains(res.Reasons, r => r.Contains("no readable connector id"));
+        Assert.Contains(res.Reasons, r => r.Contains("'shared_twitter' is blocked"));
+    }
+
+    [Fact]
+    public void Unreadable_connector_ids_emit_incomplete_resources_even_when_connector_set_is_empty()
+    {
+        var flow = CustomFlow(name: "BadFlow", connectionReferences: new() { ["r1"] = new { api = new { name = "" } } });
+        var app = B.Canvas("BadApp", ("connKey", ""));
+        var badRef = B.Ref("demo_emptyRef", "");
+        var s = B.Empty() with
+        {
+            Workflows = [flow],
+            CanvasApps = [app],
+            ConnectionReferences = [badRef],
+        };
+
+        var result = Eval(Snapshot(policies: Policy()), Loaded(s));
+
+        Assert.Equal("incomplete", result.Result);
+        Assert.Equal(3, result.Resources.Count);
+        Assert.All(result.Resources, r =>
+        {
+            Assert.Empty(r.Connectors);
+            Assert.Equal("incomplete", r.Result);
+        });
+    }
+
+    [Fact]
+    public void Custom_connectors_match_pre_redaction_skip_default_group_and_prohibit_only_when_explicitly_listed()
+    {
+        var flowDeclared = CustomFlow(
+            name: "DeclaredCustom",
+            connectionReferences: new()
+            {
+                ["r1"] = new { api = new { name = "shared_new-myapi-5f12345678" } },
+            });
+        var flowUndeclared = CustomFlow(
+            id: "22222222-2222-2222-2222-222222222222",
+            name: "UndeclaredCustom",
+            connectionReferences: new()
+            {
+                ["r1"] = new { api = new { name = "shared_cat_5fother" } },
+                ["r2"] = new { api = new { name = "custom_nonslashed" } },
+            });
+        var s = B.Empty() with
+        {
+            RootComponents = [new RootComponent("372", "new_myapi", null)],
+            Workflows = [flowDeclared, flowUndeclared],
+        };
+
+        var snapDefaultBlocked = Snapshot(policies: Policy(defaultGroup: "blocked"));
+        var res1 = Eval(snapDefaultBlocked, Loaded(s));
+        Assert.Equal("incomplete", res1.Result);
+        Assert.DoesNotContain(res1.Reasons, r => r.Contains("no evaluated resource binding"));
+        Assert.All(res1.Resources, r => Assert.Equal("incomplete", r.Result));
+
+        var snapExplicitBlocked = Snapshot(policies: Policy(blocked: ["shared_new-myapi-5f12345678"]));
+        var res2 = Eval(snapExplicitBlocked, Loaded(s));
+        Assert.Equal("prohibited", res2.Result);
+        Assert.Contains(res2.Resources, r => r.Name == "DeclaredCustom" && r.Result == "prohibited");
+    }
+
+    [Fact]
+    public void Unbound_custom_connector_non_cloud_workflow_agents_agent_tools_and_yaml_notread_give_incomplete()
+    {
+        var s = B.Empty() with
+        {
+            RootComponents = [new RootComponent("372", "new_unreferenced", null)],
+            Workflows = [new Workflow("33333333-3333-3333-3333-333333333333", "LegacyWf", 3, 1, "Workflows/LegacyWf.xaml", null)],
+            Agents =
+            [
+                B.Agent("demo_bot", tools: [new AgentTool("tool1", null, true, "invoker", "botcomponents/tool1/data", ConnectionReference: "demo_missing", Kind: "McpTool")]),
+            ],
+        };
+
+        var result = Eval(Snapshot(policies: Policy()), Loaded(s));
+
+        Assert.Equal("incomplete", result.Result);
+        Assert.Contains(result.Resources, r => r.Kind == "agentTool" && r.Result == "incomplete");
+        Assert.Contains(result.OverallNotes, n => n.Contains("no evaluated resource binding"));
+        Assert.Contains(result.OverallNotes, n => n.Contains("category 3"));
+        Assert.Contains(result.OverallNotes, n => n.Contains("Copilot Studio agents"));
+
+        var yamlResult = Eval(Snapshot(policies: Policy()), Loaded(B.Empty(), path: "yaml-sol", fromYaml: true));
+        Assert.Equal("incomplete", yamlResult.Result);
+        Assert.Contains(yamlResult.OverallNotes, n => n.Contains("not read in the YAML layout"));
+    }
+
+    [Fact]
+    public void Skipped_links_duplicate_unique_names_and_redaction_are_handled_deterministically()
+    {
+        var guid = "12345678-1234-1234-1234-123456789abc";
+        var s1 = B.Empty() with
+        {
+            UniqueName = $"Same_{guid}",
+            Workflows =
+            [
+                CustomFlow(id: "11111111-1111-1111-1111-111111111111", name: $"Flow {guid}", connectionReferences: new() { ["r"] = new { api = new { name = "shared_approvals" } } }),
+                CustomFlow(id: "22222222-2222-2222-2222-222222222222", name: $"Flow {guid}", connectionReferences: new() { ["r"] = new { api = new { name = $"shared_id-{guid}" } } }),
+            ],
+        };
+        var s2 = B.Empty() with { UniqueName = $"Same_{guid}" };
+        var links = Enumerable.Range(1, 22).Select(i => $"sol/Workflows/Link-{i}-{guid}.json").ToArray();
+
+        var snap = Snapshot(policies: Policy(business: ["shared_approvals"]));
+        var result = DlpEvaluator.Evaluate(snap, [Loaded(s1, "path-a"), Loaded(s2, "path-b")], links);
+
+        Assert.Equal("incomplete", result.Result);
+        Assert.Equal(2, result.Solutions.Count);
+        Assert.Equal(["path-a", "path-b"], result.Solutions.Select(x => x.Path).ToArray());
+        Assert.All(result.Solutions, x => Assert.Equal("Same_[id]", x.UniqueName));
+        Assert.Equal(2, result.Resources.Count);
+        Assert.All(result.Resources, r => Assert.Equal("Flow [id]", r.Name));
+        Assert.Contains(result.Resources[1].Connectors, c => c == "shared_id-[id]");
+        Assert.Equal(21, result.OverallNotes.Count);
+        Assert.All(result.OverallNotes, n => Assert.DoesNotContain(guid, n, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("and 2 more links, not followed and not read", result.OverallNotes[^1]);
+    }
+}
