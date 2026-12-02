@@ -18,6 +18,7 @@ JSON Schemas (draft 2020-12) for the JSON that `powerops` prints. Every output h
 | [settings-apply.schema.json](settings-apply.schema.json) | `powerops settings apply --format json` |
 | [settings-validate.schema.json](settings-validate.schema.json) | `powerops settings validate --format json` |
 | [test.schema.json](test.schema.json) | `powerops test --format json` |
+| [dlp-snapshot.schema.json](dlp-snapshot.schema.json) | the closed-schema data-policy snapshot file `powerops dlp --policies` reads (not an output, so its own `schemaVersion` moves independently of CLI outputs; `additionalProperties: false` rejects unknown properties, wrong types, or missing required fields with exit code 3) |
 | [flow-test.schema.json](flow-test.schema.json) | the file format of the `*.flowtest.json` files `powerops test` reads (not an output, so no `schemaVersion`). It uses a closed schema (`additionalProperties: false`): the code rejects a property that is not listed, a wrong type and a missing required property, so a test file cannot silently ignore a typo |
 | [snapshot.schema.json](snapshot.schema.json) | the snapshot files `powerops drift --save` writes (a file format with its own `schemaVersion`, which moves only when the file format changes, not with the outputs above) |
 | [powerops-run.schema.json](powerops-run.schema.json) | Local benchmark and evaluation telemetry records (`powerops-run/1`) have their own `schemaVersion: 1`. The schema is closed (`additionalProperties: false`). Unavailable metrics use `null`, never `0`. |

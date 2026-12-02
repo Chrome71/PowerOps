@@ -114,6 +114,8 @@ Scrubbed (nothing came from a tenant): publisher `demopub` with prefix `demo` an
 
 `structure/` (`v1/`, `v2/`) and `structure-yaml/` (`v1/`, `v2/`) are synthetic unpacked XML (`StructureSample`) and Dataverse Git YAML (`StructureYamlSample`) fixture pairs, made for this project for the plan `m127-structural-diff` under the same licence, and hand-written with fake values only: publisher `stxpublisher`, prefix `stx`, made-up component names and GUIDs of the form `00000000-0000-0000-0000-0000000000nn`, no export, no tenant values and no app binary. Cases cover added, removed and changed tables, columns (including retype and requiredness), relationships, security roles and role privileges, forms, views and app modules, reorder-only XML attribute, namespace-declaration, whitespace, filename, column, privilege and app-module map edits (yielding no change), an unparseable form file (`unreadable-xml`), a shell table without `EntityInfo` (`missing-entity-info`) and an uncompared `WebResources/` folder. Expected `analyze` findings: none on all four folders and no notes.
 
+`dlp/` (`complete-permitted.json`, `split-groups.json`, `acp-present.json`) holds synthetic closed-schema DLP policy snapshot files made for this project for the plan `m128-dlp-snapshot` under the same licence (`Apache-2.0`): fake policy names (`Baseline Standard`, `Tenant Lockdown`, `Test Allow`), placeholder GUID `00000000-0000-0000-0000-000000000001` (`Contoso Test`), public connector IDs (`shared_commondataserviceforapps`, `shared_approvals`, `shared_msnweather`, `shared_twitter`), no export and no tenant values.
+
 ## Licence
 
 MIT License. Copyright lines from each repo's `LICENSE`:

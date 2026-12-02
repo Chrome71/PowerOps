@@ -66,6 +66,7 @@ These project fixtures are Apache-2.0. Each synthetic fixture in the final rows 
 | `synthetic-dataverse-flows` | `tests/fixtures/flow-secrets/` | hand-written | M100, 2026-11-12. Three synthetic variables and one flow in the limits layout. No real secret values. |
 | `synthetic-dataverse-flows` | `tests/fixtures/flow-credits/` | hand-written | M123, 2026-11-22. Agent-flow and AI Builder examples in the secrets layout with a fake prompt ID. |
 | `synthetic-dataverse-flows` | `tests/fixtures/structure/`, `tests/fixtures/structure-yaml/` | hand-written | M127, 2026-12-01. Synthetic unpacked XML and Dataverse Git YAML structural diff pairs (`stx` prefix, fake IDs, no tenant export). |
+| `synthetic-dataverse-flows` | `tests/fixtures/dlp/` | hand-written | M128, 2026-12-02. Synthetic closed-schema DLP policy snapshots (fake environment ID and policy names, public connector IDs, no tenant export). |
 
 ## Plan cases and pilot
 

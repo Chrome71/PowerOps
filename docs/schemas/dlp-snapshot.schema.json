@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Chrome71/PowerOps/main/docs/schemas/dlp-snapshot.schema.json",
+  "title": "A powerops dlp policy snapshot file",
+  "description": "Explicit dated snapshot of all Power Platform classic data policies covering one target environment, read by 'powerops dlp --policies'. Closed on purpose: unknown properties, wrong types, or missing required fields exit 3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "capturedAt",
+    "source",
+    "environment",
+    "enumeration",
+    "advancedConnectorPolicies",
+    "policies"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "This schema's URL or path, for editors. Ignored by powerops."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Format version of this snapshot file."
+    },
+    "capturedAt": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?Z$",
+      "description": "UTC ISO 8601 timestamp when policies were captured."
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S",
+      "description": "Provenance note describing how the snapshot was captured; never printed by powerops dlp."
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyText" },
+        "name": { "$ref": "#/$defs/nonEmptyText" }
+      }
+    },
+    "enumeration": {
+      "enum": ["complete", "partial", "unknown"],
+      "description": "Whether the snapshot captures every tenant and environment policy covering the target environment."
+    },
+    "advancedConnectorPolicies": {
+      "enum": ["none", "present", "unknown"],
+      "description": "Whether Advanced Connector Policies apply to the target environment."
+    },
+    "policies": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/policy" }
+    }
+  },
+  "$defs": {
+    "nonEmptyText": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "connectorId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    },
+    "unsupportedEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "connector"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S"
+        },
+        "connector": {
+          "oneOf": [
+            { "$ref": "#/$defs/connectorId" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "scope",
+        "environments",
+        "defaultGroup",
+        "business",
+        "nonBusiness",
+        "blocked",
+        "unsupported"
+      ],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyText" },
+        "scope": { "enum": ["all-environments", "all-except", "only", "unknown"] },
+        "environments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmptyText" }
+        },
+        "defaultGroup": { "enum": ["business", "non-business", "blocked", null] },
+        "business": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/connectorId" }
+        },
+        "nonBusiness": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/connectorId" }
+        },
+        "blocked": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/connectorId" }
+        },
+        "unsupported": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/unsupportedEntry" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "scope": { "enum": ["only", "all-except"] } },
+            "required": ["scope"]
+          },
+          "then": {
+            "properties": { "environments": { "minItems": 1 } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "scope": { "enum": ["all-environments", "unknown"] } },
+            "required": ["scope"]
+          },
+          "then": {
+            "properties": { "environments": { "maxItems": 0 } }
+          }
+        }
+      ]
+    }
+  }
+}

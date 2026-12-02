@@ -1,0 +1,40 @@
+{
+  "$schema": "../docs/schemas/dlp-snapshot.schema.json",
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-01T12:00:00Z",
+  "source": "Synthetic conflicting policy snapshot for tests",
+  "environment": {
+    "id": "00000000-0000-0000-0000-000000000001",
+    "name": "Contoso Test"
+  },
+  "enumeration": "complete",
+  "advancedConnectorPolicies": "none",
+  "policies": [
+    {
+      "name": "Tenant Lockdown",
+      "scope": "all-environments",
+      "environments": [],
+      "defaultGroup": "non-business",
+      "business": [],
+      "nonBusiness": [],
+      "blocked": [
+        "shared_commondataserviceforapps"
+      ],
+      "unsupported": []
+    },
+    {
+      "name": "Test Allow",
+      "scope": "only",
+      "environments": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "defaultGroup": "non-business",
+      "business": [
+        "shared_commondataserviceforapps"
+      ],
+      "nonBusiness": [],
+      "blocked": [],
+      "unsupported": []
+    }
+  ]
+}

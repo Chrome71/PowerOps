@@ -36,6 +36,7 @@ public class OutputSchemaTests
     private static readonly (string Schema, string Folder, string Pattern)[] Inputs =
     [
         ("flow-test.schema.json", Path.Combine("tests", "fixtures"), "*.flowtest.json"),
+        ("dlp-snapshot.schema.json", Path.Combine("tests", "fixtures", "dlp"), "*.json"),
         ("powerops-run.schema.json", Path.Combine("bench", "history", "records"), "*.json"),
     ];
 
