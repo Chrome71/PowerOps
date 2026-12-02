@@ -338,11 +338,11 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 - Status: open
 - Release status: GA
 - Found: 2026-11-21, mode A
-- Verified: 2026-11-21
-- Affects: skills/powerops-review-plan/SKILL.md:38, docs/examples/README.md:120, docs/examples/README.md:239, docs/examples/README.md:281, skills/powerops-review-security/SKILL.md:71
+- Verified: 2026-12-02
+- Affects: skills/powerops-review-plan/SKILL.md:38, docs/examples/README.md:120, docs/examples/README.md:239, docs/examples/README.md:281, skills/powerops-review-security/SKILL.md:71, src/PowerOps.Core/Dlp/DlpEvaluator.cs, docs/COMMANDS.md
 - Sources: [Advanced connector policies](https://learn.microsoft.com/power-platform/admin/advanced-connector-policies) (updated 2026-11-20), [Manage advanced connector policies programmatically](https://learn.microsoft.com/power-platform/admin/programmability-tutorial-manage-advanced-connector-policies) (updated 2026-11-21)
 - Evidence: documented
-- Why: ACP blocks every certified and MCP connector unless allowed (new ones too), can allow or block single actions, can block a whole MCP server but not single tools, and in ACP-only mode ignores classic data policies; custom and HTTP connectors stay under classic policies. It is GA per workload as design-time enforcement ships (Power Automate, then Copilot Studio, then Power Apps), runtime-only before. PowerOps' DLP checks assume the classic "allowed together" model and never mention ACP, so a plan can pass review and then fail in Test on one action not on the allow-list. `powerops-review-security` is a kept role: any change there follows the M96 procedure.
+- Why: ACP blocks every certified and MCP connector unless allowed (new ones too), can allow or block single actions, can block a whole MCP server but not single tools, and in ACP-only mode ignores classic data policies; custom and HTTP connectors stay under classic policies. It is GA per workload as design-time enforcement ships (Power Automate, then Copilot Studio, then Power Apps), runtime-only before. PowerOps' DLP checks assume the classic "allowed together" model and never mention ACP, so a plan can pass review and then fail in Test on one action not on the allow-list. `powerops-review-security` is a kept role: any change there follows the M96 procedure. M128's offline `powerops dlp` command records `advancedConnectorPolicies` on each snapshot and reports `incomplete` whenever it is `present` or `unknown`; full ACP allow-list evaluation and the planning and kept-role updates stay open.
 - Link: none
 
 ## ECO-0027: PO037 counts the deprecated mobile notification as telling someone
