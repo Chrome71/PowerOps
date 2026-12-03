@@ -1772,4 +1772,20 @@ public class FlowSimulatorTests
             Assert.Equal("InvalidTemplate", (string?)err["code"]);
         }
     }
+
+    [Theory]
+    [InlineData("2", "\"2\"", true)]
+    [InlineData("2.0", "\"2.0\"", true)]
+    [InlineData("2.00", "\"2.0\"", true)]
+    [InlineData("2.00", "\"2.00\"", false)]
+    public void Switch_on_string_of_numeric_compose_uses_canonical_float_representation(string composeInput, string caseLiteral, bool shouldHitCase)
+    {
+        var actions = """
+            {"C":{"type":"Compose","inputs":__IN__,"runAfter":{}},"S":{"type":"Switch","expression":"@string(outputs('C'))","cases":{"Hit":{"case":__CASE__,"actions":{"Ok":{"type":"Compose","inputs":"ok"}}}},"default":{"actions":{}},"runAfter":{"C":["Succeeded"]}}}
+            """.Replace("__IN__", composeInput, StringComparison.Ordinal).Replace("__CASE__", caseLiteral, StringComparison.Ordinal);
+
+        var run = Run(actions);
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal(shouldHitCase ? "Succeeded" : "Skipped", St(run, "Ok"));
+    }
 }

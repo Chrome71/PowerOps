@@ -1120,6 +1120,11 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(env -i -S \"$X\")\"", 2)]
     [InlineData("export BASH_ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" \\ #| bash -c 'true'", 2)]
     [InlineData("export BASH_ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }", 2)]
+    [InlineData("git log --grep='ENV' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"", 0)]
+    [InlineData("git log | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- docs/ENV", 0)]
+    [InlineData("export ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh -c 'true'; }", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(echo \\ #)\n'$(eval \"$X\")')\"", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(cat <<'E'\n(\nE\n)'$(eval \"$X\")')\"", 2)]
     public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
     {
         var test = SeedTarget();

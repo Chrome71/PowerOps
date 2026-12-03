@@ -142,6 +142,7 @@ public static class Expression
             JsonValueKind.String => v.GetValue<string>(),
             JsonValueKind.True => "True",
             JsonValueKind.False => "False",
+            JsonValueKind.Number => ExpressionFunctions.CanonicalNumber(v),
             _ => v.ToJsonString(),
         },
         _ => value.ToJsonString(),

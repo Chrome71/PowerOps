@@ -1548,6 +1548,10 @@ public class ImportCallTests
     [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(env -i -S \"$X\")\"")]
     [InlineData("export BASH_ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" \\ #| bash -c 'true'")]
     [InlineData("export BASH_ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }")]
+    [InlineData("export ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh -c 'true'; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | ENV=/dev/stdin sh -c 'true'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(echo \\ #)\n'$(eval \"$X\")')\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(cat <<'E'\n(\nE\n)'$(eval \"$X\")')\"")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1702,6 +1706,9 @@ public class ImportCallTests
     [InlineData("git log -S 'plan sign-off' -- \"$(git ls-files -- scripts/bash/$FILE)\"")]
     [InlineData("git log -S 'plan sign-off' -- \"$(git ls-files -- scripts/docs/$FILE)\"")]
     [InlineData("git log -S 'plan sign-off' -- \"$(git ls-files -- scripts/bash/README)\"")]
+    [InlineData("git log --grep='ENV' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep='ENVIRONMENT' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- docs/ENV")]
     [InlineData("V=\"$(bash --version)\"; git commit -m \"docs: plan sign-off\"")]
     [InlineData("V=$(bash --version); git commit -m \"docs: plan sign-off\"")]
     [InlineData("# <<E\ngit status")]

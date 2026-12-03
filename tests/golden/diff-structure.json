@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 6,
-  "canonicalizerVersion": 3,
+  "schemaVersion": 7,
+  "canonicalizerVersion": 4,
   "old": {
     "uniqueName": "StructureSample",
     "version": "1.0.0.0"

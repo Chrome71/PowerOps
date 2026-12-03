@@ -6,8 +6,8 @@
   "type": "object",
   "required": ["schemaVersion", "canonicalizerVersion", "old", "new", "changes", "notCompared", "summary", "complete", "unread", "uncompared"],
   "properties": {
-    "schemaVersion": { "const": 6, "description": "Version of this output format." },
-    "canonicalizerVersion": { "type": "integer", "const": 3, "description": "Version of the canonicalizer used to compute beforeDigest and afterDigest values." },
+    "schemaVersion": { "const": 7, "description": "Version of this output format." },
+    "canonicalizerVersion": { "type": "integer", "const": 4, "description": "Version of the canonicalizer used to compute beforeDigest and afterDigest values." },
     "old": { "$ref": "#/$defs/solution" },
     "new": { "$ref": "#/$defs/solution" },
     "changes": {

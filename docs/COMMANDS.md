@@ -259,7 +259,7 @@ Some changes carry a risk label:
 When `changes` is empty and `notCompared` is non-empty, text and Markdown summarize the run as `no changes in the parts compared; <n> not compared` instead of `no changes`.
 Markdown is cut at a whole row below 60,000 bytes of UTF-8, with a note on how many changes were left out, so it fits in a pull request comment; the cap holds with `--out` too (unlike `analyze --out`, which writes the whole Markdown report), so use `--format json` for the whole list; when it is cut, the changes with a risk other than `same-version` come first, and the not-compared list keeps at most 20 lines and a quarter of the room.
 JSON follows [docs/schemas/diff.schema.json](schemas/diff.schema.json).
-Its `schemaVersion` is 6 (`deploy plan` is at 3, `inventory` at 3, `drift` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, version 4 added the eight structural component kinds, top-level `canonicalizerVersion`, `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes, version 5 moved `canonicalizerVersion` to `2` and added the `uncompared` kind `componentFamily`, and version 6 moved `canonicalizerVersion` to `3` so workflow digests also encode `Workflow.ModernFlowType` ([Versioning](schemas/README.md#versioning)).
+Its `schemaVersion` is 7 (`deploy plan` is at 3, `inventory` at 3, `drift` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, version 4 added the eight structural component kinds, top-level `canonicalizerVersion`, `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes, version 5 moved `canonicalizerVersion` to `2` and added the `uncompared` kind `componentFamily`, version 6 moved `canonicalizerVersion` to `3` so workflow digests encode `Workflow.ModernFlowType`, and version 7 moved `canonicalizerVersion` to `4` for canonical JSON float hashing in workflows ([Versioning](schemas/README.md#versioning)).
 
 ### Exit codes
 
@@ -291,7 +291,7 @@ The exit codes and the stderr notes do not change.
 
 ### What it does
 
-`diff` compares what its section lists; `manifest` is the check for the rest of a solution (web resources, plug-in assemblies, site maps, business-rule XAML, binary `.msapp` packages and exact file bytes), because it says whether any file of it differs.
+`diff` compares what its section lists; `manifest` is the check for the rest of a solution (web resources, plug-in assemblies, site maps, business-rule XAML, binary `.msapp` packages and exact file bytes), because it says whether any file of it differs. Because `manifest` hashes the raw file tree or zip bytes without parsing solution XML, YAML manifests or flow JSON, inputs with semantic duplicates rejected by `analyze`, `inventory`, `dlp` or `diff` still exit `0` here.
 
 ### Output
 

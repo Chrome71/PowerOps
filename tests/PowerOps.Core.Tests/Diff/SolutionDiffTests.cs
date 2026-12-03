@@ -1390,5 +1390,16 @@ public class SolutionDiffTests
         var diffSameFloat = SolutionDiff.Compare(B.Empty() with { Workflows = [floatFlow] }, B.Empty() with { Workflows = [floatPrecFlow] });
         Assert.True(diffSameFloat.Complete);
         Assert.Empty(diffSameFloat.Changes);
+
+        var threeFlow = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":3}}}}}""" };
+        var dFloatA = Assert.Single(SolutionDiff.Compare(B.Empty() with { Workflows = [floatFlow] }, B.Empty() with { Workflows = [threeFlow] }).Changes);
+        var dFloatB = Assert.Single(SolutionDiff.Compare(B.Empty() with { Workflows = [floatPrecFlow] }, B.Empty() with { Workflows = [threeFlow] }).Changes);
+        Assert.Equal(dFloatA.BeforeDigest, dFloatB.BeforeDigest);
+
+        var longPrecisionFlow = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":1.00000000000000000001}}}}}""" };
+        var onePointZeroFlow = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":1.0}}}}}""" };
+        var diffLossless = SolutionDiff.Compare(B.Empty() with { Workflows = [longPrecisionFlow] }, B.Empty() with { Workflows = [onePointZeroFlow] });
+        var cLossless = Assert.Single(diffLossless.Changes);
+        Assert.NotEqual(cLossless.BeforeDigest, cLossless.AfterDigest);
     }
 }

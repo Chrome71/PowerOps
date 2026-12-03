@@ -39,9 +39,42 @@ internal static class YamlXml
         {
             var parser = new Parser(new StringReader(yaml));
             Next(parser); // StreamStart
-            if (Next(parser) is DocumentStart && Next(parser) is MappingStart)
+            var first = Next(parser);
+            if (first is DocumentStart)
             {
-                Mapping(parser, root, 1, count, attributes);
+                var docRoot = Next(parser);
+                if (docRoot is MappingStart)
+                {
+                    Mapping(parser, root, 1, count, attributes);
+                    if (Next(parser) is not DocumentEnd)
+                    {
+                        throw new InvalidDataException("Unexpected content after YAML document.");
+                    }
+                }
+                else if (docRoot is not DocumentEnd)
+                {
+                    var depth = docRoot is SequenceStart ? 1 : 0;
+                    for (var ev = Next(parser); !(ev is DocumentEnd && depth == 0); ev = Next(parser))
+                    {
+                        if (ev is MappingStart or SequenceStart)
+                        {
+                            depth++;
+                        }
+                        else if (ev is MappingEnd or SequenceEnd)
+                        {
+                            depth--;
+                        }
+                    }
+                }
+
+                if (Next(parser) is not StreamEnd)
+                {
+                    throw new InvalidDataException("Multiple YAML documents are not supported.");
+                }
+            }
+            else if (first is not StreamEnd)
+            {
+                throw new InvalidDataException("Unexpected YAML content.");
             }
         }
         // XAttribute and XElement throw for reserved names such as `'@xmlns'`.

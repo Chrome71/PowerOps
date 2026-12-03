@@ -495,6 +495,125 @@ public static class ExpressionFunctions
     internal static bool IsFloat(JsonNode? node) =>
         IsNumber(node) && (node!.ToJsonString().IndexOfAny(['.', 'e', 'E']) >= 0 || node.GetValue<object>() is double or float or decimal);
 
+    /// <summary>Lossless canonical text for JSON numbers, keeping integers distinct from floats while normalizing float spellings such as <c>2.00</c> to <c>2.0</c>.</summary>
+    internal static string CanonicalNumber(JsonValue value)
+    {
+        var isFloat = IsFloat(value);
+        var raw = value.ToJsonString();
+        if (!isFloat)
+        {
+            return raw == "-0" ? "0" : raw;
+        }
+
+        var span = raw.AsSpan();
+        var pos = 0;
+        var negative = false;
+        if (pos < span.Length && span[pos] == '-')
+        {
+            negative = true;
+            pos++;
+        }
+        else if (pos < span.Length && span[pos] == '+')
+        {
+            pos++;
+        }
+
+        var eIdx = span[pos..].IndexOfAny(['e', 'E']);
+        var mantissaSpan = eIdx >= 0 ? span[pos..(pos + eIdx)] : span[pos..];
+        var expSpan = eIdx >= 0 ? span[(pos + eIdx + 1)..] : [];
+        long exp10 = 0;
+        if (eIdx >= 0 && !long.TryParse(expSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exp10))
+        {
+            return raw;
+        }
+
+        var dotIdx = mantissaSpan.IndexOf('.');
+        var digitsBuf = new StringBuilder(mantissaSpan.Length);
+        var fracLen = 0L;
+        for (var i = 0; i < mantissaSpan.Length; i++)
+        {
+            if (i == dotIdx)
+            {
+                continue;
+            }
+
+            if (dotIdx >= 0 && i > dotIdx)
+            {
+                fracLen++;
+            }
+
+            digitsBuf.Append(mantissaSpan[i]);
+        }
+
+        try
+        {
+            exp10 = checked(exp10 - fracLen);
+        }
+        catch (OverflowException)
+        {
+            return raw;
+        }
+
+        var full = digitsBuf.ToString();
+        var firstNonZero = 0;
+        while (firstNonZero < full.Length && full[firstNonZero] == '0')
+        {
+            firstNonZero++;
+        }
+
+        if (firstNonZero == full.Length)
+        {
+            return "0.0";
+        }
+
+        var lastNonZero = full.Length - 1;
+        while (lastNonZero > firstNonZero && full[lastNonZero] == '0')
+        {
+            lastNonZero--;
+            try
+            {
+                exp10 = checked(exp10 + 1);
+            }
+            catch (OverflowException)
+            {
+                return raw;
+            }
+        }
+
+        var digits = full[firstNonZero..(lastNonZero + 1)];
+        var sign = negative ? "-" : "";
+        long decimalPointPos;
+        try
+        {
+            decimalPointPos = checked(digits.Length + exp10);
+        }
+        catch (OverflowException)
+        {
+            return raw;
+        }
+
+        if (decimalPointPos is >= 1 and <= 20)
+        {
+            if (exp10 >= 0)
+            {
+                return $"{sign}{digits}{new string('0', (int)exp10)}.0";
+            }
+
+            var split = (int)decimalPointPos;
+            return $"{sign}{digits[..split]}.{digits[split..]}";
+        }
+
+        if (decimalPointPos is <= 0 and >= -19)
+        {
+            return $"{sign}0.{new string('0', (int)(-decimalPointPos))}{digits}";
+        }
+
+        var sciExp = decimalPointPos - 1;
+        var mantissa = digits.Length == 1 ? $"{digits}.0" : $"{digits[0]}.{digits[1..]}";
+        var sciSign = sciExp >= 0 ? "+" : "";
+        return $"{sign}{mantissa}e{sciSign}{sciExp.ToString(CultureInfo.InvariantCulture)}";
+    }
+
     // Learn: integers give an integer (div: 11 / 5 is 2), and div with a float gives a float; the rest is left open
     private static JsonNode? Arithmetic(string function, JsonNode?[] a)
     {

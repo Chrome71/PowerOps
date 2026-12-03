@@ -36,8 +36,33 @@ public static partial class YamlReader
         }
 
         var dir = manifestFile[..manifestFile.LastIndexOf('/')];
-        var manifest = root.LoadYaml(manifestFile).Element("ImportExportXml")?.Element("SolutionManifest")
+        var manifestDoc = root.LoadYaml(manifestFile);
+        if (manifestDoc.Elements("ImportExportXml").Skip(1).Any())
+        {
+            throw new InvalidDataException($"{manifestFile}: solution has multiple ImportExportXml elements.");
+        }
+
+        var exportXml = manifestDoc.Element("ImportExportXml");
+        if (exportXml?.Elements("SolutionManifest").Skip(1).Any() == true)
+        {
+            throw new InvalidDataException($"{manifestFile}: solution has multiple SolutionManifest elements.");
+        }
+
+        var manifest = exportXml?.Element("SolutionManifest")
             ?? throw new InvalidDataException($"{manifestFile}: missing SolutionManifest element.");
+        foreach (var child in new[] { "RootComponents", "MissingDependencies", "Publisher", "UniqueName", "Version", "Managed" })
+        {
+            if (manifest.Elements(child).Skip(1).Any())
+            {
+                throw new InvalidDataException($"{manifestFile}: SolutionManifest has multiple {child} elements.");
+            }
+        }
+
+        var manifestPub = manifest.Element("Publisher");
+        if (manifestPub?.Elements("UniqueName").Skip(1).Any() == true)
+        {
+            throw new InvalidDataException($"{manifestFile}: Publisher has multiple UniqueName elements.");
+        }
 
         var componentsFile = Find(root, dir + "/solutioncomponents.yml")
             ?? throw new InvalidDataException($"{solutionYml}: {dir}/solutioncomponents.yml not found.");
@@ -49,10 +74,17 @@ public static partial class YamlReader
             root.ReportLinks(link => Under(entries, link) || link.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase), skippedLinks);
         }
 
-        var publisherName = SolutionParser.Text(manifest.Element("Publisher") ?? new XElement("Publisher"), "UniqueName") ?? "";
+        var publisherName = SolutionParser.Text(manifestPub ?? new XElement("Publisher"), "UniqueName") ?? "";
         var publisherFile = Find(root, $"publishers/{publisherName}/publisher.yml")
             ?? throw new InvalidDataException($"{solutionYml}: publishers/{publisherName}/publisher.yml not found.");
         var publisher = Required(root, publisherFile, "Publisher");
+        foreach (var pubChild in new[] { "UniqueName", "CustomizationPrefix" })
+        {
+            if (publisher.Elements(pubChild).Skip(1).Any())
+            {
+                throw new InvalidDataException($"{publisherFile}: Publisher has multiple {pubChild} elements.");
+            }
+        }
 
         var comparedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -223,11 +255,32 @@ public static partial class YamlReader
 
     private static IEnumerable<string> Matching(List<string> files, Regex pattern) => files.Where(p => pattern.IsMatch(p));
 
-    private static XElement Required(YamlRoot root, string path, string key) =>
-        root.LoadYaml(path).Element(key) ?? throw new InvalidDataException($"{path}: missing {key} element.");
+    private static XElement Required(YamlRoot root, string path, string key)
+    {
+        var doc = root.LoadYaml(path);
+        if (doc.Elements(key).Skip(1).Any())
+        {
+            throw new InvalidDataException($"{path}: multiple {key} elements.");
+        }
 
-    private static XElement? Optional(YamlRoot root, string path, string key) =>
-        Find(root, path) is { } actual ? root.LoadYaml(actual).Element(key) : null;
+        return doc.Element(key) ?? throw new InvalidDataException($"{path}: missing {key} element.");
+    }
+
+    private static XElement? Optional(YamlRoot root, string path, string key)
+    {
+        if (Find(root, path) is not { } actual)
+        {
+            return null;
+        }
+
+        var doc = root.LoadYaml(actual);
+        if (doc.Elements(key).Skip(1).Any())
+        {
+            throw new InvalidDataException($"{actual}: multiple {key} elements.");
+        }
+
+        return doc.Element(key);
+    }
 
     /// <summary>The `'@path'` entries, without leading slash; entries that could point outside the root are dropped.</summary>
     private static HashSet<string> ReadEntries(XElement components) =>

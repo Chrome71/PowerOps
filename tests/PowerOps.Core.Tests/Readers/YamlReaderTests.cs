@@ -674,4 +674,40 @@ public class YamlReaderTests
         Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
         Assert.Contains("duplicate connectionreference 'DEMO_SHARED'", ex.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("[Demo, Changed]")]
+    [InlineData("[Changed, Demo]")]
+    public void Sequence_for_singleton_manifest_field_throws_InvalidDataException(string seq)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /publishers/demopub\n")
+            .Write("solutions/Demo/solution.yml", $"""
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: {seq}
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("multiple UniqueName elements", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("---\nImportExportXml:\n  SolutionManifest:\n    UniqueName: Second\n")]
+    [InlineData("---\ninvalid: [\n")]
+    public void Multiple_or_malformed_trailing_yaml_document_throws_InvalidDataException(string tail)
+    {
+        using var t = Layout();
+        var solPath = SolutionYml(t);
+        File.WriteAllText(solPath, File.ReadAllText(solPath) + "\n" + tail);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(solPath));
+        Assert.StartsWith(solPath, ex.Message, StringComparison.Ordinal);
+    }
 }

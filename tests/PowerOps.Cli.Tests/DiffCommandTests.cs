@@ -75,7 +75,7 @@ public class DiffCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Equal("", output);
-        Assert.Contains("\"schemaVersion\": 6", File.ReadAllText(file));
+        Assert.Contains("\"schemaVersion\": 7", File.ReadAllText(file));
     }
 
     [Fact]
@@ -440,8 +440,8 @@ public class DiffCommandTests : IDisposable
         var (cNone0, oNone0, _) = Run("diff", dAbsent, d0a, "--format", "json");
         Assert.Equal(1, cNone0);
         using var doc = System.Text.Json.JsonDocument.Parse(oNone0);
-        Assert.Equal(6, doc.RootElement.GetProperty("schemaVersion").GetInt32());
-        Assert.Equal(3, doc.RootElement.GetProperty("canonicalizerVersion").GetInt32());
+        Assert.Equal(7, doc.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(4, doc.RootElement.GetProperty("canonicalizerVersion").GetInt32());
         var wfChange = Assert.Single(doc.RootElement.GetProperty("changes").EnumerateArray());
         Assert.Equal("modernFlowType: (none) \u2192 0", wfChange.GetProperty("detail").GetString());
         Assert.NotEqual(wfChange.GetProperty("beforeDigest").GetString(), wfChange.GetProperty("afterDigest").GetString());
@@ -480,5 +480,24 @@ public class DiffCommandTests : IDisposable
         Assert.NotEqual(ch.GetProperty("beforeDigest").GetString(), ch.GetProperty("afterDigest").GetString());
 
         Assert.Equal(0, Run("diff", dFloat, dFloat2, "--format", "json").Code);
+
+        var d3 = MakeNumSol("3");
+        var dLongA = MakeNumSol("1.00000000000000000001");
+        var dLongB = MakeNumSol("1.0");
+        var (cf1, of1, _) = Run("diff", dFloat, d3, "--format", "json");
+        var (cf2, of2, _) = Run("diff", dFloat2, d3, "--format", "json");
+        Assert.Equal(1, cf1);
+        Assert.Equal(1, cf2);
+        using var jf1 = System.Text.Json.JsonDocument.Parse(of1);
+        using var jf2 = System.Text.Json.JsonDocument.Parse(of2);
+        Assert.Equal(
+            Assert.Single(jf1.RootElement.GetProperty("changes").EnumerateArray()).GetProperty("beforeDigest").GetString(),
+            Assert.Single(jf2.RootElement.GetProperty("changes").EnumerateArray()).GetProperty("beforeDigest").GetString());
+
+        var (cl, ol, _) = Run("diff", dLongA, dLongB, "--format", "json");
+        Assert.Equal(1, cl);
+        using var jl = System.Text.Json.JsonDocument.Parse(ol);
+        var clChange = Assert.Single(jl.RootElement.GetProperty("changes").EnumerateArray());
+        Assert.NotEqual(clChange.GetProperty("beforeDigest").GetString(), clChange.GetProperty("afterDigest").GetString());
     }
 }

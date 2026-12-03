@@ -187,7 +187,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"(?<![A-Za-z0-9_.-])env\s+-[A-Za-z0-9]*S(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EnvSplitInSubst();
 
-    [GeneratedRegex(@"\b(?:BASH_ENV|ENV)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bBASH_ENV\b|(?<![A-Za-z0-9_./-])ENV\+?=|\b(?:export|declare|typeset|readonly|local)\s+(?:-[A-Za-z0-9]+\s+)*ENV\b", RegexOptions.CultureInvariant)]
     private static partial Regex StartupEnvVar();
 
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
@@ -1440,7 +1440,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             {
                 i = SkipBacktick(s, i, end);
             }
-            else if (ch == '#' && (i == start + 2 || s[i - 1] is ' ' or '\t' or '\n' or ';' or '|' or '&' or '('))
+            else if (ch == '#' && (i == start + 2 || s[i - 1] == '\n' || (s[i - 1] is ' ' or '\t' or ';' or '|' or '&' or '(' && IsUnescapedBefore(s, i - 2))))
             {
                 var nl = s.IndexOf('\n', i + 1);
                 i = nl >= 0 && nl < end ? nl - 1 : end;
@@ -1735,6 +1735,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
 
             if (depth >= 8)
+            {
+                return true;
+            }
+
+            if (inner.Contains("<<", StringComparison.Ordinal) && (EvalWrapperWord().IsMatch(Normalize(inner)) || EnvSplitInSubst().IsMatch(Normalize(inner))))
             {
                 return true;
             }

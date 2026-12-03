@@ -721,6 +721,10 @@ public class ExpressionTests
     // string: https://learn.microsoft.com/azure/logic-apps/expression-functions-reference#string
     [Theory]
     [InlineData("string(10)", "\"10\"")]
+    [InlineData("string(2)", "\"2\"")]
+    [InlineData("string(2.0)", "\"2.0\"")]
+    [InlineData("string(json('2.00'))", "\"2.0\"")]
+    [InlineData("string(json('1.00000000000000000001'))", "\"1.00000000000000000001\"")]
     [InlineData("string(1.5)", "\"1.5\"")]
     [InlineData("string(true)", "\"True\"")] // not on Learn; plan "Not on Learn"
     [InlineData("string(false)", "\"False\"")]

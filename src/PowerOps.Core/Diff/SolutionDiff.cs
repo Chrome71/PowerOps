@@ -735,6 +735,9 @@ public static partial class SolutionDiff
 
                 writer.WriteEndArray();
                 break;
+            case JsonValue num when num.GetValueKind() == JsonValueKind.Number:
+                writer.WriteRawValue(Flows.ExpressionFunctions.CanonicalNumber(num));
+                break;
             default:
                 node.WriteTo(writer);
                 break;
@@ -1139,7 +1142,7 @@ public static partial class SolutionDiff
             (JsonArray la, JsonArray ra) => la.Count == ra.Count
                 && la.Zip(ra, JsonNodesEqual).All(eq => eq),
             (JsonValue lv, JsonValue rv) => lv.GetValueKind() == JsonValueKind.Number && rv.GetValueKind() == JsonValueKind.Number
-                ? Flows.ExpressionFunctions.IsFloat(lv) == Flows.ExpressionFunctions.IsFloat(rv) && JsonNode.DeepEquals(lv, rv)
+                ? string.Equals(Flows.ExpressionFunctions.CanonicalNumber(lv), Flows.ExpressionFunctions.CanonicalNumber(rv), StringComparison.Ordinal)
                 : JsonNode.DeepEquals(lv, rv),
             _ => false,
         };
