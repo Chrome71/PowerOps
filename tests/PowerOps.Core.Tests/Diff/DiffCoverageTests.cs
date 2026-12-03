@@ -116,7 +116,7 @@ public class DiffCoverageTests
         var diff = SolutionDiff.Compare(Load(old.Path), Load(@new.Path));
 
         Assert.Equal([$"Changed form {G1}: definition changed"], Lines(diff).Select(l => l.Replace(" (same-version)", "")).ToArray());
-        Assert.Contains(new UnreadEntry("form", "information", "old", "unreadable-xml"), diff.Unread);
+        Assert.Contains(new UnreadEntry("form", "stx_Item/information", "old", "unreadable-xml"), diff.Unread);
         Assert.False(diff.Complete);
     }
 
@@ -155,7 +155,7 @@ public class DiffCoverageTests
         var diff = SolutionDiff.Compare(Load(old.Path), Load(@new.Path));
 
         Assert.Empty(diff.Changes);
-        Assert.Contains(new UnreadEntry("view", "active", "old", "unreadable-xml"), diff.Unread);
+        Assert.Contains(new UnreadEntry("view", "stx_Item/active", "old", "unreadable-xml"), diff.Unread);
     }
 
     // ---- A5: segmented tables and duplicate roles ----
@@ -331,6 +331,213 @@ public class DiffCoverageTests
         Assert.All(diff.Unread, u => Assert.Equal(101, u.Key.Length));
         Assert.Equal(2, diff.Uncompared.Count);
         Assert.Equal(diff.Unread.Count + diff.Uncompared.Count, diff.NotCompared.Count);
+    }
+
+    // ---- Wave D ----
+
+    private static Solution Canvas(string version, string? source, string uri = "/CanvasApps/demo_app_DocumentUri.msapp") => B.Empty() with
+    {
+        CanvasAppTexts = [$"<CanvasApp><Name>demo_app</Name><AppVersion>{version}</AppVersion><DocumentUri>{uri}</DocumentUri></CanvasApp>"],
+        CanvasSourceDigests = source is null ? new Dictionary<string, string>() : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["demo_app"] = source },
+    };
+
+    [Fact]
+    public void Canvas_source_held_by_one_version_only_is_reported_as_not_compared_not_as_a_definition_change()
+    {
+        var diff = SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", null), Canvas("2026-02-01T00:00:00Z", "src1"));
+
+        Assert.Equal(["Changed canvasApp demo_app: republished (AppVersion 2026-01-01T00:00:00Z → 2026-02-01T00:00:00Z)"], Lines(diff).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Equal([new UncomparedEntry("file", "CanvasApps/demo_app (source)", "old", 1)], diff.Uncompared);
+        Assert.Equal(["canvas app 'demo_app' source: only the new version holds readable .pa.yaml source, so its formulas are not compared"], diff.NotCompared);
+        Assert.Equal(diff.Unread.Count + diff.Uncompared.Count, diff.NotCompared.Count);
+        Assert.False(diff.Complete);
+
+        // The other way round names the new version; with no republish there is no change at all.
+        var back = SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", "src1"), Canvas("2026-01-01T00:00:00Z", null));
+        Assert.Empty(back.Changes);
+        Assert.Equal([new UncomparedEntry("file", "CanvasApps/demo_app (source)", "new", 1)], back.Uncompared);
+
+        // Both with source: a source edit is a change, and the meta XML still counts on its own.
+        Assert.Equal(["Changed canvasApp demo_app: definition changed"], Lines(SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", "src1"), Canvas("2026-01-01T00:00:00Z", "src2"))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Equal(["Changed canvasApp demo_app: definition changed"], Lines(SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", null), Canvas("2026-01-01T00:00:00Z", "src1", "/CanvasApps/other_DocumentUri.msapp"))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.True(SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", "src1"), Canvas("2026-01-01T00:00:00Z", "src1")).Complete);
+    }
+
+    [Fact]
+    public void A_matched_canvas_app_digests_its_source_only_when_both_versions_hold_it_and_an_added_one_digests_what_it_holds()
+    {
+        var oneSided = Assert.Single(SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", "src1"), Canvas("2026-02-01T00:00:00Z", null)).Changes, c => c.Component == "canvasApp");
+        var neither = Assert.Single(SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", null), Canvas("2026-02-01T00:00:00Z", null)).Changes, c => c.Component == "canvasApp");
+        Assert.Equal(neither.BeforeDigest, oneSided.BeforeDigest);
+        Assert.Equal(neither.AfterDigest, oneSided.AfterDigest);
+
+        var both = Assert.Single(SolutionDiff.Compare(Canvas("2026-01-01T00:00:00Z", "src1"), Canvas("2026-02-01T00:00:00Z", "src1")).Changes, c => c.Component == "canvasApp");
+        Assert.NotEqual(neither.BeforeDigest, both.BeforeDigest);
+
+        var added = Assert.Single(SolutionDiff.Compare(B.Empty(), Canvas("2026-01-01T00:00:00Z", "src1")).Changes, c => c.Component == "canvasApp");
+        var addedBare = Assert.Single(SolutionDiff.Compare(B.Empty(), Canvas("2026-01-01T00:00:00Z", null)).Changes, c => c.Component == "canvasApp");
+        Assert.Equal(both.BeforeDigest, added.AfterDigest);
+        Assert.NotEqual(addedBare.AfterDigest, added.AfterDigest);
+    }
+
+    [Theory]
+    [InlineData("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.0000000Z")]
+    [InlineData("2026-01-01T00:00:00Z", "2026-01-01T01:00:00+01:00")]
+    [InlineData("2026-01-01T00:00:00", "2026-01-01T00:00:00Z")]
+    public void Two_spellings_of_one_app_version_instant_are_not_a_republish(string before, string after)
+    {
+        Assert.Empty(SolutionDiff.Compare(Canvas(before, "s"), Canvas(after, "s")).Changes);
+        Assert.Single(SolutionDiff.Compare(Canvas(before, "s"), Canvas("2026-01-01T00:00:01Z", "s")).Changes, c => c.Component == "canvasApp");
+        Assert.Single(SolutionDiff.Compare(Canvas("not a date", "s"), Canvas("Not a date", "s")).Changes, c => c.Component == "canvasApp");
+    }
+
+    [Theory]
+    [InlineData("1", false)]
+    [InlineData("2", false)]
+    [InlineData("1", true)]
+    public void A_declared_segmented_table_reports_every_form_and_view_it_gains_or_loses(string behavior, bool zip)
+    {
+        var manifest = SolutionXml.Manifest(inner: $"<RootComponents><RootComponent type=\"1\" schemaName=\"contact\" behavior=\"{behavior}\" /></RootComponents>");
+        const string View = "<savedqueries><savedquery><savedqueryid>{00000000-0000-0000-0000-0000000000b1}</savedqueryid></savedquery></savedqueries>";
+        using var bare = new TempFolder().Write("Other/Solution.xml", manifest).Write("Entities/Contact/Entity.xml", "<Entity><Name>Contact</Name></Entity>");
+        using var full = new TempFolder().Write("Other/Solution.xml", manifest).Write("Entities/Contact/Entity.xml", "<Entity><Name>Contact</Name></Entity>")
+            .Write($"Entities/Contact/FormXml/main/{{{G1}}}.xml", Form(G1, "one"))
+            .Write("Entities/Contact/SavedQueries/{00000000-0000-0000-0000-0000000000b1}.xml", View);
+        using var zips = new TempFolder();
+        Solution Read(TempFolder t, string name)
+        {
+            if (!zip)
+            {
+                return Load(t.Path);
+            }
+
+            var path = Path.Combine(zips.Path, name);
+            SolutionZip.CreateExport(t.Path, path);
+            return Load(path);
+        }
+
+        var (b, f) = (Read(bare, "bare.zip"), Read(full, "full.zip"));
+        Assert.True(Assert.Single(b.Tables).Partial);
+        Assert.DoesNotContain(b.Unread, u => u.Reason == "missing-entity-info");
+
+        Assert.Equal([$"Added form {G1}", "Added view 00000000-0000-0000-0000-0000000000b1"], Lines(SolutionDiff.Compare(b, f)).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Equal([$"Removed form {G1}", "Removed view 00000000-0000-0000-0000-0000000000b1"], Lines(SolutionDiff.Compare(f, b)).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.True(SolutionDiff.Compare(b, f).Complete);
+    }
+
+    [Fact]
+    public void A_shell_declared_with_behavior_0_is_still_a_bare_shell()
+    {
+        using var shell = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest(inner: "<RootComponents><RootComponent type=\"1\" schemaName=\"contact\" behavior=\"0\" /></RootComponents>"))
+            .Write("Entities/Contact/Entity.xml", "<Entity><Name>Contact</Name></Entity>");
+
+        var s = Load(shell.Path);
+
+        Assert.Empty(s.Tables);
+        Assert.Contains(new UnreadItem("table", "Contact", "missing-entity-info"), s.Unread);
+    }
+
+    [Fact]
+    public void Two_both_folders_are_compared_in_the_managed_flavour_too()
+    {
+        using var a = Flavoured("2", "same", "Basic", managedFormLabel: "managed one", managedLevel: "Global");
+        using var b = Flavoured("2", "same", "Basic", managedFormLabel: "managed two", managedLevel: "Local");
+        using var c = Flavoured("2", "changed", "Basic", managedFormLabel: "changed", managedLevel: "Global");
+        using var d = Flavoured("2", "same", "Basic", managedFormLabel: "same", managedLevel: "Global");
+
+        Assert.Equal(
+            [
+                "Changed rolePrivilege 00000000-0000-0000-0000-000000000005/prvRead: level: Global → Local (managed variant)",
+                $"Changed form {G1}: definition changed (managed variant)",
+            ],
+            Lines(SolutionDiff.Compare(Load(a.Path), Load(b.Path))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+
+        // A change both flavours hold alike (same digests) is one change; the managed one's differs here, so it is listed too.
+        Assert.Equal([$"Changed form {G1}: definition changed"], Lines(SolutionDiff.Compare(Load(d.Path), Load(c.Path))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Equal(
+            [$"Changed form {G1}: definition changed", $"Changed form {G1}: definition changed (managed variant)"],
+            Lines(SolutionDiff.Compare(Load(a.Path), Load(c.Path))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+    }
+
+    [Fact]
+    public void A_relationship_whose_table_names_differ_only_in_case_is_not_changed()
+    {
+        static Solution With(string referencing) => B.Empty() with { Relationships = [new SolutionRelationship("r", "OneToMany", referencing, "Account", "s", "d", "f")] };
+
+        Assert.Empty(SolutionDiff.Compare(With("demo_Expense"), With("demo_expense")).Changes);
+        Assert.Equal(["Changed relationship r: referencing: demo_Expense → demo_Other"], Lines(SolutionDiff.Compare(With("demo_Expense"), With("demo_Other"))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+    }
+
+    [Fact]
+    public void Unreadable_stems_of_two_tables_stay_two_entries_shown_with_their_table()
+    {
+        static UnreadItem Stem(string table) => new("form", "main-form", "unreadable-xml") { Scope = new(table, "main", "main-form") };
+
+        var diff = SolutionDiff.Compare(B.Empty() with { Unread = [Stem("account")] }, B.Empty() with { Unread = [Stem("contact")] });
+
+        Assert.Equal([new UnreadEntry("form", "account/main-form", "old", "unreadable-xml"), new UnreadEntry("form", "contact/main-form", "new", "unreadable-xml")], diff.Unread);
+        Assert.Equal(["form 'account/main-form': not read in the old version: unreadable XML", "form 'contact/main-form': not read in the new version: unreadable XML"], diff.NotCompared);
+
+        // The same stem and table in both versions is one entry; an id is never qualified.
+        Assert.Equal([new UnreadEntry("form", "account/main-form", "both", "unreadable-xml")], SolutionDiff.Compare(B.Empty() with { Unread = [Stem("account")] }, B.Empty() with { Unread = [Stem("account")] }).Unread);
+        var id = new UnreadItem("form", G1, "unreadable-xml") { Scope = new("account", "main", G1) };
+        Assert.Equal(G1, Assert.Single(SolutionDiff.Compare(B.Empty() with { Unread = [id] }, B.Empty()).Unread).Key);
+    }
+
+    [Fact]
+    public void Keys_cut_alike_on_one_side_get_numbered_suffixes_within_101_chars()
+    {
+        var prefix = new string('k', 120);
+        var a = B.Empty() with { Unread = [new UnreadItem("table", prefix + "B", "unreadable-xml"), new UnreadItem("table", prefix + "A", "unreadable-xml"), new UnreadItem("table", prefix + "C", "unreadable-xml")] };
+
+        var diff = SolutionDiff.Compare(a, B.Empty());
+
+        Assert.Equal([prefix[..100] + "…", prefix[..96] + "… (2)", prefix[..96] + "… (3)"], diff.Unread.Select(u => u.Key));
+        Assert.All(diff.Unread, u => Assert.Equal(101, u.Key.Length));
+        Assert.Equal(diff.Unread.Count, diff.NotCompared.Count);
+
+        // Deterministic: the same items in another order give the same keys.
+        var reversed = SolutionDiff.Compare(B.Empty() with { Unread = [.. a.Unread.Reverse()] }, B.Empty());
+        Assert.Equal(diff.Unread, reversed.Unread);
+    }
+
+    [Fact]
+    public void Dashboards_option_sets_connectors_and_controls_count_as_the_element_a_zip_holds_them_in()
+    {
+        var items = new List<UncomparedItem>();
+        StructuralReader.AddFolderAndFileUncompared(
+            [
+                $"Dashboards/{{{G1}}}.xml", $"Dashboards/{{{G1}}}_managed.xml", $"Dashboards/{{{G2}}}.xml",
+                "OptionSets/demo_colour.xml",
+                "Connectors/demo_api.xml", "Connectors/demo_api_openapidefinition.json", "Connectors/demo_api_iconblob.Png",
+                "Controls/demo_Gauge/ControlManifest.xml", "Controls/demo_Gauge/ControlManifest.xml.data.xml", "Controls/demo_Gauge/bundle.js",
+            ],
+            items);
+
+        Assert.Equal(
+            [
+                new UncomparedItem("customizationsElement", "Dashboards", 2),
+                new UncomparedItem("customizationsElement", "optionsets", 1),
+                new UncomparedItem("customizationsElement", "Connectors", 1),
+                new UncomparedItem("customizationsElement", "CustomControls", 1),
+            ],
+            items);
+
+        // A folder and its zip report a connector alike: the zip's `Connector/` definition belongs to the element it counted.
+        using var folder = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Connectors/demo_api.xml", "<Connector><name>demo_api</name></Connector>")
+            .Write("Connectors/demo_api_openapidefinition.json", "{}");
+        using var zipped = new TempFolder()
+            .Write("solution.xml", SolutionXml.Manifest())
+            .Write("customizations.xml", SolutionXml.Customizations("<Connectors><Connector><name>demo_api</name><openapidefinition>/Connector/demo_api_openapidefinition.json</openapidefinition></Connector></Connectors>"))
+            .Write("Connector/demo_api_openapidefinition.json", "{}");
+        using var output = new TempFolder();
+        var zip = Path.Combine(output.Path, "export.zip");
+        System.IO.Compression.ZipFile.CreateFromDirectory(zipped.Path, zip);
+
+        Assert.Equal([new UncomparedEntry("customizationsElement", "Connectors", "both", 1)], SolutionDiff.Compare(Load(folder.Path), Load(zip)).Uncompared);
     }
 
     [Fact]

@@ -145,11 +145,13 @@ public static partial class YamlReader
         var views = new List<SolutionView>();
         var unread = new List<UnreadItem>();
         var uncompared = new List<UncomparedItem>();
+        var rootComponents = SolutionParser.ReadRootComponents(Optional(root, dir + "/rootcomponents.yml", "RootComponents"));
         if (includeStructure)
         {
             ReadStructureAndUncompared(
                 root,
                 dir,
+                StructuralReader.SegmentedTables(rootComponents),
                 manifestFile,
                 componentsFile,
                 publisherFile,
@@ -171,7 +173,7 @@ public static partial class YamlReader
             Publisher: new Publisher(
                 SolutionParser.Text(publisher, "UniqueName") ?? "",
                 SolutionParser.Text(publisher, "CustomizationPrefix") ?? ""),
-            RootComponents: SolutionParser.ReadRootComponents(Optional(root, dir + "/rootcomponents.yml", "RootComponents")),
+            RootComponents: rootComponents,
             MissingDependencies: SolutionParser.ReadMissingDependencies(Optional(root, dir + "/missingdependencies.yml", "MissingDependencies")),
             ConnectionReferences: connectionReferences,
             EnvironmentVariables: environmentVariables,
@@ -281,6 +283,7 @@ public static partial class YamlReader
     private static void ReadStructureAndUncompared(
         YamlRoot root,
         string dir,
+        HashSet<string> segmented,
         string manifestFile,
         string componentsFile,
         string publisherFile,
@@ -442,7 +445,12 @@ public static partial class YamlReader
 
             if (entityEl.Element("EntityInfo")?.Element("entity") is null)
             {
-                unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+                // A table declared segmented has no metadata by design, so its absence is not a read failure.
+                if (!segmented.Contains(tableName))
+                {
+                    unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+                }
+
                 shells.Add(new SolutionTable(tableName, entityPath!, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, []) { Partial = true });
                 continue;
             }
@@ -529,7 +537,7 @@ public static partial class YamlReader
 
         if (!diffBudget.Exceeded)
         {
-            tables.AddRange(StructuralReader.PartialTables(shells, forms, views));
+            tables.AddRange(StructuralReader.PartialTables(shells, forms, views, segmented));
         }
 
         // Uncompared files strictly within solutionFiles (excluding ignored container and editor-state files).

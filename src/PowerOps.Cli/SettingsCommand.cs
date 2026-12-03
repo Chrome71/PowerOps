@@ -49,7 +49,7 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var json = DeploymentSettings.Generate(SolutionLoader.Load(path));
+            var json = DeploymentSettings.Generate(Load(path, error));
             if (file is not null)
             {
                 SafeWrite.WriteText(file, json, [path]);
@@ -86,7 +86,7 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var loaded = SolutionLoader.Load(path);
+            var loaded = Load(path, error);
             if (Problems(loaded, file, error) is not (var problems, var sha256))
             {
                 return InternalError;
@@ -104,6 +104,15 @@ public static class SettingsCommand
             return problems.Count > 0 ? 1 : 0;
         }));
         return command;
+    }
+
+    // Loads the solution and notes each link inside it that was not followed, as analyze does.
+    private static Solution Load(string path, TextWriter error)
+    {
+        var context = new LoadContext();
+        var loaded = SolutionLoader.Load(path, context);
+        TextReport.WriteNotes(context.SkippedLinks, error);
+        return loaded;
     }
 
     // The problems of the settings file for the solution and the SHA-256 of its bytes; null after an error line that starts with the path.
@@ -189,7 +198,7 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var loaded = SolutionLoader.Load(path);
+            var loaded = Load(path, error);
             if (Problems(loaded, file, error) is not (var problems, _))
             {
                 return InternalError;

@@ -21,6 +21,34 @@ internal static class StructuralReader
         "Workflows",
     };
 
+    // The customizations.xml element and the folders `pac solution unpack` splits it into: one component per `.xml` (or YAML) file directly in the folder
+    // or per subfolder; another file directly in it (a connector's definition) is an asset of a component. An export holds a connector's assets in `Connector/`.
+    private static readonly (string Element, string[] Folders, Func<string, string?> Unit)[] SplitFolders =
+    [
+        ("Dashboards", ["Dashboards/"], Component),
+        ("optionsets", ["OptionSets/"], Component),
+        ("Connectors", ["Connectors/", "Connector/"], p => p.StartsWith("Connectors/", StringComparison.OrdinalIgnoreCase) ? Component(p) : null),
+        ("CustomControls", ["Controls/"], Component),
+    ];
+
+    // The component a file of a split folder belongs to (its stem without `_managed`, or its subfolder); null for an asset file.
+    private static string? Component(string path)
+    {
+        var parts = path.Split('/');
+        if (parts.Length > 2)
+        {
+            return parts[1];
+        }
+
+        if (new[] { ".xml", ".yml", ".yaml" }.FirstOrDefault(e => parts[^1].EndsWith(e, StringComparison.OrdinalIgnoreCase)) is not { } ext)
+        {
+            return null;
+        }
+
+        var stem = parts[^1][..^ext.Length];
+        return stem.EndsWith("_managed", StringComparison.OrdinalIgnoreCase) ? stem[..^"_managed".Length] : stem;
+    }
+
     public static SolutionColumn ReadColumn(XElement attribute)
     {
         var logical = SolutionParser.Text(attribute, "LogicalName")
@@ -136,16 +164,24 @@ internal static class StructuralReader
         }
     }
 
-    /// <summary>The tables without EntityInfo that have a ribbon, a form or a view: segmented tables whose children diff still compares. A bare shell stays out.</summary>
-    public static IEnumerable<SolutionTable> PartialTables(List<SolutionTable> shells, List<SolutionForm> forms, List<SolutionView> views)
+    /// <summary>The tables the manifest declares with behavior 1 (no subcomponents) or 2 (no metadata): segmented on purpose, so their `Entity` lacks EntityInfo by design.</summary>
+    public static HashSet<string> SegmentedTables(IEnumerable<RootComponent> roots) =>
+        roots.Where(r => r is { Type: "1", SchemaName: not null, Behavior: 1 or 2 }).Select(r => r.SchemaName!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The tables without EntityInfo that are declared segmented or have a ribbon, a form or a view: segmented tables whose children diff still compares, even when they have none.
+    /// An undeclared bare shell stays out.
+    /// </summary>
+    public static IEnumerable<SolutionTable> PartialTables(List<SolutionTable> shells, List<SolutionForm> forms, List<SolutionView> views, HashSet<string> segmented)
     {
         var withChildren = forms.Select(f => f.Table).Concat(views.Select(v => v.Table)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return shells.Where(s => s.RibbonDigest is not null || withChildren.Contains(s.Name)).ToList();
+        return shells.Where(s => segmented.Contains(s.Name) || s.RibbonDigest is not null || withChildren.Contains(s.Name)).ToList();
     }
 
     /// <summary>
-    /// Folders, then root files, that no reader compared. An unpacked folder's `AppModuleSiteMaps/&lt;name&gt;/` and `WebResources/**.data.xml` (with the content file beside each)
-    /// are counted as the `customizationsElement` an exported zip holds them in, one per site map or web resource, so a folder and its zip report them alike.
+    /// Folders, then root files, that no reader compared. An unpacked folder's `AppModuleSiteMaps/&lt;name&gt;/` and `WebResources/**.data.xml` (with the content file beside each),
+    /// `Dashboards/*.xml`, `OptionSets/*.xml` (or YAML), `Connectors/*.xml` (with their asset files) and `Controls/&lt;name&gt;/` are counted as the `customizationsElement`
+    /// an exported zip holds them in, one per component, so a folder and its zip report them alike.
     /// </summary>
     public static void AddFolderAndFileUncompared(IEnumerable<string> remainingPaths, List<UncomparedItem> uncompared)
     {
@@ -167,6 +203,24 @@ internal static class StructuralReader
         if (webResources.Count > 0)
         {
             uncompared.Add(new UncomparedItem("customizationsElement", "WebResources", webResources.Count));
+        }
+
+        // The other split folders: one component per file (per folder for a control), counted as the element an exported zip holds them in. A zip's own files
+        // of an element customizations.xml already counted (a connector's definition in `Connector/`, a control's bundle) belong to that element.
+        foreach (var (element, splitInto, unit) in SplitFolders)
+        {
+            var files = remaining.Where(p => splitInto.Any(f => p.StartsWith(f, StringComparison.OrdinalIgnoreCase))).ToList();
+            var units = files.Select(unit).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            var counted = uncompared.Any(u => u.Kind == "customizationsElement" && u.Source.Equals(element, StringComparison.OrdinalIgnoreCase));
+            if (units > 0 && !counted)
+            {
+                uncompared.Add(new UncomparedItem("customizationsElement", element, units));
+            }
+
+            if (units > 0 || counted)
+            {
+                absorbed.UnionWith(files);
+            }
         }
 
         var folders = new Dictionary<string, (string Source, int Count)>(StringComparer.OrdinalIgnoreCase);

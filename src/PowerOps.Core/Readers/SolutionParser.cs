@@ -226,6 +226,7 @@ internal static partial class SolutionParser
             var managedUnread = managedSiblings ? new List<UnreadItem>() : null;
             ReadStructureAndUncompared(
                 files,
+                StructuralReader.SegmentedTables(ReadRootComponents(manifest.Element("RootComponents"))),
                 paths,
                 customizations,
                 customizationsPath,
@@ -1256,6 +1257,7 @@ internal static partial class SolutionParser
 
     private static void ReadStructureAndUncompared(
         SolutionFiles files,
+        HashSet<string> segmented,
         Dictionary<string, string> paths,
         XElement? customizations,
         string? customizationsPath,
@@ -1326,8 +1328,17 @@ internal static partial class SolutionParser
             }
         }
 
-        // Tables without EntityInfo: those with readable forms, views or ribbon become partial (segmented) tables below, whose children diff compares.
+        // Tables without EntityInfo: those declared segmented or with readable forms, views or ribbon become partial (segmented) tables below, whose children diff compares.
         var shells = new List<SolutionTable>();
+
+        // A table declared segmented has no metadata by design, so its absence is not a read failure.
+        void MissingEntityInfo(string table)
+        {
+            if (!segmented.Contains(table))
+            {
+                unread.Add(new UnreadItem("table", table, "missing-entity-info"));
+            }
+        }
 
         // Unpacked Entity.xml + paired RibbonDiff.xml
         foreach (var p in paths.Values.Where(p => EntityPath().IsMatch(p)).Order(StringComparer.Ordinal))
@@ -1395,7 +1406,7 @@ internal static partial class SolutionParser
             var infoEntity = entityEl.Element("EntityInfo")?.Element("entity");
             if (infoEntity is null)
             {
-                unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+                MissingEntityInfo(tableName);
                 shells.Add(new SolutionTable(tableName, p, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, []) { Partial = true });
                 continue;
             }
@@ -1418,7 +1429,7 @@ internal static partial class SolutionParser
                     : null;
                 if (infoEntity is null)
                 {
-                    unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+                    MissingEntityInfo(tableName);
                     shells.Add(new SolutionTable(tableName, customizationsPath!, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, []) { Partial = true });
                 }
                 else
@@ -1586,7 +1597,7 @@ internal static partial class SolutionParser
 
         if (!diffBudget.Exceeded)
         {
-            tables.AddRange(StructuralReader.PartialTables(shells, forms, views));
+            tables.AddRange(StructuralReader.PartialTables(shells, forms, views, segmented));
         }
 
         // Uncompared customizations elements + unpacked Other/<Name>.xml normalization + remaining folders/files.

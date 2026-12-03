@@ -109,7 +109,9 @@ public static class DlpCommand
         string[] inputs;
         try
         {
-            var found = paths.SelectMany(SolutionDiscovery.Find).ToList();
+            var unreadable = new List<string>();
+            var found = paths.SelectMany(p => SolutionDiscovery.Find(p, unreadable)).ToList();
+            AnalyzeCommand.WriteUnreadable(unreadable, error);
             if (found.Count == 0)
             {
                 error.WriteLine($"error: no solutions found under {TextReport.Clean(string.Join(", ", paths.Select(p => $"\"{p}\"")))}. To check a YAML layout, point at the folder that holds solutions/.");

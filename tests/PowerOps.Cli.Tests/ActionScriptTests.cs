@@ -87,6 +87,14 @@ public sealed class ActionScriptTests : IDisposable
         Assert.True(cut.Posted.Length < 65000);
         Assert.EndsWith(" |\n" + Note, cut.Posted);
         Assert.DoesNotContain('�', cut.Posted);
+
+        // One line with no line end: the cut keeps the line and drops only the character it split (byte 60000 is the lead byte of an é).
+        var line = RunComment(list: "[]", markdown: "x" + new string('é', 40000));
+        Assert.Equal(Marker + "\nx" + new string('é', 29999) + Note, line.Posted);
+
+        // A cut that ends on a whole character keeps it.
+        var whole = RunComment(list: "[]", markdown: new string('é', 40000));
+        Assert.Equal(Marker + "\n" + new string('é', 30000) + Note, whole.Posted);
     }
 
     [Fact]

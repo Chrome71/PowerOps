@@ -119,7 +119,7 @@ public sealed class ActionYmlTests
     {
         var steps = Steps();
 
-        Assert.Contains("| bash \"$GITHUB_ACTION_PATH/action/summary.sh\"", Text(steps.Single(s => Text(s, "name") == "Job summary"), "run"));
+        Assert.Contains("--out \"$RUNNER_TEMP/powerops-summary.md\" && bash \"$GITHUB_ACTION_PATH/action/summary.sh\" < \"$RUNNER_TEMP/powerops-summary.md\"", Text(steps.Single(s => Text(s, "name") == "Job summary"), "run"));
         Assert.DoesNotContain("GITHUB_STEP_SUMMARY", Text(steps.Single(s => Text(s, "name") == "Job summary"), "run"));
         var annotations = Text(steps.Single(s => Text(s, "name") == "Annotations"), "run")!;
         Assert.Contains("| bash \"$GITHUB_ACTION_PATH/action/annotate.sh\"", annotations);

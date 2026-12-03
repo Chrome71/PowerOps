@@ -52,6 +52,7 @@ public static class TestCommand
 
         IReadOnlyList<string> testFiles;
         IReadOnlyList<string> solutionPaths;
+        var unreadable = new List<string>();
         try
         {
             testFiles = FlowTestFiles.Find(tests);
@@ -61,13 +62,15 @@ public static class TestCommand
                 return 2;
             }
 
-            solutionPaths = SolutionDiscovery.Find(path);
+            solutionPaths = SolutionDiscovery.Find(path, unreadable);
         }
         catch (InvalidDataException ex)
         {
             error.WriteLine($"error: {TextReport.Clean(ex.Message)}");
             return 3;
         }
+
+        AnalyzeCommand.WriteUnreadable(unreadable, error);
 
         if (solutionPaths.Count == 0)
         {

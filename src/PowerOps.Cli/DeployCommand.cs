@@ -1060,20 +1060,14 @@ public static class DeployCommand
     }
 
     // Returns null (after printing the reason) when the zip or its settings file cannot be read.
-    private static DeployZip? Load(string name, string path, string folder, TextWriter error)
+    internal static DeployZip? Load(string name, string path, string folder, TextWriter error)
     {
         try
         {
+            // One read: the hash and the analyzed model come from the same bytes.
             var bytes = BoundedRead.ReadAllBytes(path, BoundedRead.MaxZipBytes);
-            var solution = SolutionLoader.Load(path, new LoadContext { IncludeStructure = true });
-
-            // shortcut: the loader reads only a path, so the zip is hashed again after the analysis and must still be the bytes hashed before it; a ZipReader overload for bytes (Readers, outside Wave C) would make this one read.
             var hash = DeployPlan.Sha256Hex(bytes);
-            if (Changed(path, hash, BoundedRead.MaxZipBytes))
-            {
-                error.WriteLine($"error: {Clean(name)}: the zip changed while it was read");
-                return null;
-            }
+            var solution = SolutionLoader.LoadZipBytes(bytes, path, new LoadContext { IncludeStructure = true });
 
             var settingsName = System.IO.Path.GetFileNameWithoutExtension(name) + SettingsSuffix;
             var settingsPath = System.IO.Path.Combine(folder, settingsName);

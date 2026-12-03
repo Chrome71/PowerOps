@@ -41,6 +41,23 @@ public class DiffReportTests
     }
 
     [Fact]
+    public void Markdown_of_a_multibyte_diff_fits_the_limit_in_utf8_bytes_too()
+    {
+        // Each key and not-compared line is mostly 3-byte characters, so a char count alone would let the bytes run to three times the limit.
+        var wide = new string('→', 80);
+        var r = SolutionDiff.Compare(B.Empty(), B.Empty() with { ConnectionReferences = Enumerable.Range(0, 2000).Select(i => B.Ref($"{wide}{i:D5}")).ToList() })
+            with
+        { NotCompared = [.. Enumerable.Range(0, 100).Select(i => $"agent '{wide}{i:D3}': instructions not compared")] };
+
+        var text = Markdown(r);
+
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(text) <= DiffReport.MarkdownLimit, $"{System.Text.Encoding.UTF8.GetByteCount(text)} bytes");
+        Assert.True(text.Length <= DiffReport.MarkdownLimit);
+        Assert.Contains("more changes not shown", text);
+        Assert.Matches(@"- and \d+ more\. Use", text);
+    }
+
+    [Fact]
     public void Markdown_cuts_at_a_whole_row()
     {
         var text = Markdown(Many(50), max: 1500);

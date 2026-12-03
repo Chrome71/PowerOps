@@ -113,7 +113,13 @@ public static partial class SolutionDiff
         ["componentFamily"] = 4,
     };
 
-    private sealed record CanvasParsed(string Name, string? Version, string Text, string Body, bool RawFallback);
+    // The kinds a Both folder holds in two flavours, in the order CompareStructure adds them (its last blocks).
+    private static readonly string[] FlavourKinds = ["role", "rolePrivilege", "form", "view", "appModule"];
+
+    /// <summary>`MetaBody` is the meta XML without AppVersion; `SourceDigest` the digest of the app's `.pa.yaml` source, null when the solution holds none it could read.</summary>
+    private readonly record struct UnreadId(string Kind, string Reason, string Key, string? Table, string? FormKind, string? Stem);
+
+    private sealed record CanvasParsed(string Name, string? Version, string MetaBody, string? SourceDigest, bool RawFallback);
 
     private sealed record ColumnItem(string Table, SolutionColumn Column)
     {
@@ -133,8 +139,17 @@ public static partial class SolutionDiff
             throw new InvalidOperationException("SolutionDiff.Compare requires both solutions to be loaded with IncludeStructure = true.");
         }
 
+        // Two Both folders are compared in both flavours: the managed one only for the kinds that have one.
+        (Solution Old, Solution New)? variants = null;
+        if (old.ManagedVariant is not null && @new.ManagedVariant is not null)
+        {
+            var (managedOld, managedNew) = (Flavour(old, true) with { Managed = true }, Flavour(@new, true) with { Managed = true });
+            Families(ref managedOld, ref managedNew);
+            variants = (managedOld, managedNew);
+        }
+
         // A Both folder is compared in the flavour of its counterpart: its `_managed` files against a managed solution.
-        (old, @new) = (Flavour(old, @new), Flavour(@new, old));
+        (old, @new) = (Flavour(old, @new.Managed), Flavour(@new, old.Managed));
         var familyUncompared = Families(ref old, ref @new);
 
         var changes = new List<Change>();
@@ -182,11 +197,13 @@ public static partial class SolutionDiff
 
         // Canvas apps have no model field for a name, so the name is read from the meta XML. An edit changes the .msapp and
         // AppVersion but not necessarily anything else in the meta, so AppVersion is reported (as a republish), not ignored.
-        changes.AddRange(KeyedWithDigests("canvasApp", old.CanvasAppTexts.Select(t => CanvasApp(t, old)), @new.CanvasAppTexts.Select(t => CanvasApp(t, @new)),
+        // The source is compared only when both versions hold it; one without it is reported as not compared below.
+        var (oldCanvas, newCanvas) = (old.CanvasAppTexts.Select(t => CanvasApp(t, old)).ToList(), @new.CanvasAppTexts.Select(t => CanvasApp(t, @new)).ToList());
+        changes.AddRange(KeyedWithDigests("canvasApp", oldCanvas, newCanvas,
             a => a.Name, _ => null, null,
             (a, b) => Join(
-                a.Body == b.Body ? null : "definition changed",
-                a.Version == b.Version ? null : $"republished (AppVersion {Show(a.Version)}{Arrow}{Show(b.Version)})"),
+                a.MetaBody != b.MetaBody || (a.SourceDigest is not null && b.SourceDigest is not null && a.SourceDigest != b.SourceDigest) ? "definition changed" : null,
+                SameInstant(a.Version, b.Version) ? null : $"republished (AppVersion {Show(a.Version)}{Arrow}{Show(b.Version)})"),
             CanvasDigests));
 
         // Instructions can run to 8,000 characters, so a change says so and never shows the text. Work IQ workloads are compared inside the change and carry no risk label (M51 decisions Q5).
@@ -203,6 +220,12 @@ public static partial class SolutionDiff
         var oldStructUnread = old.Unread.Where(u => u.Kind != "agent").ToList();
         var newStructUnread = @new.Unread.Where(u => u.Kind != "agent").ToList();
         CompareStructure(old, @new, oldStructUnread, newStructUnread, changes);
+        if (variants is var (vOld, vNew))
+        {
+            var managed = new List<Change>();
+            CompareStructure(vOld, vNew, [.. vOld.Unread.Where(u => u.Kind != "agent")], [.. vNew.Unread.Where(u => u.Kind != "agent")], managed);
+            changes = WithManagedVariant(changes, managed);
+        }
 
         // deploy plan skips a zip whose version equals the installed one and matches it by unique name, so the same test decides here (M53).
         if (changes.Count > 0 && string.Equals(old.UniqueName, @new.UniqueName, StringComparison.OrdinalIgnoreCase) && DeployPlan.EqualVersions(old.Version, @new.Version))
@@ -211,6 +234,7 @@ public static partial class SolutionDiff
         }
 
         var (agentNotes, agentUnread, agentUncompared) = AgentNotCompared(old, @new);
+        var (canvasNotes, canvasUncompared) = CanvasSourceNotCompared(oldCanvas, newCanvas);
         var structuralUnread = MergeUnread(oldStructUnread, newStructUnread);
         var structuralUncompared = MergeUncompared(old.Uncompared, @new.Uncompared).Concat(familyUncompared).ToList();
 
@@ -219,12 +243,14 @@ public static partial class SolutionDiff
             .ThenBy(u => u.Key, StringComparer.OrdinalIgnoreCase)
             .ThenBy(u => UnreadReasonOrder.GetValueOrDefault(u.Reason, int.MaxValue))
             .ToList();
-        var uncompared = agentUncompared.Concat(structuralUncompared)
+        var uncompared = agentUncompared.Concat(canvasUncompared).Concat(structuralUncompared)
             .OrderBy(u => UncomparedKindOrder.GetValueOrDefault(u.Kind, int.MaxValue))
             .ThenBy(u => u.Source, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(u => u.Side, StringComparer.Ordinal)
             .ToList();
 
         var notCompared = agentNotes
+            .Concat(canvasNotes)
             .Concat(structuralUnread.Select(FormatUnreadSentence))
             .Concat(structuralUncompared.Select(FormatUncomparedSentence))
             .ToList();
@@ -245,8 +271,8 @@ public static partial class SolutionDiff
         };
     }
 
-    private static Solution Flavour(Solution s, Solution counterpart) =>
-        s.ManagedVariant is { } v && counterpart.Managed
+    private static Solution Flavour(Solution s, bool managed) =>
+        s.ManagedVariant is { } v && managed
             ? s with
             {
                 Forms = v.Forms,
@@ -257,6 +283,31 @@ public static partial class SolutionDiff
                 Unread = [.. s.Unread.Where(u => u.Kind is not ("form" or "view")), .. v.Unread],
             }
             : s;
+
+    /// <summary>
+    /// The changes plus each change of the managed flavour that the unmanaged one doesn't hold alike, marked `(managed variant)`, placed after the unmanaged change of its key.
+    /// The flavour kinds are the last blocks of <paramref name="changes"/>, each in key order, so a stable sort by (block, key) keeps their order.
+    /// </summary>
+    private static List<Change> WithManagedVariant(List<Change> changes, List<Change> managed)
+    {
+        static (ChangeKind, string, string, string?, string?, string?) Id(Change c) => (c.Kind, c.Component, c.Key.ToLowerInvariant(), c.Detail, c.BeforeDigest, c.AfterDigest);
+        var held = changes.Select(Id).ToHashSet();
+        var extra = managed
+            .Where(m => FlavourKinds.Contains(m.Component) && !held.Contains(Id(m)))
+            .Select(m => m with { Detail = m.Detail is null ? "(managed variant)" : $"{m.Detail} (managed variant)" })
+            .ToList();
+        if (extra.Count == 0)
+        {
+            return changes;
+        }
+
+        var rank = (Change c) => Array.IndexOf(FlavourKinds, c.Component);
+        return
+        [
+            .. changes.Where(c => rank(c) < 0),
+            .. changes.Where(c => rank(c) >= 0).Concat(extra).OrderBy(rank).ThenBy(c => c.Key, StringComparer.OrdinalIgnoreCase),
+        ];
+    }
 
     /// <summary>
     /// Empties, on both sides, each component kind that one side's layout does not read, so no item of it is claimed added or removed,
@@ -464,7 +515,7 @@ public static partial class SolutionDiff
         changes.AddRange(KeyedWithDigests("relationship", oldRels, newRels,
             r => r.Name, _ => null, null,
             (a, b) => Join(
-                Differences(("type", a.Type, b.Type), ("referencing", a.Referencing, b.Referencing), ("referenced", a.Referenced, b.Referenced)),
+                Differences(("type", a.Type, b.Type), IgnoringCase("referencing", a.Referencing, b.Referencing), IgnoringCase("referenced", a.Referenced, b.Referenced)),
                 a.SettingsDigest == b.SettingsDigest ? null : "definition changed"),
             (a, b) => ("canonical-structured", a?.Digest, b?.Digest)));
 
@@ -654,41 +705,84 @@ public static partial class SolutionDiff
     private static (string Mode, string? Before, string? After) CanvasDigests(CanvasParsed? a, CanvasParsed? b)
     {
         var raw = a?.RawFallback == true || b?.RawFallback == true;
-        return (
-            raw ? "raw-text" : "canonical-structured",
-            a is null ? null : CanonicalXml.Sha256(a.Body),
-            b is null ? null : CanonicalXml.Sha256(b.Body));
+        // A matched pair digests the source only when both hold it, as the comparison does; an added or removed app digests what it holds.
+        var withSource = a is null || b is null || (a.SourceDigest is not null && b.SourceDigest is not null);
+        string? Digest(CanvasParsed? x) => x is null ? null : CanonicalXml.Sha256(withSource && x.SourceDigest is not null ? $"{x.MetaBody}\n{x.SourceDigest}" : x.MetaBody);
+        return (raw ? "raw-text" : "canonical-structured", Digest(a), Digest(b));
+    }
+
+    /// <summary>One `file` entry and sentence per canvas app in both versions whose readable `.pa.yaml` source only one of them holds, matched like the `canvasApp` block.</summary>
+    private static (List<string> Notes, List<UncomparedEntry> Uncompared) CanvasSourceNotCompared(List<CanvasParsed> old, List<CanvasParsed> @new)
+    {
+        var notes = new List<string>();
+        var uncompared = new List<UncomparedEntry>();
+        var after = @new.DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var a in old.DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!after.TryGetValue(a.Name, out var b) || (a.SourceDigest is null) == (b.SourceDigest is null))
+            {
+                continue;
+            }
+
+            var (missing, holder) = a.SourceDigest is null ? ("old", "new") : ("new", "old");
+            var shown = Truncate(a.Name, 100);
+            uncompared.Add(new UncomparedEntry("file", $"CanvasApps/{shown} (source)", missing, 1));
+            notes.Add($"canvas app '{shown}' source: only the {holder} version holds readable .pa.yaml source, so its formulas are not compared");
+        }
+
+        return (notes, uncompared);
+    }
+
+    // AppVersion is a timestamp: two spellings of one instant are not a republish.
+    private static bool SameInstant(string? a, string? b)
+    {
+        const DateTimeStyles Styles = DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal;
+        return a == b
+            || (DateTimeOffset.TryParse(a, CultureInfo.InvariantCulture, Styles, out var x)
+                && DateTimeOffset.TryParse(b, CultureInfo.InvariantCulture, Styles, out var y)
+                && x == y);
     }
 
     private static List<UnreadEntry> MergeUnread(List<UnreadItem> oldItems, List<UnreadItem> newItems)
     {
-        // Matched by the whole key; only the shown key is cut, so two long keys that share 100 chars stay two entries.
-        var oldSet = new Dictionary<(string Kind, string Reason, string Key), string>();
-        foreach (var item in oldItems)
-        {
-            oldSet.TryAdd((item.Kind, item.Reason, item.Key.ToLowerInvariant()), item.Key);
-        }
+        // Matched by the whole key and the scope (an unreadable `main-form` stem of two tables is two entries); only the shown key is cut.
+        static UnreadId Id(UnreadItem u) =>
+            new(u.Kind, u.Reason, u.Key.ToLowerInvariant(), u.Scope?.Table?.ToLowerInvariant(), u.Scope?.Kind?.ToLowerInvariant(), u.Scope?.FileStem?.ToLowerInvariant());
 
-        var newSet = new Dictionary<(string Kind, string Reason, string Key), string>();
-        foreach (var item in newItems)
-        {
-            newSet.TryAdd((item.Kind, item.Reason, item.Key.ToLowerInvariant()), item.Key);
-        }
+        // A file stem means little without its table, so it is shown with it.
+        static string Shown(UnreadItem u) =>
+            u.Scope?.Table is { } t && !Guid.TryParse(u.Key, out _) && !u.Key.Equals(t, StringComparison.OrdinalIgnoreCase) && !u.Key.StartsWith(t + "/", StringComparison.OrdinalIgnoreCase)
+                ? $"{t}/{u.Key}"
+                : u.Key;
 
-        var result = new List<UnreadEntry>();
-        foreach (var k in oldSet.Keys.Union(newSet.Keys))
+        var oldSet = new Dictionary<UnreadId, UnreadItem>();
+        oldItems.ForEach(u => oldSet.TryAdd(Id(u), u));
+        var newSet = new Dictionary<UnreadId, UnreadItem>();
+        newItems.ForEach(u => newSet.TryAdd(Id(u), u));
+
+        var merged = oldSet.Keys.Union(newSet.Keys)
+            .Select(k => (Id: k, Full: Shown(oldSet.GetValueOrDefault(k) ?? newSet[k]), Side: oldSet.ContainsKey(k) ? newSet.ContainsKey(k) ? "both" : "old" : "new"))
+            .ToList();
+
+        // Components whose shown keys are alike (cut at 100 chars, or equal) get " (2)", " (3)"... in order of their whole key; the reasons of one component share its key.
+        var shownKey = new Dictionary<UnreadId, string>();
+        foreach (var group in merged.GroupBy(m => (m.Id.Kind, Truncate(m.Full, 100).ToLowerInvariant())))
         {
-            var inOld = oldSet.TryGetValue(k, out var oldKey);
-            var inNew = newSet.TryGetValue(k, out var newKey);
-            var side = (inOld, inNew) switch
+            var components = group.Select(m => (m.Full, Component: m.Id with { Reason = "" }))
+                .DistinctBy(c => c.Component)
+                .OrderBy(c => c.Full, StringComparer.Ordinal)
+                .ThenBy(c => c.Component.Table, StringComparer.Ordinal)
+                .ThenBy(c => c.Component.FormKind, StringComparer.Ordinal)
+                .ThenBy(c => c.Component.Stem, StringComparer.Ordinal)
+                .ToList();
+            for (var i = 0; i < components.Count; i++)
             {
-                (true, true) => "both",
-                (true, false) => "old",
-                _ => "new",
-            };
-            result.Add(new UnreadEntry(k.Kind, Truncate(oldKey ?? newKey!, 100), side, k.Reason));
+                var suffix = $" ({i + 1})";
+                shownKey[components[i].Component] = i == 0 ? Truncate(components[i].Full, 100) : Truncate(components[i].Full, 100 - suffix.Length) + suffix;
+            }
         }
 
+        var result = merged.Select(m => new UnreadEntry(m.Id.Kind, shownKey[m.Id with { Reason = "" }], m.Side, m.Id.Reason));
         return result
             .OrderBy(u => UnreadKindOrder.GetValueOrDefault(u.Kind, int.MaxValue))
             .ThenBy(u => u.Key, StringComparer.OrdinalIgnoreCase)
@@ -842,6 +936,10 @@ public static partial class SolutionDiff
         var parts = fields.Where(f => f.Old != f.New).Select(f => $"{f.Field}: {Show(f.Old)}{Arrow}{Show(f.New)}").ToList();
         return parts.Count == 0 ? null : string.Join("; ", parts);
     }
+
+    // Table logical names match without case, as Dataverse matches them.
+    private static (string Field, string? Old, string? New) IgnoringCase(string field, string? old, string? @new) =>
+        string.Equals(old, @new, StringComparison.OrdinalIgnoreCase) ? (field, null, null) : (field, old, @new);
 
     private static string Show(string? value) =>
         value is null ? "(none)" : Truncate(value, 100);
@@ -1010,14 +1108,11 @@ public static partial class SolutionDiff
 
             // Where xmlns:xsi is declared differs between a meta file and customizations.xml; the prefixes are regenerated the same way on both sides.
             root.DescendantsAndSelf().Attributes().Where(a => a.IsNamespaceDeclaration).Remove();
-            var metaText = root.ToString(SaveOptions.DisableFormatting);
-            var body = sol.CanvasSourceDigests.TryGetValue(name, out var src) ? $"{metaText}\n{src}" : metaText;
-            return new CanvasParsed(name, version, metaText, body, false);
+            return new CanvasParsed(name, version, root.ToString(SaveOptions.DisableFormatting), sol.CanvasSourceDigests.GetValueOrDefault(name), false);
         }
         catch (XmlException)
         {
-            var body = sol.CanvasSourceDigests.TryGetValue("(unnamed)", out var src) ? $"{text}\n{src}" : text;
-            return new CanvasParsed("(unnamed)", null, text, body, true);
+            return new CanvasParsed("(unnamed)", null, text, sol.CanvasSourceDigests.GetValueOrDefault("(unnamed)"), true);
         }
     }
 }

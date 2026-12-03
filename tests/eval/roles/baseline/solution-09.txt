@@ -12,9 +12,10 @@ exit code: 0
 $ powerops diff solution/previous solution/current
 PowerOpsSeed 1.0.0.0 → PowerOpsSeed 1.0.1.0
   changed solution version: 1.0.0.0 → 1.0.1.0
-  changed canvasApp pops_workitems_2af60: definition changed; republished (AppVersion 2026-10-19T17:09:47Z → 2026-11-14T15:20:05Z)
+  changed canvasApp pops_workitems_2af60: republished (AppVersion 2026-10-19T17:09:47Z → 2026-11-14T15:20:05Z)
 2 changes (0 added, 0 removed, 2 changed)
 stderr:
+note: canvas app 'pops_workitems_2af60' source: only the new version holds readable .pa.yaml source, so its formulas are not compared
 note: CanvasApps/: 1 file not compared by diff
 exit code: 1
 

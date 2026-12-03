@@ -13,6 +13,20 @@ public static class ZipReader
     {
         ZipGuard.Check(zipPath, budget);
         using var zip = ZipFile.OpenRead(zipPath);
+        return Read(zip, zipPath, budget, includeStructure, diffBudget);
+    }
+
+    /// <summary>Reads a zip held in memory, so a caller that hashed these bytes analyzes the same bytes; <paramref name="displayPath"/> starts every message.</summary>
+    internal static Solution Read(byte[] bytes, string displayPath, ReadBudget budget, bool includeStructure = false, ReadBudget? diffBudget = null)
+    {
+        using var memory = new MemoryStream(bytes, writable: false);
+        ZipGuard.Check(memory, displayPath, budget);
+        using var zip = new ZipArchive(memory, ZipArchiveMode.Read);
+        return Read(zip, displayPath, budget, includeStructure, diffBudget);
+    }
+
+    private static Solution Read(ZipArchive zip, string zipPath, ReadBudget budget, bool includeStructure, ReadBudget? diffBudget)
+    {
         var entries = Entries(zip.Entries, zipPath, budget);
         var db = includeStructure ? diffBudget ?? new ReadBudget() : null;
         // An exported zip has a root solution.xml; a zipped `pac solution unpack` folder has only Other/Solution.xml.
@@ -34,7 +48,7 @@ public static class ZipReader
     internal static bool IsRootManifest(string name) => name.Equals("solution.xml", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The file entries of a zip that <paramref name="keep"/> accepts (all when null), by their <see cref="NormalizeName"/> form.</summary>
-    /// <exception cref="InvalidDataException">More entries than the budget allows, an unsafe name, or two names that are equal without case once normalized; the message starts with <paramref name="zipPath"/>.</exception>
+    /// <exception cref="InvalidDataException">More entries than the budget allows, an unsafe name (with <paramref name="keep"/>, only one it may keep), or two names that are equal without case once normalized; the message starts with <paramref name="zipPath"/>.</exception>
     internal static Dictionary<string, ZipArchiveEntry> Entries(IReadOnlyCollection<ZipArchiveEntry> all, string zipPath, ReadBudget budget, Func<string, bool>? keep = null)
     {
         // Second line of defence: ZipGuard counts from the zip's tail before .NET opens it, and this catches any count it misreads.
@@ -47,7 +61,17 @@ public static class ZipReader
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in all)
         {
-            if (NormalizeName(entry.FullName, zipPath) is not { } name || keep?.Invoke(name) == false)
+            string? name;
+            try
+            {
+                name = NormalizeName(entry.FullName, zipPath);
+            }
+            catch (InvalidDataException) when (keep is not null && !keep(Lenient(entry.FullName)))
+            {
+                continue; // an unsafe name the caller would skip anyway (an .msapp asset) is never read, so it cannot slip out
+            }
+
+            if (name is null || keep?.Invoke(name) == false)
             {
                 continue; // directories, and names the caller skips, are never read
             }
@@ -90,6 +114,14 @@ public static class ZipReader
 
         var normalized = string.Join('/', segments.Where(s => s.Length > 0 && s != "."));
         return normalized.Length > 0 ? normalized : throw new InvalidDataException($"{zipPath}: entry '{raw}' has an empty name.");
+    }
+
+    // An unsafe name without its root (`/`, `C:`) and its `.`, `..` and empty segments: if the caller would keep that, the name is refused, not skipped.
+    private static string Lenient(string raw)
+    {
+        var name = raw.Replace('\\', '/');
+        name = name.Length > 1 && name[1] == ':' && char.IsAsciiLetter(name[0]) ? name[2..] : name;
+        return string.Join('/', name.Split('/').Where(s => s is not ("" or "." or "..")));
     }
 
     private static Stream OpenEntry(ZipArchiveEntry entry, string name, long cap, ReadBudget budget)

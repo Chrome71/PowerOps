@@ -39,6 +39,9 @@ public class WriteSitesTests
         // Reads only: an .msapp held in memory, opened with ZipArchiveMode.Read.
         ["src/PowerOps.Core/Readers/CanvasSource.cs: ZipArchive"] = 1,
 
+        // Reads only: a solution zip held in memory (deploy), opened with ZipArchiveMode.Read, and the reader both forms share.
+        ["src/PowerOps.Core/Readers/ZipReader.cs: ZipArchive"] = 2,
+
         // FileInfo: reads only. LinkTarget checks, the size check of BoundedRead (and its doc comment) and the prototype size check.
         ["src/PowerOps.Core/Readers/BoundedRead.cs: FileInfo"] = 2,
         ["src/PowerOps.Core/Plans/PlanChecker.cs: FileInfo"] = 4,

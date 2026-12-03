@@ -55,7 +55,7 @@ public static class DiffReport
     }
 
     /// <summary>
-    /// Writes a GitHub-flavoured Markdown report with "\n" line endings, at most <paramref name="maxChars"/> long once the fixed parts (header, summary, risk legend, table head) fit.
+    /// Writes a GitHub-flavoured Markdown report with "\n" line endings, at most <paramref name="maxChars"/> long, in chars and in UTF-8 bytes, once the fixed parts (header, summary, risk legend, table head) fit.
     /// When everything doesn't fit, the not-compared list takes at most 20 lines and a quarter of the room left (all of it when there are no changes), the rows with a risk
     /// other than `same-version` come first, and each cut list ends at a whole line with a note saying how many it left out.
     /// </summary>
@@ -72,12 +72,13 @@ public static class DiffReport
 
         var lines = result.NotCompared.Select(l => $"- {MarkdownReport.Escape(l)}\n").ToList();
         var rows = result.Changes.Select(c => (Change: c, Text: $"| {Verb(c.Kind)} | {c.Component} | {Escape(Label(c))} | {Escape(c.Detail)} | {string.Join(" ", c.Risks.Select(r => $"`{r}`"))} |\n")).ToList();
-        var room = maxChars - head.Length - table.Length;
-        var listFull = lines.Count == 0 ? 0 : ListHead.Length + lines.Sum(l => l.Length);
-        var rowsFull = rows.Sum(r => r.Text.Length);
+        var room = maxChars - Size(head) - Size(table);
+        var listFull = lines.Count == 0 ? 0 : ListHead.Length + lines.Sum(Size);
+        var rowsFull = rows.Sum(r => Size(r.Text));
 
         // Before the table, so a cut table never drops it.
         var list = new StringBuilder();
+        var listSize = 0;
         if (lines.Count > 0)
         {
             var rowsFit = listFull + rowsFull <= room;
@@ -87,22 +88,26 @@ public static class DiffReport
             if (maxLines == lines.Count && listFull <= cap)
             {
                 lines.ForEach(l => list.Append(l));
+                listSize = listFull;
             }
             else
             {
                 var listed = 0;
                 var reserve = ListMore(lines.Count).Length;
-                while (listed < maxLines && list.Length + lines[listed].Length + reserve <= cap)
+                listSize = ListHead.Length;
+                while (listed < maxLines && listSize + Size(lines[listed]) + reserve <= cap)
                 {
+                    listSize += Size(lines[listed]);
                     list.Append(lines[listed++]);
                 }
 
                 list.Append(ListMore(lines.Count - listed));
+                listSize += ListMore(lines.Count - listed).Length;
             }
         }
 
         var text = new StringBuilder(head).Append(list).Append(table);
-        room -= list.Length;
+        room -= listSize;
         if (rowsFull <= room)
         {
             rows.ForEach(r => text.Append(r.Text));
@@ -114,13 +119,14 @@ public static class DiffReport
             var shown = 0;
             foreach (var row in rows.OrderBy(r => r.Change.Risks.Any(id => id != Risk.SameVersion) ? 0 : 1))
             {
-                if (row.Text.Length + reserve > room)
+                var size = Size(row.Text);
+                if (size + reserve > room)
                 {
                     break;
                 }
 
                 text.Append(row.Text);
-                room -= row.Text.Length;
+                room -= size;
                 shown++;
             }
 
@@ -129,6 +135,9 @@ public static class DiffReport
 
         writer.Write(text.ToString());
     }
+
+    // UTF-8 bytes, never fewer than UTF-16 chars, so a size within the limit keeps both within it.
+    private static int Size(string s) => Encoding.UTF8.GetByteCount(s);
 
     private static string Header(DiffResult r, Func<string, string> clean) =>
         $"{clean(r.Old.UniqueName)} {clean(r.Old.Version)} → {clean(r.New.UniqueName)} {clean(r.New.Version)}";

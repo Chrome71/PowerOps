@@ -181,6 +181,29 @@ public class CanvasReaderTests
         Assert.Contains($"{Msapp}: entry '{entry}'", e.Message);
     }
 
+    [Theory]
+    [InlineData("../Assets/logo.png")]
+    [InlineData("/References/x.json")]
+    [InlineData("C:/Controls/1.json")]
+    public void An_unsafe_name_outside_the_source_is_skipped_and_the_source_is_still_read(string entry)
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), ("Src/App.pa.yaml", AppYaml), (entry, "x"));
+
+        Assert.NotEmpty(Read(t).CanvasFormulas);
+    }
+
+    [Theory]
+    [InlineData("Src/../Src/x.pa.yaml")]
+    [InlineData("./../Src/x.pa.yaml")]
+    public void An_unsafe_name_that_may_be_source_is_still_refused(string entry)
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), ("Src/App.pa.yaml", AppYaml), (entry, AppYaml));
+
+        Assert.Contains($"{Msapp}: entry '{entry}'", Assert.Throws<InvalidDataException>(() => Read(t)).Message);
+    }
+
     [Fact]
     public void A_dotted_source_entry_is_read_as_its_plain_name()
     {

@@ -47,14 +47,17 @@ public static class InventoryCommand
         }
 
         IReadOnlyList<string> found;
+        var unreadable = new List<string>();
         try
         {
-            found = [.. paths.SelectMany(p => SolutionDiscovery.Find(p))];
+            found = [.. paths.SelectMany(p => SolutionDiscovery.Find(p, unreadable))];
         }
         catch (Exception ex)
         {
             return AnalyzeCommand.Fail(ex, error);
         }
+
+        AnalyzeCommand.WriteUnreadable(unreadable, error);
 
         // The inputs analyze uses: the zips named and the zips and solution.yml files found. Refused before anything is loaded.
         string[] inputs = [.. paths.Where(File.Exists), .. found.Where(File.Exists)];
