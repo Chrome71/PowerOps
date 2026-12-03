@@ -567,11 +567,12 @@ public static partial class PlanChecker
             {
                 fenced = !fenced;
             }
-            else if (!fenced && (line.StartsWith("## ", StringComparison.Ordinal) || line.StartsWith("### ", StringComparison.Ordinal) || line.StartsWith("#### ", StringComparison.Ordinal)))
+            else if (!fenced && HeadingRegex().Match(line) is { Success: true } heading)
             {
                 open += finding && closed != true ? 1 : 0;
-                var entry = line.StartsWith("#### ", StringComparison.Ordinal);
-                high = entry ? high : line.StartsWith("### ", StringComparison.Ordinal) && line[4..].Trim().Equals("High", StringComparison.OrdinalIgnoreCase);
+                var level = heading.Groups[1].Length;
+                var entry = level == 4;
+                high = entry ? high : level == 3 && heading.Groups[2].Value.Equals("High", StringComparison.OrdinalIgnoreCase);
                 (finding, closed) = (high && entry, null);
             }
             else if (!fenced && finding && closed is null && line.StartsWith("- Resolution:", StringComparison.Ordinal))
@@ -1248,6 +1249,10 @@ public static partial class PlanChecker
 
     [GeneratedRegex(@"[^\n]")]
     private static partial Regex BlankRegex();
+
+    // A Markdown ATX heading of level 2 to 4 (the line is trimmed): spaces or tabs after the #s, an optional closing run of #s; group 2 is its text.
+    [GeneratedRegex(@"^(#{2,4})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$")]
+    private static partial Regex HeadingRegex();
 
     [GeneratedRegex(@"(?:^|<!--)[ \t]*route:", RegexOptions.Multiline)]
     private static partial Regex RouteRegex();

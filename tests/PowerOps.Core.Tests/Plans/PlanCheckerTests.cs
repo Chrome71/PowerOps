@@ -751,6 +751,10 @@ public class PlanCheckerTests : IDisposable
     [InlineData("### High\n\n## Notes\n\n#### V1. A\n- Resolution: open\n", 0)]
     [InlineData("### High\n\n#### V1. A\n- Resolution: open\n### Low\n#### V2. B\n- Resolution: open\n", 1)]
     [InlineData("### High findings\n\n#### V1. A\n- Resolution: open\n", 0)]
+    [InlineData("## Findings\n\n###\tHigh\n\n####\tV1. A\n- Resolution: open\n", 1)]
+    [InlineData("## Findings\n\n###   HIGH ###\n\n#### V1. A ####\n- Resolution: open\n#### V2. B\n- Resolution: fixed\n", 1)]
+    [InlineData("### High\n\n#### V1. A\n- Resolution: open\n##\tNotes\n#### V2. B\n- Resolution: open\n", 1)]
+    [InlineData("###High\n\n#### V1. A\n- Resolution: open\n", 0)]
     public void Open_highs_are_counted_only_in_the_high_section_outside_fenced_blocks(string text, int open) =>
         Assert.Equal(open, OpenHigh(text));
 

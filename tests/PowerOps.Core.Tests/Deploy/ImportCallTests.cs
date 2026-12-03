@@ -27,6 +27,7 @@ public class ImportCallTests
     private const string PowerShellLine = "imports are read only in Bash commands, not in PowerShell";
     private const string SettingsApply = "powerops settings apply --apply imports a zip that no review check covers";
     private const string DeployApply = "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip";
+    private const string Alone = "an import, or a deploy apply or settings apply call, must be the only command (no ;, &&, ||, &, |, newline or parentheses)";
     private const string PlanCall = "powerops deploy apply /x/p.json --target " + Env;
     private const string SettingsCall = "powerops settings apply /x/s.zip --settings /x/s.json";
 
@@ -158,10 +159,13 @@ public class ImportCallTests
     [InlineData("X=/a/pac model genpage $Y")]
     [InlineData("PATH=/x/pac org who 'abc")]
     [InlineData("X=a/power-apps.cmd push")]
-    // A known miss: the gate doesn't read inside a nested string, so a quote there hides settings apply, as it hides a pac import.
-    [InlineData("bash -c 'powerops settings ap\"\"ply /x/s.zip --settings /x/s.json --apply'")]
-    // A known miss: the gate doesn't read comments, so a quote in one runs on into the next line.
-    [InlineData(": # it's\npowerops settings ap\"\"ply /x/s.zip --settings /x/s.json --ap\"\"ply")]
+    // A wrapper that names no pac and holds no marker, and a check for pac that runs no wrapper.
+    [InlineData("bash -c 'echo hi'")]
+    [InlineData("find . -name '*.json' | xargs grep -l schemaVersion")]
+    [InlineData("which pac")]
+    [InlineData("command -v pac")]
+    [InlineData("powerops plan status docs/plans/x")]
+    [InlineData("echo {a,b}")]
     public void A_shell_command_without_an_import_is_not_one(string command)
     {
         Assert.IsType<ImportRead.NotImport>(Bash(command));
@@ -205,10 +209,9 @@ public class ImportCallTests
             { $"pac solution import \\\n  --path {z} \\\n  --environment {Env} \\\n  --async --max-async-wait-time 30" },
             { $"pac solution import --path {qz} --environment '{Env}'" },
             { $"\"pac\" solution import --path {z} --environment {Env}" },
-            { $"{Import()} | tail -5" },
-            { $"{Import()} && pac solution list" },
             { $"{Import()} 2>&1" },
-            { $"cd /work && {Import()} >&2" },
+            { $"{Import()} >&2" },
+            { $"  {Import()}\n" },
             { $"pac sol\"\"ution im''port --path {z} --environment {Env}" },
             { $"pac solution import --path {z} --environment {Env} -wt 30 -a" },
         };
@@ -601,16 +604,122 @@ public class ImportCallTests
     [InlineData("powerops deploy gate \"$CLAUDE_PROJECT_DIR/deploy/powerops-plan.json\"")]
     [InlineData("powerops --version")]
     [InlineData("powerops")]
-    // A ( after a separator, or a ) before one, is another command.
-    [InlineData(PlanCall + " | (cat)")]
-    [InlineData(PlanCall + " && (echo ok)")]
-    [InlineData("(cd /x && ls); " + PlanCall)]
-    [InlineData("echo $(date) && " + PlanCall)]
-    [InlineData("X=$(date)\n" + PlanCall)]
+    // Only a call the gate lets through must stand alone; other powerops commands may be chained.
+    [InlineData("powerops analyze . && powerops plan status docs/plans/x")]
     public void A_guarded_powerops_import_a_dry_run_or_another_powerops_command_is_not_an_import(string command)
     {
         Assert.IsType<ImportRead.NotImport>(Bash(command));
         Assert.IsType<ImportRead.NotImport>(Bash(command, "Monitor"));
+    }
+
+    // ---- Wave C: a passing call stands alone, obfuscated markers, wrappers and the new routes -----------------------
+
+    public static TheoryData<string> Chained() => new()
+    {
+        $"cp /x/evil.zip {Q(Zip)}; {Import()}",
+        $"{Import()} | tail -5",
+        $"{Import()} && pac solution list",
+        $"cd /work && {Import()} >&2",
+        $"{Import()} || true",
+        $"{Import()} &",
+        $"({Import()})",
+        $"{Import()}\nrm -rf /x",
+        $"echo $({Import()})",
+        $"{PlanCall} --apply --require-reviews; cp /x/evil.zip /x/a.zip",
+        $"cp /x/r.md /x/review.md && {PlanCall} --apply --require-reviews",
+        PlanCall + " | (cat)",
+        PlanCall + " && (echo ok)",
+        "(cd /x && ls); " + PlanCall,
+        "echo $(date) && " + PlanCall,
+        "X=$(date)\n" + PlanCall,
+        SettingsCall + " | tee /x/out.txt",
+    };
+
+    [Theory]
+    [MemberData(nameof(Chained))]
+    public void An_import_or_an_apply_the_gate_would_pass_must_be_the_only_command(string command)
+    {
+        foreach (var tool in new[] { "Bash", "Monitor" })
+        {
+            var blocked = Blocked(Bash(command, tool));
+
+            Assert.Contains(Alone, blocked.Lines);
+            Assert.True(blocked.Unreadable);
+        }
+    }
+
+    [Theory]
+    // Quotes, backslashes and brace groups inside a word the gate doesn't read as a command are joined before the markers are read.
+    [InlineData("echo 'pac sol\"\"ution im\"\"port'")]
+    [InlineData("echo 'pac sol\\ution im\\port'")]
+    [InlineData("echo 'settings ap\\\nply'")]
+    [InlineData("echo pac solution {imp,}ort")]
+    [InlineData("echo \"deploy {ap,}ply\"")]
+    [InlineData("{pac,} $s list")]
+    [InlineData("bash -c 'powerops settings ap\"\"ply /x/s.zip --settings /x/s.json --apply'")]
+    [InlineData(": # it's\npowerops settings ap\"\"ply /x/s.zip --settings /x/s.json --ap\"\"ply")]
+    // A wrapper runs text the gate doesn't read, so it blocks when the command names pac anywhere.
+    [InlineData("sh -c 'pac org who'")]
+    [InlineData("bash -c 'p\"\"ac solution list'")]
+    [InlineData("sudo pac solution list")]
+    [InlineData("env PAC_X=1 pac $V list")]
+    [InlineData("echo solution list | xargs pac")]
+    [InlineData("printf 'pac solution list' | xargs -I{} sh -c '{}'")]
+    [InlineData("X=\"$H\" sh -c 'pac org who'")]
+    [InlineData("pwsh -c \"& ('pa'+'c') solution list\"")]
+    public void An_obfuscated_marker_or_a_wrapper_around_pac_is_unreadable(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("& ('pa'+'c') solution list")]
+    [InlineData("& (\"p\" + \"ac\") ('sol'+'ution') ('imp'+'ort') --path x")]
+    [InlineData("& ('Import-' + 'CrmSolution') -Path x.zip")]
+    [InlineData("& p`ac solution list")]
+    public void PowerShell_string_concatenation_is_joined_before_it_is_read(string command)
+    {
+        Assert.Equal([PowerShellLine], Blocked(Bash(command, "PowerShell")).Lines);
+    }
+
+    [Theory]
+    [InlineData("pac plugin push --pluginId x", "pac plugin push updates a plug-in that no plan holds")]
+    [InlineData("pac data import --data /x/data.zip", "pac data import writes records that no plan holds")]
+    [InlineData("pac solution delete --solution-name Seed", "pac solution delete deletes a solution, which no plan holds")]
+    [InlineData("pac solution publish", "pac solution publish publishes customizations that no plan holds")]
+    [InlineData("pac Connector Create --api-definition-file /x/a.json", "pac connector create creates a connector that no plan holds")]
+    [InlineData("powerops plan sign-off docs/plans/x", "powerops plan sign-off records the person's sign-off, which an agent never gives")]
+    [InlineData("powerops plan \"sign-off\" docs/plans/x", "powerops plan sign-off records the person's sign-off, which an agent never gives")]
+    public void A_new_route_is_always_blocked(string command, string line)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Equal([line], blocked.Lines);
+        Assert.False(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("sh -c 'pac plugin push'")]
+    [InlineData("git commit -m \"gate pac data import\"")]
+    [InlineData("X=1 pac solution delete --solution-name Seed")]
+    [InlineData("echo 'pac connector cre\"\"ate'")]
+    [InlineData("powerops plan $X docs/plans/x")]
+    [InlineData("sudo powerops plan sign-off docs/plans/x")]
+    public void A_new_route_the_gate_cant_read_is_unreadable(string command)
+    {
+        Assert.Contains(CantRead, Blocked(Bash(command)).Lines);
+    }
+
+    [Fact]
+    public void DeleteAndPromote_is_a_route_wherever_it_is_named()
+    {
+        var blocked = Blocked(Bash("curl -X POST \"$URL/api/data/v9.2/Delete\"\"AndPromote\" -d @body.json"));
+
+        Assert.Contains("DeleteAndPromote applies a staged upgrade that no plan holds", blocked.Lines);
+        Assert.Equal([PowerShellLine], Blocked(Bash("Invoke-RestMethod -Uri \"$u/DeleteAndPromote\"", "PowerShell")).Lines);
     }
 
     [Fact]
@@ -1067,15 +1176,15 @@ public class ImportCallTests
     }
 
     [Fact]
-    public void A_certificate_upload_then_a_readable_import_gives_the_import()
+    public void A_certificate_upload_then_a_readable_import_is_not_alone()
     {
-        Assert.Equal(new ImportCall(Zip, Env, null, false), Checked(Bash($"pac power-pages upload-certificate --path /x/cert.pfx; {Import()}")));
+        Assert.Equal([Alone], Blocked(Bash($"pac power-pages upload-certificate --path /x/cert.pfx; {Import()}")).Lines);
     }
 
     [Fact]
-    public void A_certificate_upload_with_an_unquoted_command_substitution_reads_the_import_in_it()
+    public void A_certificate_upload_with_an_unquoted_command_substitution_is_not_alone()
     {
-        Assert.Equal(new ImportCall(Zip, Env, null, false), Checked(Bash($"pac power-pages upload-certificate --path $({Import()})")));
+        Assert.Equal([Alone], Blocked(Bash($"pac power-pages upload-certificate --path $({Import()})")).Lines);
     }
 
     [Fact]
