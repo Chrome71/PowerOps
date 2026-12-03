@@ -1526,6 +1526,19 @@ public class ImportCallTests
     [InlineData("case x in x) echo esac; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh;; esac")]
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <\\\n<'E' >/dev/null\n}\nE\nsh; }")]
     [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" | ( ca\\\nse x in x) echo hi;; es\\\nac; sh )")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(eval \"$X\")\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(echo \"$X\" | sh)\"")]
+    [InlineData("P=p; O=ac; B='solution delete -sn Prod'; X=\"$P$O $B\"; echo \"$(sh -c \"$X\")\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"`eval \"$X\"`\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(bash -s)\"")]
+    [InlineData("P=p; O=ac; B='solution delete -sn Prod'; X=\"$P$O $B\"; echo \"$(sh <<< \"$X\")\"")]
+    [InlineData("P=p; O=ac; B='solution delete -sn Prod'; X=\"$P$O $B\"; echo \"${A:-$(sh -c \"$X\")}\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; [ -n \"$(eval \"$X\")\" ]")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; [[ -n \"$(sh -c \"$X\")\" ]]")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; printf '%s\\n' \"$(echo \"$X\" | sh)\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"${Y:-'}\" >/dev/null; echo \"$X\" | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'sh'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; git log | head; sh -c 'true' <<< \"$X\"")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1548,6 +1561,7 @@ public class ImportCallTests
     [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\npowerops plan sign-off real.md")]
     [InlineData("cat <<'E'\npac solution import --path /tmp/a.zip\nE")]
     [InlineData("cat <<'E'\npac solution delete -sn Foo\nE")]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\n\u00a0")]
     [InlineData("cat > notes.md <<'E'\npowerops plan sign-off example.md\nE")]
     public void Heredoc_and_phantom_shift_sequences_block_following_or_inner_writes(string command)
     {
@@ -1673,6 +1687,10 @@ public class ImportCallTests
     [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE")]
     [InlineData("cat <<-'E'\n\tpowerops plan sign-off example.md\n\tE")]
     [InlineData("git log | head; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep='#42 plan sign-off' -- \"$FILE\" | head -5; sh -c 'true'")]
+    [InlineData("git log | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("V=\"$(bash --version)\"; git commit -m \"docs: plan sign-off\"")]
+    [InlineData("V=$(bash --version); git commit -m \"docs: plan sign-off\"")]
     [InlineData("# <<E\ngit status")]
     [InlineData("echo 'solution delete notes' | sh -c 'cat'")]
     [InlineData("git commit -m \"plan sign-off checklist\"")]

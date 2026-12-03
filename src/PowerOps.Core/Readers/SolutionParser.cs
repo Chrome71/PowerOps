@@ -78,20 +78,42 @@ internal static partial class SolutionParser
 
         var comparedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var manifest = LoadXml(files, manifestPath).Element("SolutionManifest")
+        var manifestDoc = LoadXml(files, manifestPath);
+        if (manifestDoc.Elements("SolutionManifest").Skip(1).Any())
+        {
+            throw new InvalidDataException($"{manifestPath}: solution has multiple SolutionManifest elements.");
+        }
+
+        var manifest = manifestDoc.Element("SolutionManifest")
             ?? throw new InvalidDataException($"{manifestPath}: missing SolutionManifest element.");
         var publisher = manifest.Element("Publisher");
 
         var customizations = paths.TryGetValue(files.CustomizationsFile, out var customizationsPath)
             ? LoadXml(files, customizationsPath)
             : null;
+        if (customizations is not null)
+        {
+            foreach (var container in new[] { "Workflows", "CanvasApps", "AppModules", "AppModuleSiteMaps", "Roles", "EntityRelationships", "connectionreferences", "Entities", "WebResources" })
+            {
+                if (customizations.Elements(container).Skip(1).Any())
+                {
+                    throw new InvalidDataException($"{customizationsPath}: solution has multiple {container} elements.");
+                }
+            }
+        }
 
         var workflows = new List<Workflow>();
+        var seenWorkflowIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in paths.Values.Where(p => p.StartsWith("Workflows/", StringComparison.OrdinalIgnoreCase)
             && p.EndsWith(".data.xml", StringComparison.OrdinalIgnoreCase)))
         {
             comparedPaths.Add(p);
             var wf = ReadWorkflow(files, paths, LoadXml(files, p), p);
+            if (wf.Id.Length > 0 && !seenWorkflowIds.Add(wf.Id))
+            {
+                throw new InvalidDataException($"{p}: duplicate WorkflowId '{wf.Id}'.");
+            }
+
             if (paths.TryGetValue(wf.File, out var actualJson))
             {
                 comparedPaths.Add(actualJson);
@@ -103,6 +125,11 @@ internal static partial class SolutionParser
         foreach (var w in customizations?.Element("Workflows")?.Elements("Workflow") ?? [])
         {
             var wf = ReadWorkflow(files, paths, w, customizationsPath!);
+            if (wf.Id.Length > 0 && !seenWorkflowIds.Add(wf.Id))
+            {
+                throw new InvalidDataException($"{customizationsPath}: duplicate WorkflowId '{wf.Id}'.");
+            }
+
             if (paths.TryGetValue(wf.File, out var actualJson))
             {
                 comparedPaths.Add(actualJson);
@@ -985,7 +1012,7 @@ internal static partial class SolutionParser
     internal static Workflow ReadWorkflow(SolutionFiles files, Dictionary<string, string> paths, XElement e, string definedIn)
     {
         var workflowLabel = (string?)e.Attribute("Name");
-        foreach (var field in new[] { "Category", "ModernFlowType", "JsonFileName" })
+        foreach (var field in new[] { "Category", "ModernFlowType", "JsonFileName", "StateCode" })
         {
             if (e.Elements(field).Skip(1).Any())
             {

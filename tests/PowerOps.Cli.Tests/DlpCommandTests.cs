@@ -571,5 +571,32 @@ public class DlpCommandTests : IDisposable
             Assert.Equal(3, dCode);
             Assert.Contains("Category", dErr, StringComparison.Ordinal);
         }
+
+        foreach (var order in new[] { (0, 5), (5, 0) })
+        {
+            var twoContainersZip = Path.Combine(_temp, $"dup-wfs-{Guid.NewGuid():N}.zip");
+            using (var archive = System.IO.Compression.ZipFile.Open(twoContainersZip, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>DupWfs</UniqueName><LocalizedNames><LocalizedName description=\"DupWfs\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+                Add(archive, "customizations.xml", $"<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"W1\"><Category>{order.Item1}</Category><JsonFileName>/Workflows/Http.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"W1\"><Category>{order.Item2}</Category><JsonFileName>/Workflows/Http.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+                Add(archive, "Workflows/Http.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Request"}},"actions":{"Call":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}""");
+            }
+
+            var (cCode, _, cErr) = Run("dlp", twoContainersZip, "--policies", PermittedSnapshot, "--format", "json");
+            Assert.Equal(3, cCode);
+            Assert.Contains("multiple Workflows elements", cErr, StringComparison.Ordinal);
+        }
+
+        var badSwitchZip = Path.Combine(_temp, $"bad-switch-{Guid.NewGuid():N}.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(badSwitchZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>BadSw</UniqueName><LocalizedNames><LocalizedName description=\"BadSw\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            Add(archive, "customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"SwWf\"><Category>5</Category><JsonFileName>/Workflows/Sw.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            Add(archive, "Workflows/Sw.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Recurrence"}},"actions":{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"Http":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}}}}""");
+        }
+
+        var (sCode, _, sErr) = Run("dlp", badSwitchZip, "--policies", PermittedSnapshot, "--format", "json");
+        Assert.Equal(3, sCode);
+        Assert.Contains("actions", sErr, StringComparison.Ordinal);
     }
 }

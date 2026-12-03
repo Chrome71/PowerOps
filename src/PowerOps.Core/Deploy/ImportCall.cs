@@ -178,6 +178,12 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"^[ \t]*cat[ \t]+<<(-?)[ \t]*'([A-Za-z0-9_.-]+)'[ \t]*\n", RegexOptions.NonBacktracking)]
     private static partial Regex DisplayOnlyQuotedCatHeredoc();
 
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])(?:sh|bash|zsh|dash|ksh|fish|eval|watch|pwsh|powershell|cmd)(?:\.exe)?(?![A-Za-z0-9_.-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EvalWrapperWord();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])eval(?![A-Za-z0-9_.-])|(?<!\S)-[A-Za-z]*s(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EvalOrStdinFlag();
+
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
     private static string Normalize(string text) => Decode(Decode(Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "")));
@@ -373,6 +379,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var imports = new List<Segment>();
         var applies = new List<Segment>();
         var rest = command.ToCharArray();
+        var hasExpansion = command.Contains('$') || command.Contains('`');
         var (candidate, wrapped, evalReadsInput) = (false, false, false);
         foreach (var segment in segments)
         {
@@ -388,8 +395,10 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             var shellWords = words[assigned..];
             var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
             wrapped |= Wrappers.Contains(baseRun);
-            if (RunsEvalWrapper(segment, out var evalIdx)
-                && (EvalWrapperReadsDynamicScript(segment, evalIdx) || HasOpenPipeFeeding(command, segment.Start)))
+            if (!evalReadsInput && hasExpansion
+                && RunsEvalWrapper(segment, out var evalIdx)
+                && (EvalWrapperReadsDynamicScript(segment, evalIdx)
+                    || (!IsLiteralNoOpEval(command, segment, evalIdx) && HasOpenPipeFeeding(command, segment.Start))))
             {
                 evalReadsInput = true;
             }
@@ -575,7 +584,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var hasWrite = PacWrites().IsMatch(left) || PacWrites().IsMatch(joined) || SignOff().IsMatch(left) || SignOff().IsMatch(joined);
         var definesWithWrite = defines && (HasMarker(left) || (hasWrite && anyDynamic));
         var builtWithWrite = built.Count > 0 && hasWrite;
-        var hasExpansion = command.Contains('$') || command.Contains('`');
+        if (!evalReadsInput && hasExpansion)
+        {
+            evalReadsInput = segments.Any(s => s.Words.Any(w => WordRunsQuotedEvalWrapper(command, s, w)));
+        }
+
         var evalWithWrite = evalReadsInput && hasWrite && hasExpansion;
         if (Markers().IsMatch(left) || Markers().IsMatch(Normalize(left)) || definesWithWrite || builtWithWrite || evalWithWrite
             || segments.Where(s => !recognized.Contains(s)).Any(s => SegmentMarked(command, s, built.Contains(s))))
@@ -989,7 +1002,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             pos = nl >= 0 ? nl + 1 : command.Length;
             if (line.Equals(delim, StringComparison.Ordinal))
             {
-                return Blank(command[pos..]);
+                return IsAsciiBlank(command[pos..]);
             }
         }
 
@@ -1345,14 +1358,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
             else if (ch == '$' && i + 1 < end && s[i + 1] == '{')
             {
-                i = SkipParamExpansion(s, i, end);
+                i = SkipParamExpansion(s, i, end, inDoubleQuotes: true);
             }
         }
 
         return end;
     }
 
-    private static int SkipParamExpansion(string s, int start, int end)
+    private static int SkipParamExpansion(string s, int start, int end, bool inDoubleQuotes = false)
     {
         var braceDepth = 1;
         for (var i = start + 2; i < end; i++)
@@ -1362,7 +1375,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             {
                 i++;
             }
-            else if (ch == '\'')
+            else if (!inDoubleQuotes && ch == '\'')
             {
                 var q = s.IndexOf('\'', i + 1);
                 i = q >= 0 && q < end ? q : end;
@@ -1592,7 +1605,50 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     // Words of a powerops call, so a plan sign-off among them counts.
     private static bool Marked(IEnumerable<Word> words) => HasMarker("powerops " + string.Join(' ', words.Select(w => w.Value)));
 
+    private static bool IsAsciiBlank(string text) => text.Replace("\\\n", "", StringComparison.Ordinal).All(c => c is ' ' or '\t' or '\n' or '\r');
+
     private static bool Blank(string text) => string.IsNullOrWhiteSpace(text.Replace("\\\n", "", StringComparison.Ordinal));
+
+    private static bool IsLiteralNoOpEval(string command, Segment segment, int evalIndex)
+    {
+        var words = segment.Words;
+        if (evalIndex + 2 >= words.Length
+            || Previous(command, segment.Start) == ')'
+            || Next(command, segment.End) == '('
+            || words.Take(evalIndex + 1).Any(w => !w.Literal))
+        {
+            return false;
+        }
+
+        return BaseName(words[evalIndex].Raw) is "sh" or "bash" or "dash" or "zsh" or "ksh"
+            && !words[evalIndex + 1].Redirect && words[evalIndex + 1].Literal && words[evalIndex + 1].Value == "-c"
+            && !words[evalIndex + 2].Redirect && words[evalIndex + 2].Literal && words[evalIndex + 2].Value.Trim() is "true" or ":"
+            && !HasInputRedirect(words, evalIndex + 2)
+            && !words.Skip(evalIndex + 3).Any(w => w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`'));
+    }
+
+    private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w)
+    {
+        if (w.Literal || (!w.Raw.Contains("$(", StringComparison.Ordinal) && !w.Raw.Contains('`')))
+        {
+            return false;
+        }
+
+        var normalized = Normalize(w.Raw);
+        if (!EvalWrapperWord().IsMatch(normalized))
+        {
+            return false;
+        }
+
+        var hasSecondDollar = w.Raw.IndexOf('$') is >= 0 and var firstDollar && w.Raw.IndexOf('$', firstDollar + 1) >= 0;
+        var hasPipeOrRedir = w.Raw.Contains('|') || w.Raw.Contains('<');
+        return hasSecondDollar
+            || (w.Raw.Contains('`') && (w.Raw.Contains('$') || hasPipeOrRedir))
+            || hasPipeOrRedir
+            || EvalOrStdinFlag().IsMatch(normalized)
+            || HasInputRedirect(segment.Words, 0)
+            || HasOpenPipeFeeding(command, segment.Start);
+    }
 
     // The character after at, or before at, past spaces, tabs and backslash-newline pairs; '\0' at the end of the text.
     private static char Next(string s, int at)

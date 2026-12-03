@@ -249,7 +249,9 @@ public static class FlowSimulator
         }
 
         private static bool IsSwitchScalar(JsonNode? node) =>
-            node is JsonValue v && (v.GetValueKind() == JsonValueKind.String || ExpressionFunctions.TryLong(v, out _));
+            node is JsonValue v
+            && (v.GetValueKind() == JsonValueKind.String
+                || (!ExpressionFunctions.IsFloat(v) && ExpressionFunctions.TryLong(v, out _)));
 
         private static JsonNode? NormalizeStaticCase(JsonNode? node) =>
             node is JsonValue v && v.TryGetValue(out string? s) && s.StartsWith("@@", StringComparison.Ordinal)

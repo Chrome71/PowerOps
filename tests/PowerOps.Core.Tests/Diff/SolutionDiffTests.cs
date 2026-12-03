@@ -1338,4 +1338,28 @@ public class SolutionDiffTests
         Assert.StartsWith("WebResources/:", sortedDiff.NotCompared[2]);
         Assert.StartsWith("z.bin:", sortedDiff.NotCompared[3]);
     }
+
+    [Fact]
+    public void Workflow_modern_flow_type_change_emits_change_and_distinct_digest()
+    {
+        var w0 = new Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", """{"properties":{"definition":{"triggers":{},"actions":{}}}}""", ModernFlowType: 0);
+        var w1 = w0 with { ModernFlowType = 1 };
+        var w2 = w0 with { ModernFlowType = 2 };
+
+        var diff01 = SolutionDiff.Compare(B.Empty() with { Workflows = [w0] }, B.Empty() with { Workflows = [w1] });
+        Assert.True(diff01.Complete);
+        Assert.Empty(diff01.Unread);
+        var change01 = Assert.Single(diff01.Changes);
+        Assert.Equal("modernFlowType: 0 \u2192 1", change01.Detail);
+        Assert.NotEqual(change01.BeforeDigest, change01.AfterDigest);
+
+        var diff02 = SolutionDiff.Compare(B.Empty() with { Workflows = [w0] }, B.Empty() with { Workflows = [w2] });
+        var change02 = Assert.Single(diff02.Changes);
+        Assert.Equal("modernFlowType: 0 \u2192 2", change02.Detail);
+        Assert.NotEqual(change02.BeforeDigest, change02.AfterDigest);
+
+        var sameDiff = SolutionDiff.Compare(B.Empty() with { Workflows = [w0] }, B.Empty() with { Workflows = [w0 with { }] });
+        Assert.True(sameDiff.Complete);
+        Assert.Empty(sameDiff.Changes);
+    }
 }

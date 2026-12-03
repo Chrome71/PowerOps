@@ -198,7 +198,7 @@ public static partial class SolutionDiff
         changes.AddRange(KeyedWithDigests("workflow", old.Workflows, @new.Workflows,
             w => w.Id.Length > 0 ? w.Id : w.Name, w => w.Name, null,
             (a, b) => Join(
-                Differences(("name", a.Name, b.Name), ("category", a.Category?.ToString() ?? "(none)", b.Category?.ToString() ?? "(none)"), ("state", State(a.StateCode), State(b.StateCode))),
+                Differences(("name", a.Name, b.Name), ("category", a.Category?.ToString() ?? "(none)", b.Category?.ToString() ?? "(none)"), ("modernFlowType", a.ModernFlowType?.ToString() ?? "(none)", b.ModernFlowType?.ToString() ?? "(none)"), ("state", State(a.StateCode), State(b.StateCode))),
                 SameJson(a.ClientData, b.ClientData) ? null : "definition changed"),
             WorkflowDigests,
             (a, b) => a.StateCode != b.StateCode && (a.Category == 5 || b.Category == 5) ? Risk.FlowState : null));
@@ -683,13 +683,14 @@ public static partial class SolutionDiff
     private static (bool Ok, string CanonicalDigest, string RawDigest) EvaluateWorkflow(Workflow w)
     {
         var state = State(w.StateCode);
+        var modern = w.ModernFlowType is { } mft && mft != 0 ? $"\nmodernFlowType:{mft}" : "";
         if (w.ClientData is null)
         {
-            var d = CanonicalXml.Sha256($"{state}\n");
+            var d = CanonicalXml.Sha256($"{state}{modern}\n");
             return (true, d, d);
         }
 
-        var rawDigest = CanonicalXml.Sha256($"{state}\n{w.ClientData}");
+        var rawDigest = CanonicalXml.Sha256($"{state}{modern}\n{w.ClientData}");
         try
         {
             var clean = WithoutOperationMetadataIds(JsonNode.Parse(w.ClientData));
@@ -700,7 +701,7 @@ public static partial class SolutionDiff
             }
 
             var json = System.Text.Encoding.UTF8.GetString(ms.ToArray());
-            return (true, CanonicalXml.Sha256($"{state}\n{json}"), rawDigest);
+            return (true, CanonicalXml.Sha256($"{state}{modern}\n{json}"), rawDigest);
         }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {

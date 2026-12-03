@@ -372,6 +372,10 @@ public sealed partial record FlowDefinition(
                 {
                     envelopeError ??= $"Flow {actionType} action '{a.Name}' has no 'actions' object.";
                 }
+                else if (actionType.Equals("Switch", StringComparison.OrdinalIgnoreCase) && !a.Value.TryGetProperty("cases", out _))
+                {
+                    envelopeError ??= $"Flow Switch action '{a.Name}' has no 'cases' object.";
+                }
             }
             var isLoop = actionType is { } type
                 && (type.Equals("Foreach", StringComparison.OrdinalIgnoreCase) || type.Equals("Until", StringComparison.OrdinalIgnoreCase));
@@ -450,6 +454,10 @@ public sealed partial record FlowDefinition(
                     {
                         envelopeError ??= $"Flow action '{a.Name}' has 'default' that is not an object.";
                     }
+                    else if (!defaultEl.TryGetProperty("actions", out _))
+                    {
+                        envelopeError ??= $"Flow action '{a.Name}' has 'default' with no 'actions' object.";
+                    }
                     else
                     {
                         WalkActions(defaultEl, Key(path, "default"), "default", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
@@ -469,6 +477,10 @@ public sealed partial record FlowDefinition(
                             if (c.Value.ValueKind != JsonValueKind.Object)
                             {
                                 envelopeError ??= $"Flow action '{a.Name}' has case '{c.Name}' that is not an object.";
+                            }
+                            else if (!c.Value.TryGetProperty("actions", out _))
+                            {
+                                envelopeError ??= $"Flow action '{a.Name}' has case '{c.Name}' with no 'actions' object.";
                             }
                             else
                             {

@@ -389,4 +389,40 @@ public class DiffCommandTests : IDisposable
         Assert.DoesNotContain("m61sentinel", err);
         Assert.Contains("m61sentinel", Run("diff", "https://m61sentinel.example/x", V1, "--show-values").Err);
     }
+
+    [Fact]
+    public void Workflow_modern_flow_type_change_exits_1_and_same_type_exits_0()
+    {
+        string MakeSol(int modernType)
+        {
+            var dir = Path.Combine(_temp, $"mft-{modernType}-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Path.Combine(dir, "Other"));
+            Directory.CreateDirectory(Path.Combine(dir, "Workflows"));
+            File.WriteAllText(Path.Combine(dir, "Other", "Solution.xml"), """
+                <ImportExportXml><SolutionManifest>
+                  <UniqueName>MftDiff</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+                  <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher>
+                </SolutionManifest></ImportExportXml>
+                """);
+            File.WriteAllText(Path.Combine(dir, "Other", "Customizations.xml"),
+                $"<ImportExportXml><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"F\"><Category>5</Category><ModernFlowType>{modernType}</ModernFlowType><JsonFileName>/Workflows/F.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            File.WriteAllText(Path.Combine(dir, "Workflows", "F.json"), """{"properties":{"definition":{"triggers":{},"actions":{}}}}""");
+            return dir;
+        }
+
+        var d0a = MakeSol(0);
+        var d0b = MakeSol(0);
+        var d1 = MakeSol(1);
+        var d2 = MakeSol(2);
+
+        Assert.Equal(0, Run("diff", d0a, d0b, "--format", "json").Code);
+
+        var (c01, o01, _) = Run("diff", d0a, d1, "--format", "json");
+        Assert.Equal(1, c01);
+        Assert.Contains("modernFlowType: 0 \u2192 1", o01, StringComparison.Ordinal);
+
+        var (c02, o02, _) = Run("diff", d0a, d2, "--format", "json");
+        Assert.Equal(1, c02);
+        Assert.Contains("modernFlowType: 0 \u2192 2", o02, StringComparison.Ordinal);
+    }
 }

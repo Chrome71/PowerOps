@@ -1103,6 +1103,14 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE", 0)]
     [InlineData("cat <<-'E'\n\tpowerops plan sign-off example.md\n\tE", 0)]
     [InlineData("git log | head; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"", 0)]
+    [InlineData("git log --grep='#42 plan sign-off' -- \"$FILE\" | head -5; sh -c 'true'", 0)]
+    [InlineData("git log | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"", 0)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(eval \"$X\")\"", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(echo \"$X\" | sh)\"", 2)]
+    [InlineData("P=p; O=ac; B='solution delete -sn Prod'; X=\"$P$O $B\"; echo \"$(sh -c \"$X\")\"", 2)]
+    [InlineData("V=\"$(bash --version)\"; git commit -m \"docs: plan sign-off\"", 0)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"${Y:-'}\" >/dev/null; echo \"$X\" | sh", 2)]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\n\u00a0", 2)]
     public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
     {
         var test = SeedTarget();

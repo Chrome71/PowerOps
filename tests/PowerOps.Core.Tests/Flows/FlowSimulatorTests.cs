@@ -1635,6 +1635,7 @@ public class FlowSimulatorTests
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":[],"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":{},"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1.5,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":2.0,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"default":{"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}},"runAfter":{}}}""", "no 'cases' object")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1}},"default":{"actions":{}},"runAfter":{}}}""", "no 'actions' object")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":2,"actions":{}}},"default":{},"runAfter":{}}}""", "no 'actions' object")]
@@ -1739,5 +1740,35 @@ public class FlowSimulatorTests
         Assert.Equal(FlowRunOutcome.Finished, strRun.Outcome);
         Assert.Equal("Skipped", St(strRun, "C"));
         Assert.Equal("Succeeded", St(strRun, "Def"));
+    }
+
+    [Theory]
+    [InlineData("@2.0", "{}", false)]
+    [InlineData("@coalesce(2.0, 3)", "{}", false)]
+    [InlineData("@float('2')", "{}", false)]
+    [InlineData("@triggerBody()", """{"body":2.0}""", false)]
+    [InlineData("@2.5", "{}", false)]
+    [InlineData("@2", "{}", true)]
+    [InlineData("@int('2')", "{}", true)]
+    public void Switch_rejects_whole_valued_float_representations_while_accepting_integers(string exprJson, string triggerJson, bool shouldPass)
+    {
+        var actions = """
+            {"S":{"type":"Switch","expression":"%EXPR%","cases":{"Two":{"case":2,"actions":{"C":{"type":"Compose","inputs":"ok"}}}},"default":{"actions":{}},"runAfter":{}}}
+            """.Replace("%EXPR%", exprJson, StringComparison.Ordinal);
+
+        var run = Run(actions, In(trigger: triggerJson));
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        if (shouldPass)
+        {
+            Assert.Equal("Succeeded", run.Status);
+            Assert.Equal("Succeeded", St(run, "C"));
+        }
+        else
+        {
+            Assert.Equal("Failed", run.Status);
+            Assert.Equal("Failed", St(run, "S"));
+            var err = Assert.IsType<JsonObject>(run.Calls["S"][0].Error);
+            Assert.Equal("InvalidTemplate", (string?)err["code"]);
+        }
     }
 }

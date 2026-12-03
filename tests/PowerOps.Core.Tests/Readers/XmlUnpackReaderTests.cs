@@ -241,6 +241,8 @@ public class XmlUnpackReaderTests
     [InlineData("<Category>5</Category><Category>0</Category>", "Category")]
     [InlineData("<Category>5</Category><ModernFlowType>0</ModernFlowType><ModernFlowType>1</ModernFlowType>", "ModernFlowType")]
     [InlineData("<Category>5</Category><JsonFileName>/Workflows/A.json</JsonFileName><JsonFileName>/Workflows/B.json</JsonFileName>", "JsonFileName")]
+    [InlineData("<Category>5</Category><StateCode>0</StateCode><StateCode>1</StateCode>", "StateCode")]
+    [InlineData("<Category>5</Category><StateCode>1</StateCode><StateCode>0</StateCode>", "StateCode")]
     public void Duplicate_workflow_metadata_elements_throw_InvalidDataException(string elementsXml, string expectedField)
     {
         using var t = new TempFolder()
@@ -250,6 +252,29 @@ public class XmlUnpackReaderTests
         var e = Assert.Throws<InvalidDataException>(() => Read(t));
         Assert.Contains("DupWf", e.Message, StringComparison.Ordinal);
         Assert.Contains(expectedField, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_customizations_containers_or_duplicate_workflow_ids_throw_InvalidDataException()
+    {
+        using var dupWorkflows = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Other/Customizations.xml", "<ImportExportXml><Workflows><Workflow WorkflowId=\"{AA-11}\" Name=\"W0\"><Category>0</Category><StateCode>1</StateCode></Workflow></Workflows><Workflows><Workflow WorkflowId=\"{BB-22}\" Name=\"W5\"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+        var e1 = Assert.Throws<InvalidDataException>(() => Read(dupWorkflows));
+        Assert.Contains("multiple Workflows elements", e1.Message, StringComparison.Ordinal);
+
+        using var dupCanvas = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Other/Customizations.xml", "<ImportExportXml><CanvasApps/><CanvasApps/></ImportExportXml>");
+        var e2 = Assert.Throws<InvalidDataException>(() => Read(dupCanvas));
+        Assert.Contains("multiple CanvasApps elements", e2.Message, StringComparison.Ordinal);
+
+        using var dupIds = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Workflows/A.json.data.xml", "<Workflow WorkflowId=\"{EE-55}\" Name=\"One\"><Category>5</Category><StateCode>1</StateCode></Workflow>")
+            .Write("Other/Customizations.xml", "<ImportExportXml><Workflows><Workflow WorkflowId=\"{EE-55}\" Name=\"Two\"><Category>0</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+        var e3 = Assert.Throws<InvalidDataException>(() => Read(dupIds));
+        Assert.Contains("duplicate WorkflowId", e3.Message, StringComparison.Ordinal);
     }
 
     [Fact]

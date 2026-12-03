@@ -845,4 +845,36 @@ public class AnalyzeCommandTests : IDisposable
         Assert.DoesNotContain("nmatched", output);
         Assert.Contains("no findings", matched);
     }
+
+    [Fact]
+    public void Duplicate_workflow_state_codes_exit_3_while_single_states_keep_expected_findings()
+    {
+        string MakeWfZip(string statesXml)
+        {
+            var p = Path.Combine(_temp, $"state-{Guid.NewGuid():N}.zip");
+            using var archive = System.IO.Compression.ZipFile.Open(p, System.IO.Compression.ZipArchiveMode.Create);
+            void AddEntry(string name, string text)
+            {
+                using var w = new StreamWriter(archive.CreateEntry(name).Open());
+                w.Write(text);
+            }
+
+            AddEntry("solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>StateTest</UniqueName><LocalizedNames><LocalizedName description=\"StateTest\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            AddEntry("customizations.xml", $"<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"Wf\">{statesXml}<Category>5</Category><JsonFileName>/Workflows/Flow.json</JsonFileName></Workflow></Workflows></ImportExportXml>");
+            AddEntry("Workflows/Flow.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Recurrence"}},"actions":{"C":{"type":"Compose","inputs":1}}}}}""");
+            return p;
+        }
+
+        Assert.Equal(0, Run("analyze", MakeWfZip("<StateCode>1</StateCode>"), "--fail-on", "warning").Code);
+        var (offCode, offOut, _) = Run("analyze", MakeWfZip("<StateCode>0</StateCode>"), "--fail-on", "warning");
+        Assert.Equal(1, offCode);
+        Assert.Contains("PO011", offOut, StringComparison.Ordinal);
+
+        foreach (var dupStates in new[] { "<StateCode>1</StateCode><StateCode>0</StateCode>", "<StateCode>0</StateCode><StateCode>1</StateCode>" })
+        {
+            var (code, _, err) = Run("analyze", MakeWfZip(dupStates), "--fail-on", "warning");
+            Assert.Equal(3, code);
+            Assert.Contains("StateCode", err, StringComparison.Ordinal);
+        }
+    }
 }

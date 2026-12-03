@@ -492,7 +492,7 @@ public static class ExpressionFunctions
     }
 
     // A literal float (5.0) is a double whose JSON text has no point, so its type is read from what holds it.
-    private static bool IsFloat(JsonNode? node) =>
+    internal static bool IsFloat(JsonNode? node) =>
         IsNumber(node) && (node!.ToJsonString().IndexOfAny(['.', 'e', 'E']) >= 0 || node.GetValue<object>() is double or float or decimal);
 
     // Learn: integers give an integer (div: 11 / 5 is 2), and div with a float gives a float; the rest is left open

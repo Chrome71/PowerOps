@@ -356,6 +356,8 @@ public class ZipReaderTests
     [InlineData("<Category>0</Category><Category>5</Category>", "Category")]
     [InlineData("<Category>5</Category><Category>0</Category>", "Category")]
     [InlineData("<Category>5</Category><ModernFlowType>0</ModernFlowType><ModernFlowType>1</ModernFlowType>", "ModernFlowType")]
+    [InlineData("<Category>5</Category><StateCode>0</StateCode><StateCode>1</StateCode>", "StateCode")]
+    [InlineData("<Category>5</Category><StateCode>1</StateCode><StateCode>0</StateCode>", "StateCode")]
     public void Duplicate_workflow_metadata_elements_in_zip_throw_InvalidDataException(string elementsXml, string expectedField)
     {
         using var t = Zip(out var zip,
@@ -367,5 +369,23 @@ public class ZipReaderTests
         var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
         Assert.Contains("DupWf", e.Message, StringComparison.Ordinal);
         Assert.Contains(expectedField, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_workflows_containers_or_ids_in_zip_throw_InvalidDataException()
+    {
+        using var tDupContainer = Zip(out var zipDupContainer,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W0"><Category>0</Category><StateCode>1</StateCode></Workflow></Workflows><Workflows><Workflow WorkflowId="{22222222-2222-2222-2222-222222222222}" Name="W5"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows>""")));
+        var e1 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupContainer));
+        Assert.Contains("multiple Workflows elements", e1.Message, StringComparison.Ordinal);
+
+        using var tDupIds = Zip(out var zipDupIds,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W0"><Category>0</Category></Workflow><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W5"><Category>5</Category></Workflow></Workflows>""")));
+        var e2 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupIds));
+        Assert.Contains("duplicate WorkflowId", e2.Message, StringComparison.Ordinal);
     }
 }

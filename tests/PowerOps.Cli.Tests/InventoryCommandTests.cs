@@ -254,5 +254,21 @@ public class InventoryCommandTests : IDisposable
             Assert.Equal("", dcOut);
             Assert.Contains("Category", dcErr, StringComparison.Ordinal);
         }
+
+        var badSwitchDir = Path.Combine(_temp, "bad-switch-inv");
+        Directory.CreateDirectory(Path.Combine(badSwitchDir, "Other"));
+        Directory.CreateDirectory(Path.Combine(badSwitchDir, "Workflows"));
+        File.WriteAllText(Path.Combine(badSwitchDir, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>BadSwInv</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(badSwitchDir, "Other", "Customizations.xml"),
+            "<ImportExportXml><Workflows><Workflow WorkflowId=\"{AA-18}\" Name=\"BadSwWf\"><Category>5</Category><JsonFileName>/Workflows/Sw.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+        File.WriteAllText(Path.Combine(badSwitchDir, "Workflows", "Sw.json"),
+            """{"properties":{"definition":{"triggers":{"manual":{"type":"Recurrence"}},"actions":{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"Http":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}}}}""");
+
+        var (bsCode, _, bsErr) = Run("inventory", badSwitchDir, "--format", "json");
+        Assert.Equal(3, bsCode);
+        Assert.Contains("actions", bsErr, StringComparison.Ordinal);
     }
 }
