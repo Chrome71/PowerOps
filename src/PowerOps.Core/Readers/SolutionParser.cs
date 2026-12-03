@@ -86,6 +86,14 @@ internal static partial class SolutionParser
 
         var manifest = manifestDoc.Element("SolutionManifest")
             ?? throw new InvalidDataException($"{manifestPath}: missing SolutionManifest element.");
+        foreach (var child in new[] { "RootComponents", "MissingDependencies", "Publisher", "UniqueName", "Version", "Managed" })
+        {
+            if (manifest.Elements(child).Skip(1).Any())
+            {
+                throw new InvalidDataException($"{manifestPath}: SolutionManifest has multiple {child} elements.");
+            }
+        }
+
         var publisher = manifest.Element("Publisher");
 
         var customizations = paths.TryGetValue(files.CustomizationsFile, out var customizationsPath)

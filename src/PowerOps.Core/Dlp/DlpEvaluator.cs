@@ -185,13 +185,10 @@ public static class DlpEvaluator
         List<ResourceCandidate> candidates,
         HashSet<string> solutionUsed)
     {
-        foreach (var (w, f) in RuleHelpers.CloudFlows(s))
+        var cloudFlows = RuleHelpers.ValidatedCloudFlows(s, loadedPath);
+
+        foreach (var (w, f) in cloudFlows)
         {
-            if (f.EnvelopeError is { } envelopeError)
-            {
-                throw new InvalidDataException(
-                    string.IsNullOrEmpty(loadedPath) ? $"{w.File}: {envelopeError}" : $"{loadedPath}: {w.File}: {envelopeError}");
-            }
 
             var rawSet = new HashSet<string>(StringComparer.Ordinal);
             var unreadable = new List<string>();

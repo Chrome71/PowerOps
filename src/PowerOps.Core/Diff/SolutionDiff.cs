@@ -683,14 +683,14 @@ public static partial class SolutionDiff
     private static (bool Ok, string CanonicalDigest, string RawDigest) EvaluateWorkflow(Workflow w)
     {
         var state = State(w.StateCode);
-        var modern = w.ModernFlowType is { } mft && mft != 0 ? $"\nmodernFlowType:{mft}" : "";
+        var modern = w.ModernFlowType?.ToString() ?? "(none)";
         if (w.ClientData is null)
         {
-            var d = CanonicalXml.Sha256($"{state}{modern}\n");
+            var d = CanonicalXml.Sha256($"{state}\n{modern}\n");
             return (true, d, d);
         }
 
-        var rawDigest = CanonicalXml.Sha256($"{state}{modern}\n{w.ClientData}");
+        var rawDigest = CanonicalXml.Sha256($"{state}\n{modern}\n{w.ClientData}");
         try
         {
             var clean = WithoutOperationMetadataIds(JsonNode.Parse(w.ClientData));
@@ -701,7 +701,7 @@ public static partial class SolutionDiff
             }
 
             var json = System.Text.Encoding.UTF8.GetString(ms.ToArray());
-            return (true, CanonicalXml.Sha256($"{state}{modern}\n{json}"), rawDigest);
+            return (true, CanonicalXml.Sha256($"{state}\n{modern}\n{json}"), rawDigest);
         }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {

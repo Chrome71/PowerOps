@@ -78,10 +78,16 @@ public static partial class YamlReader
 
         var files = new SolutionFiles(root.Paths.Values.ToList(), root.ReadText, manifestFile, "", root.Budget);
         var workflows = new List<Workflow>();
+        var seenWorkflowIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in Matching(solutionFiles, WorkflowPath()))
         {
             comparedPaths.Add(p);
             var wf = SolutionParser.ReadWorkflow(files, ownFiles, Required(root, p, "Workflow"), p);
+            if (wf.Id.Length > 0 && !seenWorkflowIds.Add(wf.Id))
+            {
+                throw new InvalidDataException($"{p}: duplicate WorkflowId '{wf.Id}'.");
+            }
+
             if (ownFiles.TryGetValue(wf.File, out var actualJson))
             {
                 comparedPaths.Add(actualJson);

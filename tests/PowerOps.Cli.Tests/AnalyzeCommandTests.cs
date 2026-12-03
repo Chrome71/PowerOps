@@ -877,4 +877,42 @@ public class AnalyzeCommandTests : IDisposable
             Assert.Contains("StateCode", err, StringComparison.Ordinal);
         }
     }
+
+    [Fact]
+    public void Malformed_flow_container_envelopes_exit_3_in_analyze_matching_inventory_and_dlp()
+    {
+        string MakeFlowZip(string flowJson)
+        {
+            var p = Path.Combine(_temp, $"env-{Guid.NewGuid():N}.zip");
+            using var archive = System.IO.Compression.ZipFile.Open(p, System.IO.Compression.ZipArchiveMode.Create);
+            void AddEntry(string name, string text)
+            {
+                using var w = new StreamWriter(archive.CreateEntry(name).Open());
+                w.Write(text);
+            }
+
+            AddEntry("solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>EnvTest</UniqueName><LocalizedNames><LocalizedName description=\"EnvTest\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            AddEntry("customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"Wf\"><StateCode>1</StateCode><Category>5</Category><JsonFileName>/Workflows/Flow.json</JsonFileName></Workflow></Workflows></ImportExportXml>");
+            AddEntry("Workflows/Flow.json", flowJson);
+            return p;
+        }
+
+        var (okCode, _, _) = Run("analyze", MakeFlowZip("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"actions":{}}}}}}}}"""), "--fail-on", "warning");
+        Assert.Equal(0, okCode);
+
+        var (hitCode, hitOut, _) = Run("analyze", MakeFlowZip("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"actions":{"C":{"type":"Compose","inputs":1,"runtimeConfiguration":{"staticResult":{"staticResultOptions":"Enabled"}}}}}}}}}}}"""), "--fail-on", "warning");
+        Assert.Equal(1, hitCode);
+        Assert.Contains("PO038", hitOut, StringComparison.Ordinal);
+
+        foreach (var bad in new[]
+        {
+            """{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"C":{"type":"Compose","inputs":1,"runtimeConfiguration":{"staticResult":{"staticResultOptions":"Enabled"}}}}}}}}}}""",
+            """{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"C":{"type":"If","expression":false,"actions":{},"else":{"Http":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}}}""",
+        })
+        {
+            var (code, _, err) = Run("analyze", MakeFlowZip(bad), "--fail-on", "warning");
+            Assert.Equal(3, code);
+            Assert.Contains("actions", err, StringComparison.Ordinal);
+        }
+    }
 }

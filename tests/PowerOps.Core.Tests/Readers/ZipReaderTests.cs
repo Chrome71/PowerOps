@@ -387,5 +387,10 @@ public class ZipReaderTests
                 """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W0"><Category>0</Category></Workflow><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W5"><Category>5</Category></Workflow></Workflows>""")));
         var e2 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupIds));
         Assert.Contains("duplicate WorkflowId", e2.Message, StringComparison.Ordinal);
+
+        using var tDupRoot = Zip(out var zipDupRoot,
+            ("solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>DupRoot</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents/><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>"));
+        var e3 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupRoot));
+        Assert.Contains("multiple RootComponents elements", e3.Message, StringComparison.Ordinal);
     }
 }

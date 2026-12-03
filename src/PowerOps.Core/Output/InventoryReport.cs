@@ -106,15 +106,7 @@ public static partial class InventoryReport
         IReadOnlyList<string> Names(IEnumerable<string> raw) =>
             [.. raw.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(N)];
 
-        var flows = RuleHelpers.CloudFlows(s).ToList();
-        foreach (var (w, f) in flows)
-        {
-            if (f.EnvelopeError is { } envelopeError)
-            {
-                throw new InvalidDataException(
-                    string.IsNullOrEmpty(loaded.Path) ? $"{w.File}: {envelopeError}" : $"{loaded.Path}: {w.File}: {envelopeError}");
-            }
-        }
+        var flows = RuleHelpers.ValidatedCloudFlows(s, loaded.Path);
         var notRead = new List<string>();
         if (loaded.FromYaml)
         {

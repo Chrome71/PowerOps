@@ -184,6 +184,9 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"(?<![A-Za-z0-9_.-])eval(?![A-Za-z0-9_.-])|(?<!\S)-[A-Za-z]*s(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EvalOrStdinFlag();
 
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])env\s+-[A-Za-z0-9]*S(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EnvSplitInSubst();
+
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
     private static string Normalize(string text) => Decode(Decode(Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "")));
@@ -398,7 +401,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             if (!evalReadsInput && hasExpansion
                 && RunsEvalWrapper(segment, out var evalIdx)
                 && (EvalWrapperReadsDynamicScript(segment, evalIdx)
-                    || (!IsLiteralNoOpEval(command, segment, evalIdx) && HasOpenPipeFeeding(command, segment.Start))))
+                    || HasOpenPipeFeeding(command, segment.Start, skipCrudeHeuristic: IsLiteralNoOpEval(command, segment, evalIdx))))
             {
                 evalReadsInput = true;
             }
@@ -1010,10 +1013,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     }
 
     // True when an unquoted, uncommented pipeline (`|` or `|&`, never `||` or `>|`) remains open feeding `command[..end]`.
-    private static bool HasOpenPipeFeeding(string command, int end)
+    private static bool HasOpenPipeFeeding(string command, int end, bool skipCrudeHeuristic = false)
     {
         var prefix = command.AsSpan(0, end);
-        if (prefix.Contains('|')
+        if (!skipCrudeHeuristic
+            && prefix.Contains('|')
             && (prefix.Contains('#')
                 || prefix.Contains("<<", StringComparison.Ordinal)
                 || prefix.Contains("\\\n", StringComparison.Ordinal)
@@ -1392,9 +1396,10 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             {
                 i = SkipCommandSubst(s, i, end);
             }
-            else if (ch == '{')
+            else if (ch == '$' && i + 1 < end && s[i + 1] == '{')
             {
                 braceDepth++;
+                i++;
             }
             else if (ch == '}')
             {
@@ -1612,19 +1617,54 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private static bool IsLiteralNoOpEval(string command, Segment segment, int evalIndex)
     {
         var words = segment.Words;
-        if (evalIndex + 2 >= words.Length
+        if (evalIndex != 0
+            || evalIndex + 2 >= words.Length
             || Previous(command, segment.Start) == ')'
             || Next(command, segment.End) == '('
-            || words.Take(evalIndex + 1).Any(w => !w.Literal))
+            || !words[0].Literal)
         {
             return false;
         }
 
-        return BaseName(words[evalIndex].Raw) is "sh" or "bash" or "dash" or "zsh" or "ksh"
-            && !words[evalIndex + 1].Redirect && words[evalIndex + 1].Literal && words[evalIndex + 1].Value == "-c"
-            && !words[evalIndex + 2].Redirect && words[evalIndex + 2].Literal && words[evalIndex + 2].Value.Trim() is "true" or ":"
-            && !HasInputRedirect(words, evalIndex + 2)
-            && !words.Skip(evalIndex + 3).Any(w => w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`'));
+        return BaseName(words[0].Raw) is "sh" or "bash" or "dash" or "zsh" or "ksh"
+            && !words[1].Redirect && words[1].Literal && words[1].Value == "-c"
+            && !words[2].Redirect && words[2].Literal && words[2].Value.Trim() is "true" or ":"
+            && !HasInputRedirect(words, 2)
+            && !words.Skip(3).Any(w => w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`'));
+    }
+
+    private static IEnumerable<string> QuotedSubstitutionSpans(string raw)
+    {
+        var inDouble = false;
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (!inDouble && ch == '\'')
+            {
+                var q = raw.IndexOf('\'', i + 1);
+                i = q >= 0 ? q : raw.Length;
+            }
+            else if (ch == '\\' && i + 1 < raw.Length)
+            {
+                i++;
+            }
+            else if (ch == '"')
+            {
+                inDouble = !inDouble;
+            }
+            else if (ch == '$' && i + 1 < raw.Length && raw[i + 1] == '(')
+            {
+                var end = SkipCommandSubst(raw, i, raw.Length);
+                yield return raw[i..Math.Min(end + 1, raw.Length)];
+                i = end;
+            }
+            else if (ch == '`')
+            {
+                var end = SkipBacktick(raw, i, raw.Length);
+                yield return raw[i..Math.Min(end + 1, raw.Length)];
+                i = end;
+            }
+        }
     }
 
     private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w)
@@ -1634,20 +1674,31 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             return false;
         }
 
-        var normalized = Normalize(w.Raw);
-        if (!EvalWrapperWord().IsMatch(normalized))
+        foreach (var sub in QuotedSubstitutionSpans(w.Raw))
         {
-            return false;
+            var normSub = Normalize(sub);
+            if (!EvalWrapperWord().IsMatch(normSub) && !EnvSplitInSubst().IsMatch(normSub))
+            {
+                continue;
+            }
+
+            var hasInnerDollar = sub.StartsWith("$(", StringComparison.Ordinal) && sub.IndexOf('$', 2) >= 0;
+            var hasPipeOrRedir = sub.Contains('|') || sub.Contains('<');
+            var backtickDynamic = sub[0] == '`'
+                && (sub.Contains('$') || hasPipeOrRedir || (sub.Length > 2 && sub.IndexOf('`', 1, sub.Length - 2) >= 0));
+            if (hasInnerDollar
+                || backtickDynamic
+                || hasPipeOrRedir
+                || EvalOrStdinFlag().IsMatch(normSub)
+                || EnvSplitInSubst().IsMatch(normSub)
+                || HasInputRedirect(segment.Words, 0)
+                || HasOpenPipeFeeding(command, segment.Start))
+            {
+                return true;
+            }
         }
 
-        var hasSecondDollar = w.Raw.IndexOf('$') is >= 0 and var firstDollar && w.Raw.IndexOf('$', firstDollar + 1) >= 0;
-        var hasPipeOrRedir = w.Raw.Contains('|') || w.Raw.Contains('<');
-        return hasSecondDollar
-            || (w.Raw.Contains('`') && (w.Raw.Contains('$') || hasPipeOrRedir))
-            || hasPipeOrRedir
-            || EvalOrStdinFlag().IsMatch(normalized)
-            || HasInputRedirect(segment.Words, 0)
-            || HasOpenPipeFeeding(command, segment.Start);
+        return false;
     }
 
     // The character after at, or before at, past spaces, tabs and backslash-newline pairs; '\0' at the end of the text.

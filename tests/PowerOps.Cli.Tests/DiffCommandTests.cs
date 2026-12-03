@@ -75,7 +75,7 @@ public class DiffCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Equal("", output);
-        Assert.Contains("\"schemaVersion\": 5", File.ReadAllText(file));
+        Assert.Contains("\"schemaVersion\": 6", File.ReadAllText(file));
     }
 
     [Fact]
@@ -424,5 +424,26 @@ public class DiffCommandTests : IDisposable
         var (c02, o02, _) = Run("diff", d0a, d2, "--format", "json");
         Assert.Equal(1, c02);
         Assert.Contains("modernFlowType: 0 \u2192 2", o02, StringComparison.Ordinal);
+
+        var dAbsent = Path.Combine(_temp, $"mft-none-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(dAbsent, "Other"));
+        Directory.CreateDirectory(Path.Combine(dAbsent, "Workflows"));
+        File.WriteAllText(Path.Combine(dAbsent, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest>
+              <UniqueName>MftDiff</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+              <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher>
+            </SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(dAbsent, "Other", "Customizations.xml"),
+            "<ImportExportXml><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"F\"><Category>5</Category><JsonFileName>/Workflows/F.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+        File.WriteAllText(Path.Combine(dAbsent, "Workflows", "F.json"), """{"properties":{"definition":{"triggers":{},"actions":{}}}}""");
+        var (cNone0, oNone0, _) = Run("diff", dAbsent, d0a, "--format", "json");
+        Assert.Equal(1, cNone0);
+        using var doc = System.Text.Json.JsonDocument.Parse(oNone0);
+        Assert.Equal(6, doc.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(3, doc.RootElement.GetProperty("canonicalizerVersion").GetInt32());
+        var wfChange = Assert.Single(doc.RootElement.GetProperty("changes").EnumerateArray());
+        Assert.Equal("modernFlowType: (none) \u2192 0", wfChange.GetProperty("detail").GetString());
+        Assert.NotEqual(wfChange.GetProperty("beforeDigest").GetString(), wfChange.GetProperty("afterDigest").GetString());
     }
 }

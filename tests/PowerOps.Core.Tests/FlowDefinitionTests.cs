@@ -610,6 +610,7 @@ public class FlowDefinitionTests
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"Http":{"type":"Http"}}}}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"actions":{}}},"default":{"Compose":{"type":"Compose"}}}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":false,"actions":{},"else":{"Terminate":{"type":"Terminate","inputs":{"runStatus":"Failed"}}}}}}}}""")]
     public void Malformed_properties_or_nested_containers_record_envelope_error_without_throwing(string clientData)
     {
         var flow = FlowDefinition.Parse(clientData);

@@ -29,12 +29,37 @@ internal static partial class RuleHelpers
                 {
                     return (w, FlowDefinition.Parse(w.ClientData!));
                 }
-                catch (InvalidDataException e)
+                catch (InvalidDataException e) when (!e.Message.StartsWith($"{w.File}:", StringComparison.Ordinal))
                 {
                     throw new InvalidDataException($"{w.File}: {e.Message}", e);
                 }
             })
             .ToList());
+
+    /// <summary>Parses cloud flows via <see cref="CloudFlows"/> and rejects any flow with a malformed <see cref="FlowDefinition.EnvelopeError"/>.</summary>
+    public static List<(Workflow Workflow, FlowDefinition Flow)> ValidatedCloudFlows(Solution s, string? solutionPath = null)
+    {
+        List<(Workflow Workflow, FlowDefinition Flow)> flows;
+        try
+        {
+            flows = CloudFlows(s).ToList();
+        }
+        catch (InvalidDataException e) when (!string.IsNullOrEmpty(solutionPath) && !e.Message.StartsWith($"{solutionPath}:", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"{solutionPath}: {e.Message}", e);
+        }
+
+        foreach (var (w, f) in flows)
+        {
+            if (f.EnvelopeError is { } envelopeError)
+            {
+                var msg = $"{w.File}: {envelopeError}";
+                throw new InvalidDataException(string.IsNullOrEmpty(solutionPath) ? msg : $"{solutionPath}: {msg}");
+            }
+        }
+
+        return flows;
+    }
 
     /// <summary>True when a MissingDependency names this schema name or id as required: another solution provides it.</summary>
     public static bool IsDeclared(Solution s, string value) =>

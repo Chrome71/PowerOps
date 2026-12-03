@@ -442,6 +442,10 @@ public sealed partial record FlowDefinition(
                     {
                         envelopeError ??= $"Flow action '{a.Name}' has 'else' that is not an object.";
                     }
+                    else if (!elseEl.TryGetProperty("actions", out _))
+                    {
+                        envelopeError ??= $"Flow action '{a.Name}' has 'else' with no 'actions' object.";
+                    }
                     else
                     {
                         WalkActions(elseEl, Key(path, "else"), "else", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);

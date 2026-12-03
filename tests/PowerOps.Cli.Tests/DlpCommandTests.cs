@@ -598,5 +598,17 @@ public class DlpCommandTests : IDisposable
         var (sCode, _, sErr) = Run("dlp", badSwitchZip, "--policies", PermittedSnapshot, "--format", "json");
         Assert.Equal(3, sCode);
         Assert.Contains("actions", sErr, StringComparison.Ordinal);
+
+        var badElseZip = Path.Combine(_temp, $"bad-else-{Guid.NewGuid():N}.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(badElseZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>BadElse</UniqueName><LocalizedNames><LocalizedName description=\"BadElse\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            Add(archive, "customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"ElseWf\"><Category>5</Category><JsonFileName>/Workflows/Else.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            Add(archive, "Workflows/Else.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Recurrence"}},"actions":{"C":{"type":"If","expression":false,"actions":{},"else":{"Http":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}}}""");
+        }
+
+        var (eCode, _, eErr) = Run("dlp", badElseZip, "--policies", PermittedSnapshot, "--format", "json");
+        Assert.Equal(3, eCode);
+        Assert.Contains("actions", eErr, StringComparison.Ordinal);
     }
 }

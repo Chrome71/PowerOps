@@ -1111,6 +1111,10 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("V=\"$(bash --version)\"; git commit -m \"docs: plan sign-off\"", 0)]
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"${Y:-'}\" >/dev/null; echo \"$X\" | sh", 2)]
     [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\n\u00a0", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | BASH_ENV=/dev/stdin bash -c 'true'", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | bash -c 'true'", 2)]
+    [InlineData("git log -S 'plan sign-off' -- \"$(git rev-parse --show-toplevel)/scripts/bash/$FILE\"", 0)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(env -S \"$X\")\"", 2)]
     public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
     {
         var test = SeedTarget();

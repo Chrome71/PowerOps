@@ -270,5 +270,16 @@ public class InventoryCommandTests : IDisposable
         var (bsCode, _, bsErr) = Run("inventory", badSwitchDir, "--format", "json");
         Assert.Equal(3, bsCode);
         Assert.Contains("actions", bsErr, StringComparison.Ordinal);
+
+        var dupRootDir = Path.Combine(_temp, "dup-root-inv");
+        Directory.CreateDirectory(Path.Combine(dupRootDir, "Other"));
+        File.WriteAllText(Path.Combine(dupRootDir, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>DupRootInv</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher>
+            <RootComponents/><RootComponents><RootComponent type="29" id="{AA-19}" behavior="0"/></RootComponents></SolutionManifest></ImportExportXml>
+            """);
+        var (drCode, _, drErr) = Run("inventory", dupRootDir, "--format", "json");
+        Assert.Equal(3, drCode);
+        Assert.Contains("multiple RootComponents", drErr, StringComparison.Ordinal);
     }
 }

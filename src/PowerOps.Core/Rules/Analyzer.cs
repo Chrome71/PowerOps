@@ -59,11 +59,14 @@ public static class Analyzer
         Rules.OfType<INotChecked>().SelectMany(r => r.NotChecked(solution)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
 
     /// <summary>All findings, sorted by rule id, component, message, file (ordinal). File comes last because it differs between zip and unpacked layouts.</summary>
-    public static IReadOnlyList<Finding> Run(Solution solution) =>
-        Rules.SelectMany(r => r.Evaluate(solution))
+    public static IReadOnlyList<Finding> Run(Solution solution)
+    {
+        _ = RuleHelpers.ValidatedCloudFlows(solution);
+        return Rules.SelectMany(r => r.Evaluate(solution))
             .OrderBy(f => f.RuleId, StringComparer.Ordinal)
             .ThenBy(f => f.Component, StringComparer.Ordinal)
             .ThenBy(f => f.Message, StringComparer.Ordinal)
             .ThenBy(f => f.File, StringComparer.Ordinal)
             .ToList();
+    }
 }

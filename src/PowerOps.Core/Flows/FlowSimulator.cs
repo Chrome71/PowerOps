@@ -201,6 +201,11 @@ public static class FlowSimulator
             var holders = new List<JsonObject> { action };
             if (Field<JsonObject>(action, "else", owner) is { } @else)
             {
+                if (!@else.ContainsKey("actions"))
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"{owner} has 'else' with no 'actions' object.");
+                }
+
                 holders.Add(@else);
             }
 

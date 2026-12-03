@@ -49,7 +49,7 @@ public sealed record AnalysisResult(IReadOnlyList<SolutionResult> Solutions)
     public static IReadOnlyList<LoadedSolution> LoadFound(IEnumerable<string> found, string baseDir, LoadContext? context = null) =>
         Each(found, baseDir, context, (shown, solution, yaml) =>
         {
-            _ = RuleHelpers.CloudFlows(solution).Count();
+            _ = RuleHelpers.ValidatedCloudFlows(solution);
             return new LoadedSolution(shown, solution, yaml);
         });
 

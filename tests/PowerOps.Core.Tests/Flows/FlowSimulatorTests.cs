@@ -1623,6 +1623,7 @@ public class FlowSimulatorTests
     [InlineData("""{"L":{"type":"Foreach","foreach":"@createArray(1)","runAfter":{}}}""", "no 'actions' object")]
     [InlineData("""{"U":{"type":"Until","expression":"@equals(1,1)","limit":{"count":1,"timeout":"PT1H"},"runAfter":{}}}""", "no 'actions' object")]
     [InlineData("""{"C":{"type":"If","expression":true,"runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"C":{"type":"If","expression":false,"actions":{},"else":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}},"runAfter":{}}}""", "no 'actions' object")]
     [InlineData("""{"S":{"type":"Switch","expression":"@literal","cases":{"c1":{"case":"@@a","actions":{}},"c2":{"case":"@@a","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
     [InlineData("""{"S":{"type":"Switch","cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "no 'expression'")]
     [InlineData("""{"S":{"type":"Switch","expression":null,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]

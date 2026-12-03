@@ -181,8 +181,8 @@ public class DiffReportTests
         var jsonOut = new StringWriter();
         DiffReport.WriteJson(withStructural, jsonOut);
         var json = jsonOut.ToString();
-        Assert.Contains("\"schemaVersion\": 5", json);
-        Assert.Contains("\"canonicalizerVersion\": 2", json);
+        Assert.Contains("\"schemaVersion\": 6", json);
+        Assert.Contains("\"canonicalizerVersion\": 3", json);
         Assert.Contains("\"complete\": false", json);
         Assert.Contains("\"mode\": \"canonical-structured\"", json);
         Assert.Contains("\"afterDigest\":", json);

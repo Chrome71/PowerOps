@@ -1361,5 +1361,10 @@ public class SolutionDiffTests
         var sameDiff = SolutionDiff.Compare(B.Empty() with { Workflows = [w0] }, B.Empty() with { Workflows = [w0 with { }] });
         Assert.True(sameDiff.Complete);
         Assert.Empty(sameDiff.Changes);
+
+        var absentDiff = SolutionDiff.Compare(B.Empty() with { Workflows = [w0 with { ModernFlowType = null }] }, B.Empty() with { Workflows = [w0] });
+        var changeAbsent = Assert.Single(absentDiff.Changes);
+        Assert.Equal("modernFlowType: (none) \u2192 0", changeAbsent.Detail);
+        Assert.NotEqual(changeAbsent.BeforeDigest, changeAbsent.AfterDigest);
     }
 }

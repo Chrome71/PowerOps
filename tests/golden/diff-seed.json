@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 5,
-  "canonicalizerVersion": 2,
+  "schemaVersion": 6,
+  "canonicalizerVersion": 3,
   "old": {
     "uniqueName": "PowerOpsSeed",
     "version": "1.0.0.0"
@@ -30,8 +30,8 @@
         "same-version"
       ],
       "mode": "canonical-structured",
-      "beforeDigest": "bdf3f35c95f58c73c6f1c0136f287ab1e7f6c0b03f36a5fe72c59c4ac568c2bf",
-      "afterDigest": "f04fc1e49f84b2832704017c20e233bdb0e305bb1a4b21fd2f7aaac5f15d29cb"
+      "beforeDigest": "8c2bac48cd4d5d0cd8c1c20c9da78e4ea0d93cb7fc0ca1912fc3830e0ec0799e",
+      "afterDigest": "55a871ea2e1a04af426ead787e53246446ba96fb18d6c1f9d3ad071d26fa59da"
     }
   ],
   "notCompared": [

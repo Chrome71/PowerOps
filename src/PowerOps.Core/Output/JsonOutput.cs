@@ -5,8 +5,8 @@ public static class JsonOutput
 {
     public const int SchemaVersion = 1;
 
-    /// <summary><c>diff</c> is at 5: canonicalizer 2 (order-invariant app-module components) and the <c>uncompared</c> kind <c>componentFamily</c>; 4 gained the eight structural components (M127), canonicalizer version, <c>complete</c>, closed-enum <c>unread</c>/<c>uncompared</c>, <c>mode</c>, and digests.</summary>
-    public const int DiffSchemaVersion = 5;
+    /// <summary><c>diff</c> is at 6: canonicalizer 3 (workflow digests include <c>ModernFlowType</c>, distinguishing absent from <c>0</c>/<c>1</c>/<c>2</c>); 5 added canonicalizer 2 and <c>componentFamily</c>; 4 gained structural components, canonicalizer version, <c>complete</c>, closed-enum <c>unread</c>/<c>uncompared</c>, <c>mode</c>, and digests.</summary>
+    public const int DiffSchemaVersion = 6;
 
     /// <summary><c>deploy plan</c> is at 3: its <c>kind</c> enum gained <c>agent</c> (M73, 2) and <c>stays</c> (M106, 3), and <c>deploy apply</c> reads only plan files of this version.</summary>
     public const int DeployPlanSchemaVersion = 3;
