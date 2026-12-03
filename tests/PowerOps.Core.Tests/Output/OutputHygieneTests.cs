@@ -62,6 +62,25 @@ public class OutputHygieneTests
         Assert.Equal("Contoso Dev: ok", TextReport.Clean("Contoso\u202E Dev\u200B: ok"));
     }
 
+    [Theory]
+    [InlineData("a\u001b[31mb\u001b[0m", "ab")]
+    [InlineData("a\u001b[?25lb", "ab")]
+    [InlineData("a\u001b[2Jb", "ab")]
+    [InlineData("a\u009b1;31mb", "ab")]
+    [InlineData("a\u001b]8;;https://evil.example/\u0007link\u001b]8;;\u0007b", "alinkb")]
+    [InlineData("a\u001b]0;title\u001b\\b", "ab")]
+    [InlineData("a\u001b]0;no end", "a ]0;no end")]
+    [InlineData("a\u001bb", "a b")]
+    public void Clean_strips_whole_ansi_csi_and_osc_sequences_before_the_controls(string text, string expected) =>
+        Assert.Equal(expected, TextReport.Clean(text));
+
+    [Fact]
+    public void CleanRedacted_cleans_then_replaces_urls_ids_and_addresses()
+    {
+        Assert.Equal("Contoso [id] [redacted address] [redacted URL]", TextReport.CleanRedacted("Contoso\u001b[31m 00000000-0000-0000-0000-000000000001 a@b.example https://x.example/"));
+        Assert.Equal("ContosoCore", TextReport.CleanRedacted("ContosoCore"));
+    }
+
     [Fact]
     public void Clean_drops_supplementary_plane_format_characters_and_keeps_joiners()
     {

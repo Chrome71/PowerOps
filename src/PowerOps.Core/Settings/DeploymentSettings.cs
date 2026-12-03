@@ -107,8 +107,11 @@ public static class DeploymentSettings
                 }
             }
 
-            problems.AddRange(env.Keys.Where(k => !solution.EnvironmentVariables.Any(e => Same(e.SchemaName, k))).Select(k => Extra(EnvironmentVariable, k)));
-            problems.AddRange(refs.Keys.Where(k => !solution.ConnectionReferences.Any(c => Same(c.LogicalName, k))).Select(k => Extra(ConnectionReference, k)));
+            // Sets, not a scan per entry: a settings file and a solution with thousands of names would make the check quadratic.
+            var envNames = solution.EnvironmentVariables.Select(e => e.SchemaName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var refNames = solution.ConnectionReferences.Select(c => c.LogicalName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            problems.AddRange(env.Keys.Where(k => !envNames.Contains(k)).Select(k => Extra(EnvironmentVariable, k)));
+            problems.AddRange(refs.Keys.Where(k => !refNames.Contains(k)).Select(k => Extra(ConnectionReference, k)));
 
             return problems
                 .OrderBy(p => p.ComponentType, StringComparer.Ordinal)
@@ -117,8 +120,6 @@ public static class DeploymentSettings
                 .ToList();
         }
     }
-
-    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private static SettingsProblem Missing(string type, string name) => new("missing", type, name, "in the solution but not in the settings file");
 

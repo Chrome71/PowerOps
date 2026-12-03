@@ -106,6 +106,7 @@ public class PackedToolTests
             process.StandardInput.WriteLine("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
             var tools = Exchange("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
             var rules = Exchange("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rules","arguments":{}}}""");
+            var parseError = Exchange("not json");
             process.StandardInput.Close();
             if (!process.WaitForExit(TimeSpan.FromSeconds(60)))
             {
@@ -117,7 +118,10 @@ public class PackedToolTests
             using var init = JsonDocument.Parse(initialize);
             Assert.Equal(version, init.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
             using var list = JsonDocument.Parse(tools);
-            Assert.Equal(13, list.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+            Assert.Equal(15, list.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+            using var parse = JsonDocument.Parse(parseError);
+            Assert.Equal(-32700, parse.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+            Assert.Equal(JsonValueKind.Null, parse.RootElement.GetProperty("id").ValueKind);
             using var call = JsonDocument.Parse(rules);
             Assert.Equal(Run(exe, ["rules", "--json"]).Out, call.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
             Assert.Equal("", stderr.GetAwaiter().GetResult());

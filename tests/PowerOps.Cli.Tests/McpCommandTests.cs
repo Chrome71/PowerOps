@@ -27,7 +27,7 @@ public sealed class McpCommandTests : IAsyncLifetime
     private static readonly string DevFile = Path.Combine(Fixtures, "drift", "seed-dev.json");
     private static readonly string TestFile = Path.Combine(Fixtures, "drift", "seed-test.json");
     private static readonly string OrgWho = Path.Combine(Fixtures, "pac", "org-who.txt");
-    private static readonly string[] ToolNames = ["analyze", "rules", "baseline", "diff", "inventory", "test", "settings_generate", "settings_validate", "plan_status", "plan_facts", "drift", "deploy_plan", "deploy_apply"];
+    private static readonly string[] ToolNames = ["analyze", "rules", "baseline", "diff", "inventory", "dlp", "manifest", "test", "settings_generate", "settings_validate", "plan_status", "plan_facts", "drift", "deploy_plan", "deploy_apply"];
 
     private const string SolutionTable = """
         Unique Name           Friendly Name                         Version Managed
@@ -250,11 +250,16 @@ public sealed class McpCommandTests : IAsyncLifetime
     [InlineData("settings_validate", "settings-validate.schema.json")]
     [InlineData("plan_status", "plan-status.schema.json")]
     [InlineData("drift", "drift.schema.json")]
+    [InlineData("dlp", "dlp.schema.json")]
+    [InlineData("manifest", "manifest.schema.json")]
     public async Task A_tool_returns_the_stdout_of_the_command_and_it_matches_its_schema(string tool, string schema)
     {
         var plans = PlanFolder("status: draft\nreview: pending");
+        var policies = Path.Combine(Fixtures, "dlp", "complete-permitted.json");
         var (arguments, cli) = tool switch
         {
+            "dlp" => (new Dictionary<string, object?> { ["paths"] = new[] { V1 }, ["policies"] = policies }, new[] { "dlp", "--format", "json", "--policies", policies, "--", V1 }),
+            "manifest" => (new Dictionary<string, object?> { ["path"] = V1, ["new"] = V2 }, ["manifest", "--format", "json", "--", V1, V2]),
             "analyze" => (new Dictionary<string, object?> { ["paths"] = new[] { Fixtures } }, new[] { "analyze", "--format", "json", "--", Fixtures }),
             "rules" => ([], ["rules", "--json"]),
             "diff" => (new Dictionary<string, object?> { ["old"] = V1, ["new"] = V2 }, ["diff", "--format", "json", "--", V1, V2]),
@@ -694,6 +699,40 @@ public sealed class McpCommandTests : IAsyncLifetime
         else
         {
             Assert.DoesNotContain("longer than", Text(result, result.Content.Count - 1));
+        }
+    }
+
+    [Fact]
+    public async Task The_length_cap_counts_code_points_as_the_schemas_maxLength_does()
+    {
+        var path = Path.Combine(_temp, string.Concat(Enumerable.Repeat("\U0001F600", 4096 - _temp.Length - 1)));
+        Assert.Equal(4096, path.EnumerateRunes().Count());
+
+        var result = await Call("plan_status", new() { ["path"] = path });
+
+        Assert.DoesNotContain("longer than", Text(result, result.Content.Count - 1));
+    }
+
+    [Fact]
+    public async Task Every_text_field_advertises_the_length_cap_and_every_list_its_item_cap()
+    {
+        var tools = (await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken)).Select(t => t.ProtocolTool).ToList();
+
+        foreach (var (name, property) in tools.SelectMany(t => t.InputSchema.GetProperty("properties").EnumerateObject().Select(p => (p.Name, p.Value))))
+        {
+            switch (property.GetProperty("type").GetString())
+            {
+                case "string":
+                    Assert.Equal(4096, property.GetProperty("maxLength").GetInt32());
+                    break;
+                case "array":
+                    Assert.Equal(4096, property.GetProperty("items").GetProperty("maxLength").GetInt32());
+                    Assert.Equal(name == "envs" ? 10 : 50, property.GetProperty("maxItems").GetInt32());
+                    break;
+                default:
+                    Assert.False(property.TryGetProperty("maxLength", out _));
+                    break;
+            }
         }
     }
 
@@ -2265,7 +2304,7 @@ public sealed class McpCommandTests : IAsyncLifetime
                 }
             };
             var (clientToServer, serverToClient) = (new Pipe(), new Pipe());
-            _server = McpServer.Create(new StreamServerTransport(clientToServer.Reader.AsStream(), serverToClient.Writer.AsStream()), options);
+            _server = McpServer.Create(McpCommand.Transport(clientToServer.Reader.AsStream(), serverToClient.Writer.AsStream()), options);
             _run = _server.RunAsync();
             _writer = new StreamWriter(clientToServer.Writer.AsStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
             _reader = new StreamReader(serverToClient.Reader.AsStream(), Encoding.UTF8);
@@ -2414,6 +2453,27 @@ public sealed class McpCommandTests : IAsyncLifetime
         Assert.True((bool)result["isError"]!);
         Assert.Equal("error: arguments: a string holds an unpaired surrogate", (string)result["content"]![0]!["text"]!);
         Assert.Equal(revision == "2026-07-28" ? "complete" : null, (string?)result["resultType"]);
+        Assert.Equal(0, _fakes.Total);
+        Assert.Empty(ran);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":3,")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}}")]
+    public async Task A_line_that_is_not_json_gets_a_parse_error_and_the_server_keeps_serving(string line)
+    {
+        var ran = new ConcurrentQueue<string[]>();
+        await using var raw = new Raw(_fakes, ran);
+
+        await raw.SendRaw(line);
+        var reply = await raw.Read();
+
+        Assert.Equal(-32700, (int)reply["error"]!["code"]!);
+        Assert.True(reply.AsObject().TryGetPropertyValue("id", out var id) && id is null);
+        Assert.Equal("2.0", (string)reply["jsonrpc"]!);
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);
+        Assert.Equal(1, (int)(await raw.Read())["id"]!);
         Assert.Equal(0, _fakes.Total);
         Assert.Empty(ran);
     }

@@ -364,7 +364,7 @@ By default, URLs, GUIDs (with or without hyphens and braces) and email addresses
 
 - `--policies <file>`: required closed-schema JSON snapshot of the target environment's data policies (`schemaVersion` 1, read up to 4 MB, UTF-8 BOM and CRLF accepted, duplicate JSON keys and unknown properties rejected).
 - `--environment <id>`: optional target environment id (trimmed, case-insensitive match against the snapshot's `environment.id`). An empty value or mismatch exits `2`.
-- `--format text|json` (default `text`): JSON has `schemaVersion` 1 and follows [dlp.schema.json](schemas/dlp.schema.json). `dlp` has no `--out` option, no `--show-values` option, and no MCP tool.
+- `--format text|json` (default `text`): JSON has `schemaVersion` 1 and follows [dlp.schema.json](schemas/dlp.schema.json). `dlp` has no `--out` option and no `--show-values` option. The MCP tool `dlp` returns this JSON.
 
 ### Output
 
@@ -1134,6 +1134,9 @@ Agents: run `plan facts` only when the environment `pac` is signed in to is one 
 
 ### What it does
 
-A tool input is refused, with an `error:` line and nothing run, when a string holds a control character or an unpaired surrogate or is longer than 4,096 characters, or when `paths` has more than 50 entries or `envs` more than 10.
+A tool input is refused, with an `error:` line and nothing run, when a string holds a control character or an unpaired surrogate or is longer than 4,096 characters (counted in code points), or when `paths` has more than 50 entries or `envs` more than 10.
+Each tool's input schema in `tools/list` states these caps as `maxLength` and `maxItems`.
+An input line that is not JSON gets a JSON-RPC error with code `-32700` and `id` `null`, and the server reads the next line.
+Besides the tools of the commands above, `dlp` and `manifest` return the JSON of `dlp --format json` (without `--out`) and `manifest --format json`; both read only files.
 The tool `deploy_apply` always passes `--require-reviews`, for its dry run, the dry run before its form and the import, so a report that turns `blocked` while the form is open stops the import; it has no way to turn the check off.
 Its tools, what they write, and how Claude Code and Codex start it: [Use from an agent (MCP)](USE-WITH-AGENTS.md#mcp-server).

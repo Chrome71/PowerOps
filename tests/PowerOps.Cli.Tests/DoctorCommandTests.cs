@@ -233,7 +233,15 @@ public sealed class DoctorCommandTests : IDisposable
         var (_, output, _) = Live(_ => Ok(OrgWho.Replace("Friendly Name:              Contoso Dev", "Friendly Name:              Contoso\u001b[31mDev")), _ => Ok("POWER_BI_PRO\n"));
 
         Assert.DoesNotContain('\u001b', output); // a char: a culture compare would ignore it
-        Assert.Contains("pac sign-in: ok - Contoso", output);
+        Assert.Contains("pac sign-in: ok - ContosoDev", output);
+    }
+
+    [Fact]
+    public void A_url_guid_or_address_in_the_environment_name_is_redacted()
+    {
+        var (_, output, _) = Live(_ => Ok(OrgWho.Replace("Friendly Name:              Contoso Dev", "Friendly Name:              Contoso https://x.example/ 00000000-0000-0000-0000-0000000000aa a@b.example")), _ => Ok("POWER_BI_PRO\n"));
+
+        Assert.Contains("pac sign-in: ok - Contoso [redacted URL] [id] [redacted address]", output);
     }
 
     [Fact]

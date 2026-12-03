@@ -87,12 +87,12 @@ public static class DoctorCommand
         return checks;
     }
 
-    // Only the friendly name is kept from pac's output, as plan facts does; nothing a failed call printed is shown.
+    // Only the friendly name is kept from pac's output, cleaned and redacted as plan facts does; nothing a failed call printed is shown.
     private static DoctorCheck PacSignIn(Func<IReadOnlyList<string>, TimeSpan, PacResult> pac)
     {
         var who = pac(["org", "who"], Timeout);
         return who is { Started: true, TimedOut: false, ExitCode: 0 } && SettingsCommand.Field(who.Stdout, "Friendly Name:") is { } name
-            ? new("pac-sign-in", "pac sign-in", "ok", TextReport.Clean(name))
+            ? new("pac-sign-in", "pac sign-in", "ok", TextReport.CleanRedacted(name))
             : new("pac-sign-in", "pac sign-in", "failed", PlanFacts.SignInFix);
     }
 

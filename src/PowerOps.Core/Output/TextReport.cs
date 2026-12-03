@@ -1,11 +1,12 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 using PowerOps.Core.Rules;
 
 namespace PowerOps.Core.Output;
 
-public static class TextReport
+public static partial class TextReport
 {
     /// <summary>Writes the human-readable report with "\n" line endings on every OS.</summary>
     public static void Write(AnalysisResult result, TextWriter writer)
@@ -87,10 +88,11 @@ public static class TextReport
     // A hostile solution must not forge lines (or "::error::" workflow commands) or reorder the text (bidi controls) in the report.
     // Walks code points, so characters outside the BMP (the tag characters U+E0000..) are judged whole. Control characters and the line and
     // paragraph separators become spaces; format characters (category Cf) are dropped, except the joiners U+200C and U+200D, which emoji sequences and Persian words need.
+    // Whole ANSI CSI (ESC [ or C1 CSI) and OSC (ESC ], ended by BEL or ESC \) sequences go first, so no "[31m" or a hyperlink's target is left behind.
     public static string Clean(string? text)
     {
         var result = new StringBuilder();
-        foreach (var rune in (text ?? "").EnumerateRunes())
+        foreach (var rune in Escape().Replace(text ?? "", "").EnumerateRunes())
         {
             switch (Rune.GetUnicodeCategory(rune))
             {
@@ -107,6 +109,12 @@ public static class TextReport
 
         return result.ToString();
     }
+
+    /// <summary><see cref="Clean"/>, then the name redaction of <c>inventory</c>: URLs, GUIDs, long hex runs and email addresses replaced. For a name read from pac's output.</summary>
+    public static string CleanRedacted(string? text) => InventoryReport.Redact(Clean(text));
+
+    [GeneratedRegex(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\u009b[0-9;?]*[ -/]*[@-~]|\x1b\].*?(?:\x07|\x1b\\)", RegexOptions.NonBacktracking)]
+    private static partial Regex Escape();
 
     private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";
 }
