@@ -237,5 +237,22 @@ public class InventoryCommandTests : IDisposable
         Assert.Equal(0, acCode);
         Assert.Contains("its Category is absent", acOut, StringComparison.Ordinal);
         Assert.DoesNotContain("agent-flow", acOut, StringComparison.Ordinal);
+
+        foreach (var dupCats in new[] { "<Category>0</Category><Category>5</Category>", "<Category>5</Category><Category>0</Category>" })
+        {
+            var dupDir = Path.Combine(_temp, $"dupcat-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Path.Combine(dupDir, "Other"));
+            File.WriteAllText(Path.Combine(dupDir, "Other", "Solution.xml"), """
+                <ImportExportXml><SolutionManifest><UniqueName>DupCat</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+                <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
+                """);
+            File.WriteAllText(Path.Combine(dupDir, "Other", "Customizations.xml"),
+                $"<ImportExportXml><Workflows><Workflow WorkflowId=\"{{AA-17}}\" Name=\"DupCatWf\">{dupCats}<StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+
+            var (dcCode, dcOut, dcErr) = Run("inventory", dupDir);
+            Assert.Equal(3, dcCode);
+            Assert.Equal("", dcOut);
+            Assert.Contains("Category", dcErr, StringComparison.Ordinal);
+        }
     }
 }

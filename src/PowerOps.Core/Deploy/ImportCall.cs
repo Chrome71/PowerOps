@@ -170,6 +170,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\+?=")]
     private static partial Regex Assignment();
 
+    // Unmodeled bash case/esac keywords that alter paren/pipeline structure in a prefix containing '|'.
+    [GeneratedRegex(@"\b(?:case|esac)\b", RegexOptions.NonBacktracking)]
+    private static partial Regex CaseKeyword();
+
+    // Standalone display-only single-quoted cat heredoc with no pipelines, redirections, or command substitution in the delimiter.
+    [GeneratedRegex(@"^[ \t]*cat[ \t]+<<(-?)[ \t]*'([A-Za-z0-9_.-]+)'[ \t]*\n", RegexOptions.NonBacktracking)]
+    private static partial Regex DisplayOnlyQuotedCatHeredoc();
+
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
     private static string Normalize(string text) => Decode(Decode(Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "")));
@@ -338,6 +346,19 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             return HasMarker(command) || PacWord().IsMatch(command) || Marks(concatenated) || PacWord().IsMatch(concatenated) || (writes && PowerShellVariable().IsMatch(command))
                 ? new ImportRead.Blocked(["imports are read only in Bash commands, not in PowerShell"], true)
                 : new ImportRead.NotImport();
+        }
+
+        if (IsDisplayOnlyQuotedCatHeredoc(command))
+        {
+            var normalized = Normalize(command);
+            if (!Markers().IsMatch(command)
+                && !Markers().IsMatch(normalized)
+                && !WebApiActions().IsMatch(normalized)
+                && !(PacWrites().IsMatch(command) && PacWord().IsMatch(command))
+                && !(PacWrites().IsMatch(normalized) && PacWord().IsMatch(normalized)))
+            {
+                return new ImportRead.NotImport();
+            }
         }
 
         var segments = Tokenize(command, out var unclosed);
@@ -944,15 +965,51 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         return words.Any(w => !w.Literal);
     }
 
-    // True when an unquoted, uncommented pipeline (`|` or `|&`, never `||` or `>|`) remains open feeding `command[..end]`.
-    private static bool HasOpenPipeFeeding(string command, int end) =>
-        HasOpenPipeFeedingScan(command, end, skipHeredocs: true)
-        || HasOpenPipeFeedingScan(command, end, skipHeredocs: false);
-
-    private static bool HasOpenPipeFeedingScan(string command, int end, bool skipHeredocs)
+    private static bool IsDisplayOnlyQuotedCatHeredoc(string command)
     {
+        var m = DisplayOnlyQuotedCatHeredoc().Match(command);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        var stripTabs = m.Groups[1].Value.Length > 0;
+        var delim = m.Groups[2].Value.AsSpan();
+        var pos = m.Length;
+        while (pos < command.Length)
+        {
+            var nl = command.IndexOf('\n', pos);
+            var lineEnd = nl >= 0 ? nl : command.Length;
+            var line = command.AsSpan(pos, lineEnd - pos);
+            if (stripTabs)
+            {
+                line = line.TrimStart('\t');
+            }
+
+            pos = nl >= 0 ? nl + 1 : command.Length;
+            if (line.Equals(delim, StringComparison.Ordinal))
+            {
+                return Blank(command[pos..]);
+            }
+        }
+
+        return false;
+    }
+
+    // True when an unquoted, uncommented pipeline (`|` or `|&`, never `||` or `>|`) remains open feeding `command[..end]`.
+    private static bool HasOpenPipeFeeding(string command, int end)
+    {
+        var prefix = command.AsSpan(0, end);
+        if (prefix.Contains('|')
+            && (prefix.Contains('#')
+                || prefix.Contains("<<", StringComparison.Ordinal)
+                || prefix.Contains("\\\n", StringComparison.Ordinal)
+                || CaseKeyword().IsMatch(command[..end])))
+        {
+            return true;
+        }
+
         var scopes = new List<string>();
-        var pendingHeredocs = new Queue<(string Delimiter, bool StripTabs)>();
         var pipeDepth = -1;
         var pipeHasRhsToken = false;
         var atCommandPos = true;
@@ -1075,12 +1132,6 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                         i += 2;
                         MarkRhsToken();
                     }
-                    else if (skipHeredocs && TryReadHeredocDelimiter(command, i, end, out var delim, out var stripTabs, out var afterDelim))
-                    {
-                        pendingHeredocs.Enqueue((delim, stripTabs));
-                        MarkRhsToken();
-                        i = afterDelim - 1;
-                    }
                     else if (i + 1 < end && command[i + 1] is '&' or '>')
                     {
                         i++;
@@ -1153,11 +1204,6 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     }
 
                     atCommandPos = true;
-                    if (skipHeredocs && pendingHeredocs.Count > 0)
-                    {
-                        i = SkipHeredocBodies(command, i, end, pendingHeredocs);
-                    }
-
                     break;
                 default:
                     if (c is '$' && i + 1 < end && command[i + 1] == '{')
@@ -1353,7 +1399,6 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private static int SkipCommandSubst(string s, int start, int end)
     {
         var parenDepth = 1;
-        var caseDepth = 0;
         for (var i = start + 2; i < end; i++)
         {
             var ch = s[i];
@@ -1389,160 +1434,15 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
             else if (ch == ')')
             {
-                if (parenDepth > 1)
-                {
-                    parenDepth--;
-                }
-                else if (caseDepth == 0)
+                parenDepth--;
+                if (parenDepth == 0)
                 {
                     return i;
-                }
-            }
-            else if ((char.IsAsciiLetter(ch) || ch == '_')
-                && (i == start + 2 || s[i - 1] is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(' or '{'))
-            {
-                var wStart = i;
-                while (i + 1 < end && (char.IsAsciiLetterOrDigit(s[i + 1]) || s[i + 1] == '_'))
-                {
-                    i++;
-                }
-
-                var sepAfter = i + 1 >= end || s[i + 1] is ' ' or '\t' or '\n' or '\r' or ';' or '&' or '|' or '(' or '{' or ')';
-                if (sepAfter)
-                {
-                    var word = s[wStart..(i + 1)];
-                    if (word == "case")
-                    {
-                        caseDepth++;
-                    }
-                    else if (word == "esac" && caseDepth > 0)
-                    {
-                        caseDepth--;
-                    }
                 }
             }
         }
 
         return end;
-    }
-
-    private static bool TryReadHeredocDelimiter(string s, int opStart, int limit, out string delimiter, out bool stripTabs, out int afterDelimiter)
-    {
-        delimiter = "";
-        stripTabs = false;
-        afterDelimiter = opStart;
-        if (opStart + 1 >= limit || s[opStart] != '<' || s[opStart + 1] != '<' || (opStart + 2 < limit && s[opStart + 2] == '<'))
-        {
-            return false;
-        }
-
-        var p = opStart + 2;
-        if (p < limit && s[p] == '-')
-        {
-            stripTabs = true;
-            p++;
-        }
-
-        while (p < limit && s[p] is ' ' or '\t')
-        {
-            p++;
-        }
-
-        var sb = new StringBuilder();
-        var sawAny = false;
-        while (p < limit)
-        {
-            var ch = s[p];
-            if (ch is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(' or ')' or '<' or '>')
-            {
-                break;
-            }
-
-            sawAny = true;
-            if (ch == '\'')
-            {
-                var close = s.IndexOf('\'', p + 1);
-                var stop = close >= 0 && close < limit ? close : limit;
-                sb.Append(s, p + 1, stop - p - 1);
-                p = close >= 0 && close < limit ? close + 1 : limit;
-            }
-            else if (ch == '"')
-            {
-                p++;
-                while (p < limit && s[p] != '"')
-                {
-                    if (s[p] == '\\' && p + 1 < limit && s[p + 1] is '$' or '`' or '"' or '\\' or '\n')
-                    {
-                        if (s[p + 1] != '\n')
-                        {
-                            sb.Append(s[p + 1]);
-                        }
-
-                        p += 2;
-                    }
-                    else
-                    {
-                        sb.Append(s[p++]);
-                    }
-                }
-
-                if (p < limit && s[p] == '"')
-                {
-                    p++;
-                }
-            }
-            else if (ch == '\\' && p + 1 < limit)
-            {
-                if (s[p + 1] != '\n')
-                {
-                    sb.Append(s[p + 1]);
-                }
-
-                p += 2;
-            }
-            else
-            {
-                sb.Append(ch);
-                p++;
-            }
-        }
-
-        if (!sawAny)
-        {
-            return false;
-        }
-
-        delimiter = sb.ToString();
-        afterDelimiter = p;
-        return true;
-    }
-
-    private static int SkipHeredocBodies(string s, int newlineIndex, int limit, Queue<(string Delimiter, bool StripTabs)> pending)
-    {
-        var pos = newlineIndex + 1;
-        while (pending.Count > 0 && pos < limit)
-        {
-            var (delim, stripTabs) = pending.Dequeue();
-            while (pos < limit)
-            {
-                var nl = s.IndexOf('\n', pos);
-                var lineEnd = nl >= 0 && nl < limit ? nl : limit;
-                var lineSpan = s.AsSpan(pos, lineEnd - pos);
-                if (stripTabs)
-                {
-                    lineSpan = lineSpan.TrimStart('\t');
-                }
-
-                pos = nl >= 0 && nl < limit ? nl + 1 : limit;
-                if (lineSpan.Equals(delim.AsSpan(), StringComparison.Ordinal))
-                {
-                    break;
-                }
-            }
-        }
-
-        pending.Clear();
-        return pos - 1;
     }
 
     // A marker in the segment's words, or a write word in its words/raw text with pac/powerops named, a built command word, an eval wrapper with $ or backticks, or a dynamic prefix before/in the write subcommand.

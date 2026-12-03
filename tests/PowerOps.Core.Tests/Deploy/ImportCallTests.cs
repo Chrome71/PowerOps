@@ -1518,6 +1518,14 @@ public class ImportCallTests
     [InlineData("# <<E\nsh -c 'pac plugin push --plugin-id 1234'")]
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E'\r\n}\r\nE\r\nsh; }")]
     [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(case x in x) echo \" #\";; esac)\" | sh")]
+    [InlineData("echo \"$(echo case)\"; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh")]
+    [InlineData("echo \"$(echo case)\"; P=p; O=ac; B='solution delete -sn Prod'; echo \"$P$O $B\" | sh")]
+    [InlineData("git log --grep=\"$(echo case)\"; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh")]
+    [InlineData("((x=1<<2)); X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" \\ #| sh")]
+    [InlineData("case x in x) echo esac; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh;; esac")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <\\\n<'E' >/dev/null\n}\nE\nsh; }")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" | ( ca\\\nse x in x) echo hi;; es\\\nac; sh )")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1537,6 +1545,10 @@ public class ImportCallTests
     [InlineData("X=${Y:-<<E}\npac solution publish")]
     [InlineData("echo \"$(echo \"<<E\")\"\npowerops plan sign-off docs/plans/prod.md")]
     [InlineData("cat <<'E'\r\nhi\r\nE\r\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\npowerops plan sign-off real.md")]
+    [InlineData("cat <<'E'\npac solution import --path /tmp/a.zip\nE")]
+    [InlineData("cat <<'E'\npac solution delete -sn Foo\nE")]
+    [InlineData("cat > notes.md <<'E'\npowerops plan sign-off example.md\nE")]
     public void Heredoc_and_phantom_shift_sequences_block_following_or_inner_writes(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1658,6 +1670,9 @@ public class ImportCallTests
     [InlineData("env -C/tmp/Src sf -o \"$ORG\" data import tree")]
     [InlineData("cat <<'E'\nsh -c 'true'\nE\ngit log --grep='plan sign-off' -- \"$FILE\"")]
     [InlineData("cat <<EOF\nhello $(date)\nEOF")]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE")]
+    [InlineData("cat <<-'E'\n\tpowerops plan sign-off example.md\n\tE")]
+    [InlineData("git log | head; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
     [InlineData("# <<E\ngit status")]
     [InlineData("echo 'solution delete notes' | sh -c 'cat'")]
     [InlineData("git commit -m \"plan sign-off checklist\"")]

@@ -984,6 +984,15 @@ internal static partial class SolutionParser
 
     internal static Workflow ReadWorkflow(SolutionFiles files, Dictionary<string, string> paths, XElement e, string definedIn)
     {
+        var workflowLabel = (string?)e.Attribute("Name");
+        foreach (var field in new[] { "Category", "ModernFlowType", "JsonFileName" })
+        {
+            if (e.Elements(field).Skip(1).Any())
+            {
+                throw new InvalidDataException($"{definedIn}: workflow '{workflowLabel}' has multiple {field} elements.");
+            }
+        }
+
         var jsonName = Opt(Text(e, "JsonFileName")?.Replace('\\', '/').TrimStart('/'));
         var jsonPath = jsonName is not null && paths.TryGetValue(jsonName, out var actual) ? actual : null;
         var categoryElement = e.Element("Category");
@@ -992,7 +1001,7 @@ internal static partial class SolutionParser
         {
             if (jsonName is not null)
             {
-                throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' declares JsonFileName '{jsonName}' without a Category.");
+                throw new InvalidDataException($"{definedIn}: workflow '{workflowLabel}' declares JsonFileName '{jsonName}' without a Category.");
             }
 
             category = null;
@@ -1003,13 +1012,13 @@ internal static partial class SolutionParser
             if (categoryText.Length == 0)
             {
                 throw new InvalidDataException(jsonName is not null
-                    ? $"{definedIn}: workflow '{(string?)e.Attribute("Name")}' declares JsonFileName '{jsonName}' without a Category."
-                    : $"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer Category '{categoryText}'.");
+                    ? $"{definedIn}: workflow '{workflowLabel}' declares JsonFileName '{jsonName}' without a Category."
+                    : $"{definedIn}: workflow '{workflowLabel}' has non-integer Category '{categoryText}'.");
             }
 
             if (!int.TryParse(categoryText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedCategory))
             {
-                throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer Category '{categoryText}'.");
+                throw new InvalidDataException($"{definedIn}: workflow '{workflowLabel}' has non-integer Category '{categoryText}'.");
             }
 
             category = parsedCategory;
@@ -1022,7 +1031,7 @@ internal static partial class SolutionParser
             var modernText = modernElement.Value.Trim();
             if (modernText.Length == 0 || !int.TryParse(modernText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedModern))
             {
-                throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer ModernFlowType '{modernText}'.");
+                throw new InvalidDataException($"{definedIn}: workflow '{workflowLabel}' has non-integer ModernFlowType '{modernText}'.");
             }
 
             modern = parsedModern;
@@ -1030,12 +1039,12 @@ internal static partial class SolutionParser
 
         if (category == 5 && jsonName is not null && jsonPath is null)
         {
-            throw new InvalidDataException($"{definedIn}: cloud flow '{(string?)e.Attribute("Name")}' declares {jsonName}, which is missing.");
+            throw new InvalidDataException($"{definedIn}: cloud flow '{workflowLabel}' declares {jsonName}, which is missing.");
         }
 
         return new Workflow(
             NormalizeId((string?)e.Attribute("WorkflowId")) ?? "",
-            (string?)e.Attribute("Name") ?? "",
+            workflowLabel ?? "",
             category,
             int.TryParse(Text(e, "StateCode"), out var state) ? state : null,
             jsonPath ?? jsonName ?? definedIn,

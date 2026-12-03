@@ -198,7 +198,7 @@ public static partial class SolutionDiff
         changes.AddRange(KeyedWithDigests("workflow", old.Workflows, @new.Workflows,
             w => w.Id.Length > 0 ? w.Id : w.Name, w => w.Name, null,
             (a, b) => Join(
-                Differences(("name", a.Name, b.Name), ("category", a.Category?.ToString() ?? "", b.Category?.ToString() ?? ""), ("state", State(a.StateCode), State(b.StateCode))),
+                Differences(("name", a.Name, b.Name), ("category", a.Category?.ToString() ?? "(none)", b.Category?.ToString() ?? "(none)"), ("state", State(a.StateCode), State(b.StateCode))),
                 SameJson(a.ClientData, b.ClientData) ? null : "definition changed"),
             WorkflowDigests,
             (a, b) => a.StateCode != b.StateCode && (a.Category == 5 || b.Category == 5) ? Risk.FlowState : null));

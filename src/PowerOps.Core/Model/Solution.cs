@@ -150,7 +150,7 @@ public sealed record CanvasFormula(string App, string Control, string Property, 
 
 /// <summary>
 /// `PrimaryEntity` is the `PrimaryEntity` text, null when missing, empty or `none` (cloud flows export `none`); a business rule (category 2) acts on that table (M74).
-/// `ModernFlowType` is the `ModernFlowType` integer (0 a Power Automate flow, 1 a Copilot Studio agent flow, 2 a Microsoft 365 Copilot agent flow), null when absent or not an integer (M123).
+/// `ModernFlowType` is the `ModernFlowType` integer (0 a Power Automate flow, 1 a Copilot Studio agent flow, 2 a Microsoft 365 Copilot agent flow), null when absent; non-integer values throw InvalidDataException.
 /// </summary>
 public sealed record Workflow(string Id, string Name, int? Category, int? StateCode, string File, string? ClientData, string? PrimaryEntity = null, int? ModernFlowType = null);
 

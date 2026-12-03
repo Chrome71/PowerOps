@@ -236,6 +236,22 @@ public class XmlUnpackReaderTests
         Assert.Contains("ModernFlowType", e.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("<Category>0</Category><Category>5</Category>", "Category")]
+    [InlineData("<Category>5</Category><Category>0</Category>", "Category")]
+    [InlineData("<Category>5</Category><ModernFlowType>0</ModernFlowType><ModernFlowType>1</ModernFlowType>", "ModernFlowType")]
+    [InlineData("<Category>5</Category><JsonFileName>/Workflows/A.json</JsonFileName><JsonFileName>/Workflows/B.json</JsonFileName>", "JsonFileName")]
+    public void Duplicate_workflow_metadata_elements_throw_InvalidDataException(string elementsXml, string expectedField)
+    {
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Workflows/Dup-EE.json.data.xml", "<Workflow WorkflowId=\"{EE-55}\" Name=\"DupWf\">" + elementsXml + "</Workflow>");
+
+        var e = Assert.Throws<InvalidDataException>(() => Read(t));
+        Assert.Contains("DupWf", e.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedField, e.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Reads_canvas_app_metadata_text()
     {

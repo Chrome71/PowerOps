@@ -1095,6 +1095,14 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(case x in x) echo \" #\";; esac)\" | sh", 2)]
     [InlineData("cat <<EOF\nhello $(date)\nEOF", 0)]
     [InlineData("# <<E\ngit status", 0)]
+    [InlineData("echo \"$(echo case)\"; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh", 2)]
+    [InlineData("((x=1<<2)); X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh; }", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" \\ #| sh", 2)]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\npowerops plan sign-off real.md", 2)]
+    [InlineData("cat <<'E'\npac solution import --path /tmp/a.zip\nE", 2)]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE", 0)]
+    [InlineData("cat <<-'E'\n\tpowerops plan sign-off example.md\n\tE", 0)]
+    [InlineData("git log | head; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"", 0)]
     public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
     {
         var test = SeedTarget();

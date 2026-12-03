@@ -351,4 +351,21 @@ public class ZipReaderTests
         var wf = Assert.Single(ZipReader.Read(absentZip).Workflows);
         Assert.Null(wf.Category);
     }
+
+    [Theory]
+    [InlineData("<Category>0</Category><Category>5</Category>", "Category")]
+    [InlineData("<Category>5</Category><Category>0</Category>", "Category")]
+    [InlineData("<Category>5</Category><ModernFlowType>0</ModernFlowType><ModernFlowType>1</ModernFlowType>", "ModernFlowType")]
+    public void Duplicate_workflow_metadata_elements_in_zip_throw_InvalidDataException(string elementsXml, string expectedField)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                "<Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"DupWf\">" + elementsXml + "<JsonFileName>/Workflows/Http.json</JsonFileName></Workflow></Workflows>")),
+            ("Workflows/Http.json", "{}"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("DupWf", e.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedField, e.Message, StringComparison.Ordinal);
+    }
 }

@@ -556,5 +556,20 @@ public class DlpCommandTests : IDisposable
             Assert.Equal("incomplete", iDoc.RootElement.GetProperty("result").GetString());
             Assert.Contains(iDoc.RootElement.GetProperty("reasons").EnumerateArray().Select(e => e.GetString() ?? ""), r => r.Contains("its Category is absent", StringComparison.Ordinal));
         }
+
+        foreach (var dupCats in new[] { "<Category>0</Category><Category>5</Category>", "<Category>5</Category><Category>0</Category>" })
+        {
+            var dupZip = Path.Combine(_temp, $"dup-cat-{Guid.NewGuid():N}.zip");
+            using (var archive = System.IO.Compression.ZipFile.Open(dupZip, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>DupCat</UniqueName><LocalizedNames><LocalizedName description=\"DupCat\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+                Add(archive, "customizations.xml", $"<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"DupCatWf\">{dupCats}<JsonFileName>/Workflows/Http.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+                Add(archive, "Workflows/Http.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Request"}},"actions":{"Call":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}""");
+            }
+
+            var (dCode, _, dErr) = Run("dlp", dupZip, "--policies", PermittedSnapshot, "--format", "json");
+            Assert.Equal(3, dCode);
+            Assert.Contains("Category", dErr, StringComparison.Ordinal);
+        }
     }
 }

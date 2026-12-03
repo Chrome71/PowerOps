@@ -248,6 +248,9 @@ public static class FlowSimulator
                 || s.IndexOf("@{", start, StringComparison.Ordinal) >= 0;
         }
 
+        private static bool IsSwitchScalar(JsonNode? node) =>
+            node is JsonValue v && (v.GetValueKind() == JsonValueKind.String || ExpressionFunctions.TryLong(v, out _));
+
         private static JsonNode? NormalizeStaticCase(JsonNode? node) =>
             node is JsonValue v && v.TryGetValue(out string? s) && s.StartsWith("@@", StringComparison.Ordinal)
                 ? JsonValue.Create(s[1..])
@@ -292,9 +295,9 @@ public static class FlowSimulator
                         throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has no 'expression'.");
                     }
 
-                    if (action["expression"] is not JsonValue exprVal || exprVal.GetValueKind() is not (JsonValueKind.String or JsonValueKind.Number))
+                    if (!IsSwitchScalar(action["expression"]))
                     {
-                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has 'expression' that is not a string or number.");
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has 'expression' that is not a string or integer.");
                     }
 
                     if (!action.ContainsKey("cases"))
@@ -319,6 +322,11 @@ public static class FlowSimulator
                         if (IsDynamicCaseValue(caseValue))
                         {
                             throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has dynamic Switch case value on '{caseName}'; Switch cases must be static constants.");
+                        }
+
+                        if (!IsSwitchScalar(caseValue))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' with a 'case' value that is not a string or integer.");
                         }
 
                         if (!caseObj.ContainsKey("actions"))
@@ -737,6 +745,11 @@ public static class FlowSimulator
                     return Branch(def, holds ? def["actions"] : (def["else"] as JsonObject)?["actions"]);
                 case "Switch":
                     var subject = Expression.EvaluateValue(def["expression"], this);
+                    if (!IsSwitchScalar(subject))
+                    {
+                        throw new ExpressionException("The expression of Switch must give a string or an integer.");
+                    }
+
                     var chosen = (def["cases"] as JsonObject)?.Select(c => c.Value).OfType<JsonObject>().FirstOrDefault(c => JsonNode.DeepEquals(NormalizeStaticCase(c["case"]), subject)) ?? def["default"] as JsonObject;
                     return Branch(def, chosen?["actions"]);
                 case "Scope":

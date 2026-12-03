@@ -1625,10 +1625,16 @@ public class FlowSimulatorTests
     [InlineData("""{"C":{"type":"If","expression":true,"runAfter":{}}}""", "no 'actions' object")]
     [InlineData("""{"S":{"type":"Switch","expression":"@literal","cases":{"c1":{"case":"@@a","actions":{}},"c2":{"case":"@@a","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
     [InlineData("""{"S":{"type":"Switch","cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "no 'expression'")]
-    [InlineData("""{"S":{"type":"Switch","expression":null,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or number")]
-    [InlineData("""{"S":{"type":"Switch","expression":false,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or number")]
-    [InlineData("""{"S":{"type":"Switch","expression":[],"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or number")]
-    [InlineData("""{"S":{"type":"Switch","expression":{},"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or number")]
+    [InlineData("""{"S":{"type":"Switch","expression":null,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":false,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":[],"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":{},"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1.5,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":null,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":false,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":[],"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":{},"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1.5,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"default":{"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}},"runAfter":{}}}""", "no 'cases' object")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1}},"default":{"actions":{}},"runAfter":{}}}""", "no 'actions' object")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":2,"actions":{}}},"default":{},"runAfter":{}}}""", "no 'actions' object")]
@@ -1692,5 +1698,46 @@ public class FlowSimulatorTests
             {"S":{"type":"Switch","expression":"x","cases":{"Dyn":{"case":"@@{literal}@{1}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}
             """);
         Assert.Equal(FlowRunOutcome.Unsupported, dyn.Outcome);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("false")]
+    [InlineData("[1]")]
+    [InlineData("""{"k":1}""")]
+    [InlineData("1.5")]
+    public void Switch_with_non_scalar_runtime_subject_fails_with_invalid_template(string choiceJson)
+    {
+        var run = Run("""
+            {"S":{"type":"Switch","expression":"@triggerBody()?['choice']","cases":{"Int":{"case":2,"actions":{"CInt":{"type":"Compose","inputs":"two"}}},"Str":{"case":"2","actions":{"CStr":{"type":"Compose","inputs":"s-two"}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":"def"}}},"runAfter":{}}}
+            """, In(trigger: "{\"body\":{\"choice\":" + choiceJson + "}}"));
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Failed", run.Status);
+        Assert.Equal("Failed", St(run, "S"));
+        var err = Assert.IsType<JsonObject>(run.Calls["S"][0].Error);
+        Assert.Equal("InvalidTemplate", (string?)err["code"]);
+        Assert.Contains("Switch must give a string or an integer", (string?)err["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain("CInt", run.Calls.Keys);
+        Assert.DoesNotContain("CStr", run.Calls.Keys);
+        Assert.DoesNotContain("Def", run.Calls.Keys);
+    }
+
+    [Fact]
+    public void Switch_with_whole_number_trigger_subject_and_matching_integer_case_runs_normally()
+    {
+        const string actions = """
+            {"S":{"type":"Switch","expression":"@triggerBody()","cases":{"Two":{"case":2,"actions":{"C":{"type":"Compose","inputs":"matched"}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":"default"}}},"runAfter":{}}}
+            """;
+
+        var intRun = Run(actions, In(trigger: """{"body":2}"""));
+        Assert.Equal(FlowRunOutcome.Finished, intRun.Outcome);
+        Assert.Equal("Succeeded", St(intRun, "C"));
+        Assert.Equal("Skipped", St(intRun, "Def"));
+
+        var strRun = Run(actions, In(trigger: """{"body":"2"}"""));
+        Assert.Equal(FlowRunOutcome.Finished, strRun.Outcome);
+        Assert.Equal("Skipped", St(strRun, "C"));
+        Assert.Equal("Succeeded", St(strRun, "Def"));
     }
 }
