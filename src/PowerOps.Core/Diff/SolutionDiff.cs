@@ -1115,14 +1115,34 @@ public static partial class SolutionDiff
 
         try
         {
-            // DeepEquals ignores property order and whitespace; array order still counts. operationMetadataId is a designer-generated
-            // GUID that can change on a re-save without a real edit, so it is dropped first, but only from an action's or trigger's metadata.
-            return JsonNode.DeepEquals(WithoutOperationMetadataIds(JsonNode.Parse(a)), WithoutOperationMetadataIds(JsonNode.Parse(b)));
+            // Order- and whitespace-insensitive structural equality (preserving int vs float numeric token kind as FlowSimulator does).
+            // operationMetadataId is a designer-generated GUID that can change on a re-save without a real edit, so it is dropped first.
+            return JsonNodesEqual(WithoutOperationMetadataIds(JsonNode.Parse(a)), WithoutOperationMetadataIds(JsonNode.Parse(b)));
         }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {
             return false; // not JSON (or duplicate keys, or a key with a lone surrogate): the raw text differs
         }
+    }
+
+    private static bool JsonNodesEqual(JsonNode? left, JsonNode? right)
+    {
+        if (left is null || right is null)
+        {
+            return left is null && right is null;
+        }
+
+        return (left, right) switch
+        {
+            (JsonObject lo, JsonObject ro) => lo.Count == ro.Count
+                && lo.All(kv => ro.TryGetPropertyValue(kv.Key, out var rv) && JsonNodesEqual(kv.Value, rv)),
+            (JsonArray la, JsonArray ra) => la.Count == ra.Count
+                && la.Zip(ra, JsonNodesEqual).All(eq => eq),
+            (JsonValue lv, JsonValue rv) => lv.GetValueKind() == JsonValueKind.Number && rv.GetValueKind() == JsonValueKind.Number
+                ? Flows.ExpressionFunctions.IsFloat(lv) == Flows.ExpressionFunctions.IsFloat(rv) && JsonNode.DeepEquals(lv, rv)
+                : JsonNode.DeepEquals(lv, rv),
+            _ => false,
+        };
     }
 
     // Only properties.definition's triggers and actions are cleaned; the same holders FlowDefinition.WalkActions walks, to any depth.

@@ -796,4 +796,24 @@ public class DlpEvaluatorTests
         var ex = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [bad] })));
         Assert.StartsWith("sol: Workflows/BadNested.json:", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Conflicting_duplicate_connection_reference_mappings_throw_InvalidDataException()
+    {
+        var flow = CustomFlow(
+            connectionReferences: new() { ["teams"] = new { connection = new { connectionReferenceLogicalName = "demo_ref" }, api = new { name = "shared_teams" } } },
+            triggers: new Dictionary<string, object> { ["m"] = new { type = "Recurrence" } });
+        var s = B.Empty() with
+        {
+            Workflows = [flow],
+            ConnectionReferences =
+            [
+                B.Ref("demo_ref", "/providers/Microsoft.PowerApps/apis/shared_teams"),
+                B.Ref("DEMO_REF", "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"),
+            ],
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy(business: ["shared_teams"])), Loaded(s)));
+        Assert.Contains("demo_ref", ex.Message, StringComparison.Ordinal);
+    }
 }

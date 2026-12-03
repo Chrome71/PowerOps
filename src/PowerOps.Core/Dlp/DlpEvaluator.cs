@@ -158,7 +158,7 @@ public static class DlpEvaluator
 
         CollectFlows(idx, loaded.Path, solDisplay, s, IsCustom, solCandidates, solutionUsed);
         CollectApps(idx, solDisplay, readableApps, IsCustom, solCandidates, solutionUsed);
-        CollectAgentTools(idx, solDisplay, s, IsCustom, solCandidates, solutionUsed);
+        CollectAgentTools(idx, loaded.Path, solDisplay, s, IsCustom, solCandidates, solutionUsed);
         CollectConnectionReferences(idx, solDisplay, s, IsCustom, solCandidates, solutionUsed);
 
         candidates.AddRange(solCandidates);
@@ -205,7 +205,7 @@ public static class DlpEvaluator
                 }
 
                 if (!string.IsNullOrEmpty(r.LogicalName)
-                    && FindSolutionRef(s.ConnectionReferences, r.LogicalName) is { } solRef
+                    && FindSolutionRef(s.ConnectionReferences, r.LogicalName, loadedPath) is { } solRef
                     && InventoryReport.Segment(solRef.ConnectorId) is { } solSeg)
                 {
                     rawSet.Add(solSeg);
@@ -288,6 +288,7 @@ public static class DlpEvaluator
 
     private static void CollectAgentTools(
         int idx,
+        string loadedPath,
         string solDisplay,
         Solution s,
         Func<string, bool> isCustom,
@@ -300,7 +301,7 @@ public static class DlpEvaluator
             {
                 var rawSet = new HashSet<string>(StringComparer.Ordinal);
                 var unreadable = new List<string>();
-                if (FindSolutionRef(s.ConnectionReferences, tool.ConnectionReference!) is { } solRef
+                if (FindSolutionRef(s.ConnectionReferences, tool.ConnectionReference!, loadedPath) is { } solRef
                     && InventoryReport.Segment(solRef.ConnectorId) is { } seg)
                 {
                     rawSet.Add(seg);
@@ -607,8 +608,27 @@ public static class DlpEvaluator
             _ => false,
         };
 
-    private static ConnectionReference? FindSolutionRef(IReadOnlyList<ConnectionReference> refs, string logicalName) =>
-        refs.FirstOrDefault(r => string.Equals(r.LogicalName, logicalName, StringComparison.OrdinalIgnoreCase));
+    private static ConnectionReference? FindSolutionRef(IReadOnlyList<ConnectionReference> refs, string logicalName, string loadedPath)
+    {
+        var matches = refs.Where(r => string.Equals(r.LogicalName, logicalName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count <= 1)
+        {
+            return matches.FirstOrDefault();
+        }
+
+        var distinctConnectors = matches
+            .Select(m => InventoryReport.Segment(m.ConnectorId) ?? m.ConnectorId?.Trim() ?? "")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+        if (distinctConnectors > 1)
+        {
+            throw new InvalidDataException(string.IsNullOrEmpty(loadedPath)
+                ? $"duplicate connectionreference '{logicalName}' with conflicting connector IDs."
+                : $"{loadedPath}: duplicate connectionreference '{logicalName}' with conflicting connector IDs.");
+        }
+
+        return matches[0];
+    }
 
     private static int CompareCandidates(ResourceCandidate a, ResourceCandidate b)
     {

@@ -57,10 +57,17 @@ public static partial class YamlReader
         var comparedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var connectionReferences = new List<ConnectionReference>();
+        var seenConnRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in Matching(solutionFiles, ConnectionReferencePath()))
         {
             comparedPaths.Add(p);
-            connectionReferences.Add(SolutionParser.ReadConnectionReference(Required(root, p, "connectionreference"), p));
+            var cr = SolutionParser.ReadConnectionReference(Required(root, p, "connectionreference"), p);
+            if (cr.LogicalName.Length > 0 && !seenConnRefs.Add(cr.LogicalName))
+            {
+                throw new InvalidDataException($"{p}: duplicate connectionreference '{cr.LogicalName}'.");
+            }
+
+            connectionReferences.Add(cr);
         }
 
         var environmentVariables = new List<EnvironmentVariable>();

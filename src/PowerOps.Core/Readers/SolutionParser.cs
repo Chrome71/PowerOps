@@ -288,6 +288,19 @@ internal static partial class SolutionParser
             }
         }
 
+        var connectionReferences = new List<ConnectionReference>();
+        var seenConnRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in customizations?.Element("connectionreferences")?.Elements("connectionreference") ?? [])
+        {
+            var cr = ReadConnectionReference(e, customizationsPath!);
+            if (cr.LogicalName.Length > 0 && !seenConnRefs.Add(cr.LogicalName))
+            {
+                throw new InvalidDataException($"{cr.File}: duplicate connectionreference '{cr.LogicalName}'.");
+            }
+
+            connectionReferences.Add(cr);
+        }
+
         var managedText = Text(manifest, "Managed");
         return new Solution(
             UniqueName: Text(manifest, "UniqueName") ?? "",
@@ -298,9 +311,7 @@ internal static partial class SolutionParser
                 publisher is null ? "" : Text(publisher, "CustomizationPrefix") ?? ""),
             RootComponents: ReadRootComponents(manifest.Element("RootComponents")),
             MissingDependencies: ReadMissingDependencies(manifest.Element("MissingDependencies")),
-            ConnectionReferences: (customizations?.Element("connectionreferences")?.Elements("connectionreference") ?? [])
-                .Select(e => ReadConnectionReference(e, customizationsPath!))
-                .ToList(),
+            ConnectionReferences: connectionReferences,
             EnvironmentVariables: environmentVariables,
             Workflows: workflows,
             CanvasAppTexts: canvasMeta.Select(m => m.Text).ToList(),
@@ -1012,10 +1023,16 @@ internal static partial class SolutionParser
                 ReadNode(e.Element("Dependent") ?? new XElement("Dependent"))))
             .ToList();
 
-    internal static ConnectionReference ReadConnectionReference(XElement e, string file) => new(
-        (string?)e.Attribute("connectionreferencelogicalname") ?? "",
-        Text(e, "connectorid"),
-        file);
+    internal static ConnectionReference ReadConnectionReference(XElement e, string file)
+    {
+        var logicalName = (string?)e.Attribute("connectionreferencelogicalname") ?? "";
+        if (e.Elements("connectorid").Skip(1).Any())
+        {
+            throw new InvalidDataException($"{file}: connectionreference '{logicalName}' has multiple connectorid elements.");
+        }
+
+        return new(logicalName, Text(e, "connectorid"), file);
+    }
 
     internal static Workflow ReadWorkflow(SolutionFiles files, Dictionary<string, string> paths, XElement e, string definedIn)
     {

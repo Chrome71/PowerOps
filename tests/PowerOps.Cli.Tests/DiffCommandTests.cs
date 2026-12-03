@@ -446,4 +446,39 @@ public class DiffCommandTests : IDisposable
         Assert.Equal("modernFlowType: (none) \u2192 0", wfChange.GetProperty("detail").GetString());
         Assert.NotEqual(wfChange.GetProperty("beforeDigest").GetString(), wfChange.GetProperty("afterDigest").GetString());
     }
+
+    [Fact]
+    public void Workflow_int_vs_float_literal_changes_diff_with_exit_1()
+    {
+        string MakeNumSol(string val)
+        {
+            var dir = Path.Combine(_temp, $"num-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Path.Combine(dir, "Other"));
+            Directory.CreateDirectory(Path.Combine(dir, "Workflows"));
+            File.WriteAllText(Path.Combine(dir, "Other", "Solution.xml"), """
+                <ImportExportXml><SolutionManifest>
+                  <UniqueName>NumDiff</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+                  <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher>
+                </SolutionManifest></ImportExportXml>
+                """);
+            File.WriteAllText(Path.Combine(dir, "Other", "Customizations.xml"),
+                "<ImportExportXml><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"F\"><Category>5</Category><JsonFileName>/Workflows/F.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            File.WriteAllText(Path.Combine(dir, "Workflows", "F.json"),
+                """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":__VAL__}}}}}""".Replace("__VAL__", val, StringComparison.Ordinal));
+            return dir;
+        }
+
+        var dInt = MakeNumSol("2");
+        var dFloat = MakeNumSol("2.0");
+        var dFloat2 = MakeNumSol("2.00");
+
+        var (c1, o1, _) = Run("diff", dInt, dFloat, "--format", "json");
+        Assert.Equal(1, c1);
+        using var j1 = System.Text.Json.JsonDocument.Parse(o1);
+        var ch = Assert.Single(j1.RootElement.GetProperty("changes").EnumerateArray());
+        Assert.Equal("definition changed", ch.GetProperty("detail").GetString());
+        Assert.NotEqual(ch.GetProperty("beforeDigest").GetString(), ch.GetProperty("afterDigest").GetString());
+
+        Assert.Equal(0, Run("diff", dFloat, dFloat2, "--format", "json").Code);
+    }
 }

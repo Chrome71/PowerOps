@@ -393,4 +393,34 @@ public class ZipReaderTests
         var e3 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupRoot));
         Assert.Contains("multiple RootComponents elements", e3.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("<UniqueName>A</UniqueName><UniqueName>B</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple UniqueName elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Version>2.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple Version elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Managed>1</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple Managed elements")]
+    public void Duplicate_manifest_scalar_elements_throw_InvalidDataException(string body, string expectedText)
+    {
+        using var t = Zip(out var zip, ("solution.xml", $"<ImportExportXml version=\"9.2.0.0\"><SolutionManifest>{body}<RootComponents/><MissingDependencies/></SolutionManifest></ImportExportXml>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(
+        "<connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid></connectionreference>"
+        + "<connectionreference connectionreferencelogicalname=\"DEMO_REF\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>",
+        "duplicate connectionreference 'DEMO_REF'")]
+    [InlineData(
+        "<connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>",
+        "multiple connectorid elements")]
+    public void Duplicate_connection_references_or_connector_ids_throw_InvalidDataException(string connRefsXml, string expectedText)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", $"<ImportExportXml><connectionreferences>{connRefsXml}</connectionreferences></ImportExportXml>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
+    }
 }

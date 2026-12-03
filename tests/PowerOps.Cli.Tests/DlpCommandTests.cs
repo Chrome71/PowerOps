@@ -610,5 +610,57 @@ public class DlpCommandTests : IDisposable
         var (eCode, _, eErr) = Run("dlp", badElseZip, "--policies", PermittedSnapshot, "--format", "json");
         Assert.Equal(3, eCode);
         Assert.Contains("actions", eErr, StringComparison.Ordinal);
+
+        var splitPolicy = Path.Combine(_temp, $"split-policy-{Guid.NewGuid():N}.json");
+        File.WriteAllText(splitPolicy, """
+            {
+              "schemaVersion": 1,
+              "capturedAt": "2026-12-01T12:00:00Z",
+              "source": "Synthetic",
+              "environment": { "id": "00000000-0000-0000-0000-000000000001", "name": "Test" },
+              "enumeration": "complete",
+              "advancedConnectorPolicies": "none",
+              "policies": [{
+                "name": "Split",
+                "scope": "all-environments",
+                "environments": [],
+                "defaultGroup": "non-business",
+                "business": ["shared_teams"],
+                "nonBusiness": [],
+                "blocked": [],
+                "unsupported": []
+              }]
+            }
+            """);
+        const string teamsFirst = "<connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid></connectionreference><connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>";
+        const string spFirst = "<connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference><connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid></connectionreference>";
+        foreach (var refsXml in new[] { teamsFirst, spFirst })
+        {
+            var dupRefZip = Path.Combine(_temp, $"dup-connref-{Guid.NewGuid():N}.zip");
+            using (var archive = System.IO.Compression.ZipFile.Open(dupRefZip, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>DupRef</UniqueName><LocalizedNames><LocalizedName description=\"DupRef\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+                Add(archive, "customizations.xml", $"<ImportExportXml><Entities/><Roles/><connectionreferences>{refsXml}</connectionreferences><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"W\"><Category>5</Category><JsonFileName>/Workflows/W.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+                Add(archive, "Workflows/W.json", """{"properties":{"connectionReferences":{"shared_teams":{"connection":{"connectionReferenceLogicalName":"demo_ref"},"api":{"name":"shared_teams"}}},"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"C":{"type":"Compose","inputs":1}}}}}""");
+            }
+
+            var (crCode, _, crErr) = Run("dlp", dupRefZip, "--policies", splitPolicy, "--format", "json");
+            Assert.Equal(3, crCode);
+            Assert.Contains("demo_ref", crErr, StringComparison.Ordinal);
+        }
+
+        // Single-mapping controls hold deterministic Business=permitted vs NonBusiness+Business=prohibited.
+        foreach (var (connId, expCode) in new[] { ("shared_teams", 0), ("shared_sharepointonline", 1) })
+        {
+            var ctrlZip = Path.Combine(_temp, $"ctrl-connref-{Guid.NewGuid():N}.zip");
+            using (var archive = System.IO.Compression.ZipFile.Open(ctrlZip, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>CtrlRef</UniqueName><LocalizedNames><LocalizedName description=\"CtrlRef\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+                Add(archive, "customizations.xml", $"<ImportExportXml><Entities/><Roles/><connectionreferences><connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/{connId}</connectorid></connectionreference></connectionreferences><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"W\"><Category>5</Category><JsonFileName>/Workflows/W.json</JsonFileName><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+                Add(archive, "Workflows/W.json", """{"properties":{"connectionReferences":{"shared_teams":{"connection":{"connectionReferenceLogicalName":"demo_ref"},"api":{"name":"shared_teams"}}},"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"C":{"type":"Compose","inputs":1}}}}}""");
+            }
+
+            Assert.Equal(expCode, Run("dlp", ctrlZip, "--policies", splitPolicy, "--format", "json").Code);
+        }
     }
 }

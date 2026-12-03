@@ -187,6 +187,9 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"(?<![A-Za-z0-9_.-])env\s+-[A-Za-z0-9]*S(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EnvSplitInSubst();
 
+    [GeneratedRegex(@"\b(?:BASH_ENV|ENV)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex StartupEnvVar();
+
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
     private static string Normalize(string text) => Decode(Decode(Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "")));
@@ -1086,7 +1089,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     }
 
                     break;
-                case '#' when i == 0 || command[i - 1] is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(':
+                case '#' when i == 0 || command[i - 1] == '\n' || (command[i - 1] is ' ' or '\t' or ';' or '|' or '&' or '(' && IsUnescapedBefore(command, i - 2)):
                     var nl = command.IndexOf('\n', i + 1);
                     i = nl >= 0 && nl < end ? nl - 1 : end;
                     break;
@@ -1614,11 +1617,46 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private static bool Blank(string text) => string.IsNullOrWhiteSpace(text.Replace("\\\n", "", StringComparison.Ordinal));
 
+    private static bool IsUnescapedBefore(string s, int index)
+    {
+        var backslashes = 0;
+        for (var j = index; j >= 0 && s[j] == '\\'; j--)
+        {
+            backslashes++;
+        }
+
+        return (backslashes & 1) == 0;
+    }
+
+    private static string UnescapeBacktick(string raw)
+    {
+        if (!raw.Contains('\\', StringComparison.Ordinal))
+        {
+            return raw;
+        }
+
+        var sb = new System.Text.StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '\\' && i + 1 < raw.Length && raw[i + 1] is '$' or '`' or '\\' or '"')
+            {
+                sb.Append(raw[++i]);
+            }
+            else
+            {
+                sb.Append(raw[i]);
+            }
+        }
+
+        return sb.ToString();
+    }
+
     private static bool IsLiteralNoOpEval(string command, Segment segment, int evalIndex)
     {
         var words = segment.Words;
         if (evalIndex != 0
             || evalIndex + 2 >= words.Length
+            || StartupEnvVar().IsMatch(command)
             || Previous(command, segment.Start) == ')'
             || Next(command, segment.End) == '('
             || !words[0].Literal)
@@ -1667,7 +1705,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
     }
 
-    private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w)
+    private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w, int depth = 0)
     {
         if (w.Literal || (!w.Raw.Contains("$(", StringComparison.Ordinal) && !w.Raw.Contains('`')))
         {
@@ -1676,25 +1714,62 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
         foreach (var sub in QuotedSubstitutionSpans(w.Raw))
         {
-            var normSub = Normalize(sub);
-            if (!EvalWrapperWord().IsMatch(normSub) && !EnvSplitInSubst().IsMatch(normSub))
+            string inner;
+            if (sub.StartsWith("$(", StringComparison.Ordinal) && sub.EndsWith(')'))
             {
+                inner = sub[2..^1];
+            }
+            else if (sub.Length >= 2 && sub[0] == '`' && sub[^1] == '`')
+            {
+                inner = UnescapeBacktick(sub[1..^1]);
+            }
+            else
+            {
+                var normSub = Normalize(sub);
+                if (EvalWrapperWord().IsMatch(normSub) || EnvSplitInSubst().IsMatch(normSub))
+                {
+                    return true;
+                }
+
                 continue;
             }
 
-            var hasInnerDollar = sub.StartsWith("$(", StringComparison.Ordinal) && sub.IndexOf('$', 2) >= 0;
-            var hasPipeOrRedir = sub.Contains('|') || sub.Contains('<');
-            var backtickDynamic = sub[0] == '`'
-                && (sub.Contains('$') || hasPipeOrRedir || (sub.Length > 2 && sub.IndexOf('`', 1, sub.Length - 2) >= 0));
-            if (hasInnerDollar
-                || backtickDynamic
-                || hasPipeOrRedir
-                || EvalOrStdinFlag().IsMatch(normSub)
-                || EnvSplitInSubst().IsMatch(normSub)
-                || HasInputRedirect(segment.Words, 0)
-                || HasOpenPipeFeeding(command, segment.Start))
+            if (depth >= 8)
             {
                 return true;
+            }
+
+            var innerSegments = Tokenize(inner, out var innerUnclosed);
+            if (innerUnclosed)
+            {
+                return true;
+            }
+
+            foreach (var innerSeg in innerSegments)
+            {
+                if (RunsEvalWrapper(innerSeg, out var innerEvalIdx))
+                {
+                    var innerWrapper = BaseName(innerSeg.Words[innerEvalIdx].Raw);
+                    var innerRaw = inner[innerSeg.Start..innerSeg.End];
+                    if (innerWrapper is "eval" or "env"
+                        || EvalWrapperReadsDynamicScript(innerSeg, innerEvalIdx)
+                        || EvalOrStdinFlag().IsMatch(Normalize(innerRaw))
+                        || HasInputRedirect(innerSeg.Words, innerEvalIdx)
+                        || HasOpenPipeFeeding(inner, innerSeg.Start, skipCrudeHeuristic: IsLiteralNoOpEval(inner, innerSeg, innerEvalIdx))
+                        || HasInputRedirect(segment.Words, 0)
+                        || HasOpenPipeFeeding(command, segment.Start))
+                    {
+                        return true;
+                    }
+                }
+
+                foreach (var iw in innerSeg.Words)
+                {
+                    if (WordRunsQuotedEvalWrapper(inner, innerSeg, iw, depth + 1))
+                    {
+                        return true;
+                    }
+                }
             }
         }
 

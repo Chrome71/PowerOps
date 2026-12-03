@@ -59,11 +59,17 @@ internal static class YamlXml
 
     private static void Mapping(Parser parser, XElement element, int depth, Action<int> count, bool attributes)
     {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var ev = Next(parser); ev is not MappingEnd; ev = Next(parser))
         {
             if (ev is not Scalar key)
             {
                 throw new YamlShapeException("YAML keys must be plain text.");
+            }
+
+            if (!seen.Add(key.Value))
+            {
+                throw new InvalidDataException($"duplicate YAML key '{key.Value}'.");
             }
 
             var value = Next(parser);

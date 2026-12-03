@@ -623,4 +623,55 @@ public class YamlReaderTests
         Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
         Assert.Contains("duplicate WorkflowId", ex.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("Demo", "Changed")]
+    [InlineData("Changed", "Demo")]
+    public void Duplicate_yaml_mapping_keys_throw_InvalidDataException(string first, string second)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /publishers/demopub\n")
+            .Write("solutions/Demo/solution.yml", $"""
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: {first}
+                    UniqueName: {second}
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate YAML key 'UniqueName'", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_connection_reference_logical_name_across_yaml_files_throws_InvalidDataException()
+    {
+        using var t = Layout(components: false)
+            .Write("solutions/Demo/solutioncomponents.yml", """
+                SolutionComponents:
+                  Component:
+                  - '@path': /publishers/demopub
+                  - '@path': /connectionreferences/a/connectionreference.yml
+                  - '@path': /connectionreferences/b/connectionreference.yml
+                """)
+            .Write("connectionreferences/a/connectionreference.yml", """
+                connectionreference:
+                  '@connectionreferencelogicalname': demo_shared
+                  connectorid: /providers/Microsoft.PowerApps/apis/shared_teams
+                """)
+            .Write("connectionreferences/b/connectionreference.yml", """
+                connectionreference:
+                  '@connectionreferencelogicalname': DEMO_SHARED
+                  connectorid: /providers/Microsoft.PowerApps/apis/shared_sharepointonline
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate connectionreference 'DEMO_SHARED'", ex.Message, StringComparison.Ordinal);
+    }
 }

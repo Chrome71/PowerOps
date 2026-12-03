@@ -1236,7 +1236,7 @@ public class SolutionDiffTests
         var screenRel = Directory.EnumerateFiles(yamlCopy.Path, "*.pa.yaml", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(yamlCopy.Path, f).Replace('\\', '/'))
             .First(p => !p.EndsWith("_EditorState.pa.yaml", StringComparison.OrdinalIgnoreCase));
-        yamlCopy.Write(screenRel, File.ReadAllText(Path.Combine(yamlCopy.Path, screenRel)).Replace("Label", "UpdatedLabel", StringComparison.Ordinal) + "\nScreens:\n  Changed: true\n");
+        yamlCopy.Write(screenRel, File.ReadAllText(Path.Combine(yamlCopy.Path, screenRel)).Replace("Label", "UpdatedLabel", StringComparison.Ordinal) + "\n  Screen2:\n    Properties:\n      Fill: =Color.White\n");
         var screenDiff = SolutionDiff.Compare(seedV1, SolutionLoader.Load(Path.Combine(yamlCopy.Path, "solutions", "PowerOpsSeed", "solution.yml"), new LoadContext { IncludeStructure = true }));
         var screenChange = Assert.Single(screenDiff.Changes);
         Assert.Equal((ChangeKind.Changed, "canvasApp", "pops_workitems_2af60", "definition changed"), (screenChange.Kind, screenChange.Component, screenChange.Key, screenChange.Detail));
@@ -1366,5 +1366,29 @@ public class SolutionDiffTests
         var changeAbsent = Assert.Single(absentDiff.Changes);
         Assert.Equal("modernFlowType: (none) \u2192 0", changeAbsent.Detail);
         Assert.NotEqual(changeAbsent.BeforeDigest, changeAbsent.AfterDigest);
+    }
+
+    [Fact]
+    public void Workflow_json_numeric_int_vs_float_difference_is_detected_while_float_precision_eq_and_formatting_normalize()
+    {
+        var intFlow = new Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json",
+            """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":2,"metadata":{"operationMetadataId":"aaa"}}}}}}""");
+        var floatFlow = intFlow with
+        {
+            ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":2.0,"metadata":{"operationMetadataId":"bbb"}}}}}}""",
+        };
+        var floatPrecFlow = intFlow with
+        {
+            ClientData = """{"properties":{"definition":{"actions":{"N":{"metadata":{"operationMetadataId":"ccc"},"inputs":2.00,"type":"Compose"}},"triggers":{}}}}""",
+        };
+
+        var diffIntFloat = SolutionDiff.Compare(B.Empty() with { Workflows = [intFlow] }, B.Empty() with { Workflows = [floatFlow] });
+        var change = Assert.Single(diffIntFloat.Changes);
+        Assert.Equal("definition changed", change.Detail);
+        Assert.NotEqual(change.BeforeDigest, change.AfterDigest);
+
+        var diffSameFloat = SolutionDiff.Compare(B.Empty() with { Workflows = [floatFlow] }, B.Empty() with { Workflows = [floatPrecFlow] });
+        Assert.True(diffSameFloat.Complete);
+        Assert.Empty(diffSameFloat.Changes);
     }
 }
