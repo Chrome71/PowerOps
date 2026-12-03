@@ -357,8 +357,11 @@ public static partial class InventoryReport
             return Segment(apiId);
         }
 
+        var target = Segment(connectionName);
         unresolved = string.IsNullOrEmpty(connectionName)
-            || !flow.ConnectionReferences.Any(r => string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase) && Segment(r.ApiName) is not null);
+            || !flow.ConnectionReferences.Any(r => Segment(r.ApiName) is { } api
+                && (string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase)
+                    || (target is not null && string.Equals(api, target, StringComparison.OrdinalIgnoreCase))));
         return null;
     }
 

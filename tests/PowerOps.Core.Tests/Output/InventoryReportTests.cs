@@ -849,6 +849,7 @@ public class InventoryReportTests
             Workflows =
             [
                 Flow("Backed", new() { ["Predict"] = Group("shared_commondataserviceforapps") }, refs: [("shared_commondataserviceforapps", "demo_dv", "shared_commondataserviceforapps")]),
+                Flow("BackedByApi", new() { ["Predict"] = Group("shared_commondataserviceforapps") }, refs: [("demo_dv_key", "demo_dv", "shared_commondataserviceforapps")]),
                 Flow("Unbacked", new() { ["Predict"] = Group("missing") }),
             ],
         });
