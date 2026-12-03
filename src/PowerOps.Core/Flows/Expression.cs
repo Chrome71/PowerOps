@@ -79,7 +79,7 @@ public static class Expression
         {
             case JsonObject obj:
                 var copy = new JsonObject();
-                foreach (var (key, item) in obj)
+                foreach (var (key, item) in CanonicalProperties(obj))
                 {
                     copy[key] = EvaluateValue(item, context);
                 }
@@ -124,7 +124,7 @@ public static class Expression
     {
         JsonArray arr => new JsonArray(arr.Select(item => EvaluateArgument(item, context)).ToArray()),
         JsonObject { Count: 1 } call when IsOperatorCall(call.Single().Key, call.Single().Value) => EvaluateCondition(call, context),
-        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, EvaluateArgument(p.Value, context)))),
+        JsonObject obj => new JsonObject(CanonicalProperties(obj).Select(p => KeyValuePair.Create(p.Key, EvaluateArgument(p.Value, context)))),
         _ => EvaluateCondition(argument, context),
     };
 

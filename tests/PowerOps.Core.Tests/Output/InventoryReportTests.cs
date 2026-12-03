@@ -952,16 +952,20 @@ public class InventoryReportTests
     [InlineData("Recurrence", null, "k", null, false)]
     [InlineData(null, null, "k", null, false)]
     [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/shared_Teams", null, "shared_teams", false)]
-    [InlineData("Compose", "/providers/Microsoft.PowerApps/apis/shared_teams", null, "shared_teams", false)]
+    [InlineData("CustomApiStep", "/providers/Microsoft.PowerApps/apis/shared_teams", null, "shared_teams", false)]
+    [InlineData("Compose", "/providers/Microsoft.PowerApps/apis/shared_teams", null, null, false)]
+    [InlineData("InitializeVariable", "/providers/Microsoft.PowerApps/apis/shared_teams", null, null, false)]
     [InlineData("openapiconnection", null, "K", "shared_sql", false)]
     [InlineData("ApiConnection", null, "shared_sql", "shared_sql", false)]
     [InlineData("ApiConnection", null, "nope", null, true)]
     [InlineData("OpenApiConnectionWebhook", null, null, null, true)]
     [InlineData("OpenApiConnection", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "k", "shared_sql", false)]
-    [InlineData("Compose", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "nope", null, true)]
+    [InlineData("CustomApiStep", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "nope", null, true)]
+    [InlineData("Compose", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "nope", null, false)]
     [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/", "k", "shared_sql", false)]
     [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/", null, null, true)]
-    [InlineData("Compose", "/providers/Microsoft.PowerApps/apis/", "nope", null, true)]
+    [InlineData("CustomApiStep", "/providers/Microsoft.PowerApps/apis/", "nope", null, true)]
+    [InlineData("Compose", "/providers/Microsoft.PowerApps/apis/", "nope", null, false)]
     public void HostConnector_reads_apis_paths_and_backs_connector_steps_by_their_reference(string? type, string? apiId, string? connectionName, string? expected, bool unresolved)
     {
         var flow = FlowDefinition.Parse("""{"properties":{"connectionReferences":{"k":{"api":{"name":"shared_sql"}}},"definition":{}}}""");
@@ -1232,5 +1236,46 @@ public class InventoryReportTests
         var absentCategory = One(s with { Workflows = [new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "NoCat", null, 1, "Other/Customizations.xml", null, ModernFlowType: 1)] });
         Assert.Contains(absentCategory.NotRead, n => n.Contains("its Category is absent", StringComparison.Ordinal));
         Assert.Empty(absentCategory.LicenceDrivers);
+    }
+
+    [Theory]
+    [InlineData("c2c2c2c2-2222-4333-8444-955566677788")]
+    [InlineData("{C2C2C2C2-2222-4333-8444-955566677788}")]
+    public void Child_flow_requires_category5_local_cloud_flow_while_classic_and_external_stay_null(string callRef)
+    {
+        const string canonicalId = "c2c2c2c2-2222-4333-8444-955566677788";
+        var parent = Flow("Parent", new() { ["Call"] = new { type = "Workflow", inputs = new { host = new { workflowReferenceName = callRef } } } });
+
+        var localCloud = One(B.Empty() with { Workflows = [parent, new Workflow(canonicalId, "CloudChild", 5, 1, "Workflows/child.json", null)] });
+        Assert.Equal([new InventoryChildFlow("Parent", "CloudChild")], localCloud.ChildFlows);
+
+        var localClassic = One(B.Empty() with { Workflows = [parent, new Workflow(canonicalId, "ClassicChild", 0, 1, "Workflows/classic.xaml", null)] });
+        Assert.Equal([new InventoryChildFlow("Parent", null)], localClassic.ChildFlows);
+
+        var externalDep = One(B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("29", null, canonicalId)] });
+        Assert.Equal([new InventoryChildFlow("Parent", null)], externalDep.ChildFlows);
+    }
+
+    [Fact]
+    public void Data_only_builtin_payload_host_apiId_does_not_report_connector_or_aiBuilder()
+    {
+        var flow = Flow("PayloadTest", new()
+        {
+            ["DataverseStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps" } } },
+            ["SpoofCompose"] = new { type = "Compose", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_sql", operationId = "aibuilderpredict_test" } } },
+            ["SpoofVar"] = new { type = "InitializeVariable", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_teams" } } },
+        });
+
+        var report = One(B.Empty() with { Workflows = [flow] });
+        Assert.Equal(["shared_commondataserviceforapps"], report.Connectors.Select(c => c.Id));
+        Assert.DoesNotContain(report.LicenceDrivers, d => d.Id == "ai-builder");
+
+        var realSql = Flow("RealSql", new()
+        {
+            ["DataverseStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps" } } },
+            ["SqlStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_sql" } } },
+        });
+        var realReport = One(B.Empty() with { Workflows = [realSql] });
+        Assert.Equal(["shared_commondataserviceforapps", "shared_sql"], realReport.Connectors.Select(c => c.Id).Order(StringComparer.Ordinal));
     }
 }

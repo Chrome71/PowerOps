@@ -1832,4 +1832,51 @@ public class FlowSimulatorTests
         Assert.Equal(ab, ba);
         Assert.Contains("'A'", ab, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Reordering_compose_input_keys_evaluates_in_canonical_order_and_produces_same_caught_error()
+    {
+        const string template = """
+            {
+              "Try":{"type":"Scope","actions":{
+                "C":{"type":"Compose","inputs":__INPUTS__,"runAfter":{}},
+                "IfCond":{"type":"If","expression":{"equals":[{"a":"@1","b":"@2"},{"b":"@2","a":"@1"}]},"actions":{"Ok":{"type":"Compose","inputs":true,"runAfter":{}}},"runAfter":{"C":["Succeeded"]}}
+              },"runAfter":{}},
+              "Out":{"type":"Compose","inputs":"@result('Try')[0]['error']['message']","runAfter":{"Try":["Succeeded","Failed"]}}
+            }
+            """;
+        var abActions = template.Replace("__INPUTS__", """{"a":"@int('bad')","b":"@substring('x',3,1)"}""", StringComparison.Ordinal);
+        var baActions = template.Replace("__INPUTS__", """{"b":"@substring('x',3,1)","a":"@int('bad')"}""", StringComparison.Ordinal);
+
+        var runAb = Run(abActions);
+        var runBa = Run(baActions);
+        Assert.Equal(FlowRunOutcome.Finished, runAb.Outcome);
+        Assert.Equal(FlowRunOutcome.Finished, runBa.Outcome);
+        var msgAb = runAb.Calls["Out"].Single().Outputs!.GetValue<string>();
+        var msgBa = runBa.Calls["Out"].Single().Outputs!.GetValue<string>();
+        Assert.Equal(msgAb, msgBa);
+        Assert.Contains("int", msgAb, StringComparison.OrdinalIgnoreCase);
+
+        static string Wrap(string actions) => "{\"properties\":{\"definition\":{\"triggers\":{},\"actions\":" + actions + "}}}";
+        var left = new PowerOps.Core.Model.Solution("Demo", "1.0.0.0", false, new PowerOps.Core.Model.Publisher("pub", "demo"), [], [], [], [],
+            [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(abActions))], []);
+        var right = left with
+        {
+            Workflows = [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(baActions))],
+        };
+        var diff = PowerOps.Core.Diff.SolutionDiff.Compare(left, right);
+        Assert.True(diff.Complete);
+        Assert.Empty(diff.Changes);
+    }
+
+    [Fact]
+    public void Invalid_runAfter_predecessors_report_in_ordinal_order()
+    {
+        var runXy = Run("""{"C":{"type":"Compose","inputs":1,"runAfter":{"X":["Succeeded"],"Y":["Succeeded"]}}}""");
+        var runYx = Run("""{"C":{"type":"Compose","inputs":1,"runAfter":{"Y":["Succeeded"],"X":["Succeeded"]}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, runXy.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, runYx.Outcome);
+        Assert.Equal(runXy.Message, runYx.Message);
+        Assert.Contains("'X'", runXy.Message, StringComparison.Ordinal);
+    }
 }

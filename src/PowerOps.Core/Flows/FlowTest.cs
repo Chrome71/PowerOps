@@ -368,14 +368,19 @@ public static class FlowTestRunner
 
         var actions = new HashSet<string>();
         ActionNames(definition, actions);
+        var results = new List<FlowAssertionResult>(test.Assertions.Count);
         try
         {
-            var results = test.Assertions.Select((a, i) => Check(i, a, run, actions)).ToList();
+            for (var i = 0; i < test.Assertions.Count; i++)
+            {
+                results.Add(Check(i, test.Assertions[i], run, actions));
+            }
+
             return new FlowTestResult(file, workflow.Name, solution.UniqueName, results.All(r => r.Passed) ? FlowTestOutcome.Passed : FlowTestOutcome.Failed, run.Status, null, results);
         }
         catch (UnsupportedException e)
         {
-            return new FlowTestResult(file, workflow.Name, solution.UniqueName, FlowTestOutcome.Unsupported, run.Status, e.Message, []);
+            return new FlowTestResult(file, workflow.Name, solution.UniqueName, FlowTestOutcome.Unsupported, run.Status, e.Message, results);
         }
     }
 

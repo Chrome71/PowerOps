@@ -878,4 +878,30 @@ public class FlowTestTests
         Assert.Equal(FlowTestOutcome.Failed, result.Outcome);
         Assert.Equal("action 'A' is not in the flow", Assert.Single(result.Assertions).Message);
     }
+
+    [Fact]
+    public void Unsupported_assertion_after_failed_assertion_preserves_prior_assertion_results()
+    {
+        var flow = Flow("F", """{"Ok":{"type":"Compose","inputs":42,"runAfter":{}},"Huge":{"type":"Compose","inputs":"@json('1e__9__')","runAfter":{}}}""".Replace("__9__", new string('9', 10_001), StringComparison.Ordinal));
+        var result = RunOne(Test(assertions: """[{"kind":"outputs","action":"Ok","equals":99},{"kind":"outputs","action":"Huge","equals":1.0}]"""), flow);
+
+        Assert.Equal(FlowTestOutcome.Unsupported, result.Outcome);
+        Assert.Equal("Succeeded", result.RunStatus);
+        Assert.NotNull(result.Message);
+        var prior = Assert.Single(result.Assertions);
+        Assert.Equal(0, prior.Index);
+        Assert.False(prior.Passed);
+
+        var json = new StringWriter();
+        var text = new StringWriter();
+        var markdown = new StringWriter();
+        TestReport.WriteJson([result], json);
+        TestReport.WriteText([result], text);
+        TestReport.WriteMarkdown([result], markdown);
+
+        Assert.Contains("\"runStatus\": \"Succeeded\"", json.ToString(), StringComparison.Ordinal);
+        Assert.Contains("\"index\": 0", json.ToString(), StringComparison.Ordinal);
+        Assert.Contains("assertion 0,", text.ToString(), StringComparison.Ordinal);
+        Assert.Contains("assertion 0,", markdown.ToString(), StringComparison.Ordinal);
+    }
 }

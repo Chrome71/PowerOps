@@ -15,13 +15,13 @@ public sealed class PO004UndefinedChildFlow : IRule
 
     public IEnumerable<Finding> Evaluate(Solution solution)
     {
-        var ids = solution.Workflows.Select(w => FlowDefinition.NormalizeChildId(w.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var cloudFlows = RuleHelpers.LocalCloudFlowsById(solution);
         foreach (var (w, flow) in RuleHelpers.CloudFlows(solution))
         {
             foreach (var child in flow.ChildFlowIds)
             {
                 var id = FlowDefinition.NormalizeChildId(child);
-                if (!ids.Contains(id) && !RuleHelpers.IsDeclared(solution, id))
+                if (!cloudFlows.ContainsKey(id) && !RuleHelpers.IsDeclaredOfType(solution, "29", id))
                 {
                     yield return new Finding(Id, Severity, $"Child flow '{id}' is not in the solution or its dependencies.", w.File, id);
                 }

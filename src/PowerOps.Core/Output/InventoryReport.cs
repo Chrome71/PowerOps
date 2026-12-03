@@ -270,6 +270,7 @@ public static partial class InventoryReport
             notRead.Add($"workflow '{label}' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported");
         }
 
+        var cloudFlowsById = RuleHelpers.LocalCloudFlowsById(s);
         foreach (var (w, f) in flows)
         {
             // Data row 3: 0 or null is a Power Automate flow, 1 an agent flow (no Power Automate licence, no desktop flow); any other value fires nothing.
@@ -295,7 +296,7 @@ public static partial class InventoryReport
                     }
                 }
 
-                if (known && a.OperationId?.StartsWith("aibuilderpredict_", StringComparison.OrdinalIgnoreCase) == true)
+                if (known && !IsNonConnectorBuiltIn(a.Type) && a.OperationId?.StartsWith("aibuilderpredict_", StringComparison.OrdinalIgnoreCase) == true)
                 {
                     aiBuilder.Add($"flow '{N(w.Name)}' action '{N(a.Name)}'");
                 }
@@ -327,7 +328,7 @@ public static partial class InventoryReport
             foreach (var child in f.ChildFlowIds)
             {
                 var id = FlowDefinition.NormalizeChildId(child);
-                var called = s.Workflows.FirstOrDefault(x => string.Equals(FlowDefinition.NormalizeChildId(x.Id), id, StringComparison.OrdinalIgnoreCase));
+                var called = cloudFlowsById.TryGetValue(id, out var target) ? target : null;
                 children.Add(new InventoryChildFlow(N(w.Name), called is null ? null : N(called.Name)));
             }
         }
@@ -369,12 +370,23 @@ public static partial class InventoryReport
         "OpenApiConnection", "OpenApiConnectionWebhook", "ApiConnection", "ApiConnectionWebhook", "OpenApiConnectionNotification",
     };
 
+    private static readonly HashSet<string> NonConnectorBuiltInTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Compose", "InitializeVariable", "SetVariable", "IncrementVariable", "DecrementVariable",
+        "AppendToArrayVariable", "AppendToStringVariable", "ParseJson", "Select", "Query", "Join",
+        "Table", "Response", "Terminate",
+    };
+
+    /// <summary>True when <paramref name="type"/> is a built-in data/control action whose inputs payload cannot name a real connector host.</summary>
+    internal static bool IsNonConnectorBuiltIn(string? type) => type is not null && NonConnectorBuiltInTypes.Contains(type);
+
     /// <summary>
     /// The connector an action's or trigger's <c>inputs.host</c> names: the lower-case last segment of an <paramref name="apiId"/> under <c>/apis/</c>.
     /// Another path, such as the built-in operation group <c>providers/Microsoft.ProcessSimple/operationGroups/aibuilder</c>, an <c>/apis/</c> path with an empty last segment,
     /// and a connector step of <paramref name="type"/> with no apiId, name it by <paramref name="connectionName"/>, a key of the flow's connection references (they name the connector):
     /// the connector of the matching reference, else null with <paramref name="unresolved"/> true, rather than reading the path's last segment as a custom connector.
-    /// Null, and not unresolved, for any other step with no apiId (Recurrence, Compose, Scope ...).
+    /// Null, and not unresolved, for data-only built-in action types (<see cref="NonConnectorBuiltInTypes"/>) even if their payload holds <c>host.apiId</c>, and for any other step with no apiId (Recurrence, Scope ...),
+    /// while unlisted step types carrying <c>host.apiId</c> still fail safe.
     /// </summary>
     internal static string? HostConnector(string? type, string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved, string? kind = null) =>
         ResolveHostConnector(type, apiId, connectionName, flow.ConnectionReferences, out unresolved, kind);
@@ -383,6 +395,11 @@ public static partial class InventoryReport
     internal static string? ResolveHostConnector(string? type, string? apiId, string? connectionName, IReadOnlyList<FlowConnectionReference> connections, out bool unresolved, string? kind = null)
     {
         unresolved = false;
+        if (IsNonConnectorBuiltIn(type))
+        {
+            return null;
+        }
+
         if (!string.IsNullOrEmpty(apiId) && apiId.Contains("/apis/", StringComparison.OrdinalIgnoreCase) && Segment(apiId) is { } direct)
         {
             return direct;

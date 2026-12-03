@@ -14,7 +14,7 @@ internal static partial class RuleHelpers
 
     // An org's Dataverse host (its Web API host `.api.` included) in the public cloud (`.dynamics.com`) and the sovereign ones (`.microsoftdynamics.us`, `.appsplatform.us`, `.dynamics.cn`),
     // or a SharePoint site (`.sharepoint.com`, `.us`, `.cn`); the SharePoint alternative keeps the site, so two sites on one tenant are two findings.
-    [GeneratedRegex(@"https?://(?!globaldisco\.)[a-z0-9-]+\.(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn)|https?://[a-z0-9-]+\.sharepoint\.(?:com|us|cn)/(?:sites|teams)/[^/""'\s?#]+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"https?://(?!globaldisco\.)[a-z0-9-]+\.(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn)(?::\d+)?(?![a-z0-9_:@-]|\.[a-z0-9-])|https?://[a-z0-9-]+\.sharepoint\.(?:com|us|cn)(?::\d+)?/(?:sites|teams)/[^/""'\s?#]+", RegexOptions.IgnoreCase)]
     public static partial Regex EnvironmentUrl();
 
     private static readonly ConditionalWeakTable<Solution, List<(Workflow Workflow, FlowDefinition Flow)>> Parsed = new();
@@ -61,13 +61,34 @@ internal static partial class RuleHelpers
         return flows;
     }
 
+    /// <summary>Indexes local modern cloud flows (category 5) by normalized workflow id so PO004 and Inventory share child-flow eligibility.</summary>
+    internal static Dictionary<string, Workflow> LocalCloudFlowsById(Solution s)
+    {
+        var map = new Dictionary<string, Workflow>(StringComparer.OrdinalIgnoreCase);
+        foreach (var w in s.Workflows)
+        {
+            if (w.Category == 5 && !string.IsNullOrWhiteSpace(w.Id))
+            {
+                map.TryAdd(FlowDefinition.NormalizeChildId(w.Id), w);
+            }
+        }
+
+        return map;
+    }
+
     /// <summary>True when a MissingDependency names this schema name or id as required: another solution provides it.</summary>
-    public static bool IsDeclared(Solution s, string value)
+    public static bool IsDeclared(Solution s, string value) => IsDeclaredMatch(s, null, value);
+
+    /// <summary>True when a MissingDependency of <paramref name="requiredType"/> names this schema name or id as required.</summary>
+    public static bool IsDeclaredOfType(Solution s, string requiredType, string value) => IsDeclaredMatch(s, requiredType, value);
+
+    private static bool IsDeclaredMatch(Solution s, string? requiredType, string value)
     {
         var normalized = FlowDefinition.NormalizeChildId(value);
         return s.MissingDependencies.Any(d =>
-            string.Equals(d.Required.SchemaName, value, StringComparison.OrdinalIgnoreCase)
-            || (d.Required.Id is { } id && (string.Equals(id, value, StringComparison.OrdinalIgnoreCase) || string.Equals(FlowDefinition.NormalizeChildId(id), normalized, StringComparison.OrdinalIgnoreCase))));
+            (requiredType is null || string.Equals(d.Required.Type, requiredType, StringComparison.Ordinal))
+            && (string.Equals(d.Required.SchemaName, value, StringComparison.OrdinalIgnoreCase)
+                || (d.Required.Id is { } id && (string.Equals(id, value, StringComparison.OrdinalIgnoreCase) || string.Equals(FlowDefinition.NormalizeChildId(id), normalized, StringComparison.OrdinalIgnoreCase)))));
     }
 
     /// <summary>Every schema name and id that a MissingDependency names as required, built once so a rule can test many values without a scan each.</summary>
@@ -92,7 +113,9 @@ internal static partial class RuleHelpers
 
     /// <summary>Resolved lower-case connector id for <paramref name="a"/>, falling back from parser-time resolution to <see cref="InventoryReport.HostConnector"/> or a leading-slash segment.</summary>
     internal static string? ActionConnector(FlowAction a, FlowDefinition flow) =>
-        a.ResolvedConnector
-        ?? InventoryReport.HostConnector(a.Type, a.ApiId, a.ConnectionName, flow, out _)
-        ?? (a.ApiId is { } id && id.StartsWith('/') ? InventoryReport.Segment(id) : null);
+        InventoryReport.IsNonConnectorBuiltIn(a.Type)
+            ? null
+            : a.ResolvedConnector
+                ?? InventoryReport.HostConnector(a.Type, a.ApiId, a.ConnectionName, flow, out _)
+                ?? (a.ApiId is { } id && id.StartsWith('/') ? InventoryReport.Segment(id) : null);
 }

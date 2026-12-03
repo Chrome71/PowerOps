@@ -816,4 +816,26 @@ public class DlpEvaluatorTests
         var ex = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy(business: ["shared_teams"])), Loaded(s)));
         Assert.Contains("demo_ref", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Data_only_builtin_payload_host_apiId_does_not_trigger_prohibited_connector()
+    {
+        var snap = Snapshot(policies: Policy(business: ["shared_commondataserviceforapps"], nonBusiness: ["shared_sql"]));
+
+        var spoofFlow = CustomFlow(actions: new()
+        {
+            ["Dv"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps" } } },
+            ["C"] = new { type = "Compose", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_sql" } } },
+        });
+        var ok = Eval(snap, Loaded(B.Empty() with { Workflows = [spoofFlow] }));
+        Assert.Equal("permitted", ok.Result);
+
+        var realSplit = CustomFlow(actions: new()
+        {
+            ["Dv"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps" } } },
+            ["Sql"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_sql" } } },
+        });
+        var bad = Eval(snap, Loaded(B.Empty() with { Workflows = [realSplit] }));
+        Assert.Equal("prohibited", bad.Result);
+    }
 }

@@ -672,7 +672,7 @@ public static class FlowSimulator
         private static Dictionary<string, string[]> ReadRunAfter(JsonObject block, string name, JsonObject action)
         {
             var result = new Dictionary<string, string[]>();
-            foreach (var (predecessor, statuses) in Field<JsonObject>(action, "runAfter", $"Action '{name}'") ?? [])
+            foreach (var (predecessor, statuses) in (Field<JsonObject>(action, "runAfter", $"Action '{name}'") ?? []).OrderBy(p => p.Key, StringComparer.Ordinal))
             {
                 if (!block.ContainsKey(predecessor))
                 {

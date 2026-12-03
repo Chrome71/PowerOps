@@ -151,6 +151,29 @@ public class ErrorRuleTests
         Assert.Equal(absentId, Assert.Single(Run(new PO004UndefinedChildFlow(), realMissing)).Component);
     }
 
+    [Theory]
+    [InlineData("22222222-3333-4444-5555-666666666666")]
+    [InlineData("{22222222-3333-4444-5555-666666666666}")]
+    public void PO004_requires_category5_local_cloud_flow_and_type29_dependency(string callRef)
+    {
+        const string canonicalId = "22222222-3333-4444-5555-666666666666";
+        var parent = B.Flow(children: [callRef]);
+
+        var localCloud = B.Empty() with { Workflows = [parent, B.Flow(id: canonicalId, name: "CloudChild", category: 5)] };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), localCloud));
+
+        var localClassic = B.Empty() with { Workflows = [parent, new Workflow(canonicalId, "ClassicChild", 0, 1, "Workflows/ClassicChild.xaml", null)] };
+        var classicHit = Assert.Single(Run(new PO004UndefinedChildFlow(), localClassic));
+        Assert.Equal(canonicalId, classicHit.Component);
+
+        var tableDep = B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("1", null, canonicalId)] };
+        var tableHit = Assert.Single(Run(new PO004UndefinedChildFlow(), tableDep));
+        Assert.Equal(canonicalId, tableHit.Component);
+
+        var workflowDep = B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("29", null, canonicalId)] };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), workflowDep));
+    }
+
     private const string Manifest = "solutions/Demo/solution.yml";
 
     private static Solution Yaml(string[] folders, params RootComponent[] roots) =>

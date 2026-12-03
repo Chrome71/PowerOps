@@ -245,6 +245,34 @@ public class WarningRuleTests
     }
 
     [Theory]
+    [InlineData("https://tenant.crm.dynamics.com.example.org/orders", null)]
+    [InlineData("https://tenant.crm.dynamics.com-evil.org/orders", null)]
+    [InlineData("https://tenant.crm.dynamics.com@evil.org/orders", null)]
+    [InlineData("https://tenant.crm.dynamics.com:443foo/orders", null)]
+    [InlineData("https://contoso.sharepoint.com.example.org/sites/ep", null)]
+    [InlineData("https://tenant.crm.dynamics.com/orders", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://tenant.crm.dynamics.com:443/orders", "https://tenant.crm.dynamics.com:443")]
+    [InlineData("See https://tenant.crm.dynamics.com.", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://contoso.sharepoint.com/sites/ep", "https://contoso.sharepoint.com/sites/ep")]
+    [InlineData("https://contoso.sharepoint.com:443/sites/ep", "https://contoso.sharepoint.com:443/sites/ep")]
+    [InlineData("https://contoso.sharepoint.com:443/teams/ep/list", "https://contoso.sharepoint.com:443/teams/ep")]
+    public void PO006_and_PO014_require_complete_authority_and_accept_explicit_ports(string literal, string? expectedUrl)
+    {
+        var po006 = Run(new PO006HardCodedEnvironmentUrl(), B.Empty() with { Workflows = [B.Flow(literals: [literal])] });
+        var po014 = Run(new PO014CanvasHardCodedUrl(), B.Empty() with { CanvasFormulas = [B.Formula($"=Launch(\"{literal}\")")] });
+        if (expectedUrl is null)
+        {
+            Assert.Empty(po006);
+            Assert.Empty(po014);
+        }
+        else
+        {
+            Assert.Equal(expectedUrl, Assert.Single(po006).Component);
+            Assert.Equal(expectedUrl, Assert.Single(po014).Component);
+        }
+    }
+
+    [Theory]
     [InlineData("https://contoso.crm.dynamics.com/", "a URL")]
     [InlineData("11111111-2222-3333-4444-555555555555", "a GUID")]
     [InlineData("someone@example.com", "an email address")]
