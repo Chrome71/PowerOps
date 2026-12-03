@@ -60,7 +60,7 @@ internal static partial class RuleHelpers
             {
                 var c = text[authEnd];
                 if (char.IsWhiteSpace(c)
-                    || c is '/' or '?' or '#' or '"' or '\'' or '<' or '>' or '(' or ')' or '[' or ']' or '{' or '}' or ',' or ';' or '\\' or '`'
+                    || c is '/' or '?' or '#' or '"' or '\'' or '<' or '>' or '(' or ')' or '[' or ']' or '{' or '}' or '\\' or '`'
                     || (c == '@' && authEnd + 1 < text.Length && text[authEnd + 1] == '{'))
                 {
                     break;
@@ -78,9 +78,13 @@ internal static partial class RuleHelpers
             var rawAuth = text[authStart..authEnd];
             var atIdx = rawAuth.LastIndexOf('@');
             var hostPort = atIdx >= 0 ? rawAuth[(atIdx + 1)..] : rawAuth;
-            if (hostPort.EndsWith('.'))
+            var hasUrlContinuation = authEnd < text.Length && text[authEnd] is '/' or '?' or '#';
+            if (!hasUrlContinuation)
             {
-                hostPort = hostPort[..^1];
+                while (hostPort.Length > 0 && hostPort[^1] is '.' or '!' or ',' or ';')
+                {
+                    hostPort = hostPort[..^1];
+                }
             }
 
             if (hostPort.Length == 0)
@@ -89,6 +93,7 @@ internal static partial class RuleHelpers
             }
 
             string host;
+            string? port = null;
             var colonIdx = hostPort.IndexOf(':');
             if (colonIdx >= 0)
             {
@@ -113,15 +118,23 @@ internal static partial class RuleHelpers
                 {
                     continue;
                 }
+
+                port = hostPort[(colonIdx + 1)..];
             }
             else
             {
                 host = hostPort;
             }
 
+            if (host.EndsWith('.'))
+            {
+                host = host[..^1];
+            }
+
+            var cleanAuthority = port is null ? host : $"{host}:{port}";
             if (!host.StartsWith("globaldisco.", StringComparison.OrdinalIgnoreCase) && DataverseHost().IsMatch(host))
             {
-                yield return $"{scheme}://{hostPort}";
+                yield return $"{scheme}://{cleanAuthority}";
                 continue;
             }
 
@@ -135,7 +148,7 @@ internal static partial class RuleHelpers
                     while (siteEnd < text.Length)
                     {
                         var c = text[siteEnd];
-                        if (char.IsWhiteSpace(c) || c is '/' or '"' or '\'' or '?' or '#')
+                        if (char.IsWhiteSpace(c) || c is '/' or '"' or '\'' or '?' or '#' or '<' or '>')
                         {
                             break;
                         }
@@ -146,7 +159,7 @@ internal static partial class RuleHelpers
                     if (siteEnd > authEnd + prefixLen)
                     {
                         searchFrom = siteEnd;
-                        yield return $"{scheme}://{hostPort}{text[authEnd..siteEnd]}";
+                        yield return $"{scheme}://{cleanAuthority}{text[authEnd..siteEnd]}";
                     }
                 }
             }

@@ -1113,7 +1113,7 @@ internal static partial class SolutionParser
         }
 
         return new Workflow(
-            NormalizeId((string?)e.Attribute("WorkflowId")) ?? "",
+            Opt((string?)e.Attribute("WorkflowId")) is { } rawWorkflowId ? Flows.FlowDefinition.NormalizeChildId(rawWorkflowId) : "",
             workflowLabel ?? "",
             category,
             int.TryParse(Text(e, "StateCode"), out var state) ? state : null,
@@ -1361,18 +1361,7 @@ internal static partial class SolutionParser
 
     internal static string? Opt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 
-    internal static string? NormalizeId(string? id)
-    {
-        var trimmed = Opt(id?.Trim());
-        if (trimmed is null)
-        {
-            return null;
-        }
-
-        return Guid.TryParse(trimmed, out var guid)
-            ? guid.ToString("D")
-            : Opt(trimmed.Trim('{', '}').ToLowerInvariant());
-    }
+    internal static string? NormalizeId(string? id) => Opt(id?.Trim().Trim('{', '}').ToLowerInvariant());
 
     // A `#` after white space starts a YAML comment, which is not part of the kind.
     [GeneratedRegex(@"^kind:(.*?)(?:\s#.*)?\r?$", RegexOptions.Multiline)]

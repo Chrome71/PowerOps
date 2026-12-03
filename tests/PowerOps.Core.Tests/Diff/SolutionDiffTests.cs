@@ -1468,4 +1468,31 @@ public class SolutionDiffTests
         Assert.True(dataReordered.Complete);
         Assert.Empty(dataReordered.Changes);
     }
+
+    [Fact]
+    public void App_module_compact_role_id_preserves_canonicalizer_v6_digest()
+    {
+        const string compactRole = "11111111222243338444555566667777";
+        const string appXml = """
+            <AppModule>
+              <UniqueName>demo_app</UniqueName>
+              <AppModuleComponents />
+              <AppModuleRoleMaps><Role id="__ROLE__" /></AppModuleRoleMaps>
+            </AppModule>
+            """;
+        using var empty = new TempFolder().Write("Other/Solution.xml", "<ImportExportXml><SolutionManifest><UniqueName>Demo</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher><RootComponents /><MissingDependencies /></SolutionManifest></ImportExportXml>");
+        using var withApp = new TempFolder()
+            .Write("Other/Solution.xml", "<ImportExportXml><SolutionManifest><UniqueName>Demo</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher><RootComponents /><MissingDependencies /></SolutionManifest></ImportExportXml>")
+            .Write("AppModules/demo_app/AppModule.xml", appXml.Replace("__ROLE__", compactRole, StringComparison.Ordinal));
+
+        var loadedNew = SolutionLoader.Load(withApp.Path, new LoadContext { IncludeStructure = true });
+        var module = Assert.Single(loadedNew.AppModules);
+        Assert.Equal([compactRole], module.Roles);
+
+        var diff = SolutionDiff.Compare(SolutionLoader.Load(empty.Path, new LoadContext { IncludeStructure = true }), loadedNew);
+        var added = Assert.Single(diff.Changes, c => c is { Component: "appModule", Key: "demo_app" });
+        var expectedDigest = PowerOps.Core.Readers.CanonicalXml.AppModuleDigests(
+            System.Xml.Linq.XElement.Parse(appXml.Replace("__ROLE__", compactRole, StringComparison.Ordinal)), [], [], [compactRole]).Digest;
+        Assert.Equal(expectedDigest, added.AfterDigest);
+    }
 }

@@ -216,7 +216,7 @@ public static class FlowSimulator
 
             if (Field<JsonObject>(action, "cases", owner) is { } cases)
             {
-                foreach (var (caseName, caseNode) in cases)
+                foreach (var (caseName, caseNode) in cases.OrderBy(p => p.Key, StringComparer.Ordinal))
                 {
                     if (caseNode is not JsonObject caseObj)
                     {

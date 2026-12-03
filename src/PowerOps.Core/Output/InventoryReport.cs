@@ -257,11 +257,11 @@ public static partial class InventoryReport
         }
 
         var parsedWorkflowIds = s.Workflows
-            .Select(w => w.Id)
+            .Select(w => FlowDefinition.NormalizeChildId(w.Id))
             .Where(id => !string.IsNullOrEmpty(id))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var rc in s.RootComponents
-            .Where(c => c.Type == "29" && (string.IsNullOrEmpty(c.Id) || !parsedWorkflowIds.Contains(c.Id)))
+            .Where(c => c.Type == "29" && (string.IsNullOrEmpty(c.Id) || !parsedWorkflowIds.Contains(FlowDefinition.NormalizeChildId(c.Id))))
             .DistinctBy(c => $"{c.Id ?? ""}\0{c.SchemaName ?? ""}", StringComparer.OrdinalIgnoreCase)
             .OrderBy(c => c.Id ?? "", StringComparer.OrdinalIgnoreCase)
             .ThenBy(c => c.SchemaName ?? "", StringComparer.OrdinalIgnoreCase))

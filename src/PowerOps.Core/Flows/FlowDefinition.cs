@@ -332,8 +332,19 @@ public sealed partial record FlowDefinition(
         }
     }
 
-    internal static string NormalizeChildId(string id) =>
-        Guid.TryParse(id.Trim(), out var guid) ? guid.ToString("D") : id.Trim().ToLowerInvariant();
+    internal static string NormalizeChildId(string id)
+    {
+        var trimmed = id.Trim();
+        if (Guid.TryParse(trimmed, out var guid))
+        {
+            return guid.ToString("D");
+        }
+
+        var unwrapped = trimmed.Trim('{', '}', '(', ')').Trim();
+        return Guid.TryParse(unwrapped, out guid)
+            ? guid.ToString("D")
+            : unwrapped.ToLowerInvariant();
+    }
 
     /// <summary>Counts and records the actions under <paramref name="holder"/>'s <c>actions</c> object, at <paramref name="depth"/>, and everything nested in them. Non-object <c>actions</c>, action entries, <c>else</c>, <c>default</c>, <c>cases</c>, or case entries record <paramref name="envelopeError"/> while keeping traversal non-throwing.</summary>
     private static void WalkActions(JsonElement? holder, ulong holderKey, string? branch, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, IReadOnlyList<FlowConnectionReference> connections, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<string> children, List<FlowAction> all, ref string? envelopeError)

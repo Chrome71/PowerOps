@@ -1919,6 +1919,13 @@ public class FlowSimulatorTests
         Assert.Equal(FlowRunOutcome.Unsupported, dupAb.Outcome);
         Assert.Equal(dupAb.Message, dupBa.Message);
         Assert.Contains("'B'", dupAb.Message, StringComparison.Ordinal);
+
+        var nestZa = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"Z":{"case":2,"actions":{"InitZ":{"type":"InitializeVariable","inputs":{"variables":[{"name":"z","type":"integer","value":1}]},"runAfter":{}}}},"A":{"case":1,"actions":{"InitA":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1}]},"runAfter":{}}}}},"runAfter":{}}}""");
+        var nestAz = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"A":{"case":1,"actions":{"InitA":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1}]},"runAfter":{}}}},"Z":{"case":2,"actions":{"InitZ":{"type":"InitializeVariable","inputs":{"variables":[{"name":"z","type":"integer","value":1}]},"runAfter":{}}}}},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, nestZa.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, nestAz.Outcome);
+        Assert.Equal(nestAz.Message, nestZa.Message);
+        Assert.Contains("'InitA'", nestAz.Message, StringComparison.Ordinal);
     }
 
     [Fact]
