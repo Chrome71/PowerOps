@@ -1607,4 +1607,17 @@ public class FlowSimulatorTests
         Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
         Assert.Contains("top level", run.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData("""{"C":{"type":"If","expression":{"equals":[1,2]},"actions":{},"else":[],"runAfter":{}}}""", "'else'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":[],"default":{"actions":{"Ok":{"type":"Compose","inputs":1}}},"runAfter":{}}}""", "'cases'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"a":{"case":2,"actions":{}}},"default":[],"runAfter":{}}}""", "'default'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":[]},"default":{"actions":{}},"runAfter":{}}}""", "case 'c1'")]
+    public void Malformed_branch_containers_are_unsupported(string actions, string expectedToken)
+    {
+        var run = Run(actions);
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains(expectedToken, run.Message, StringComparison.Ordinal);
+    }
 }

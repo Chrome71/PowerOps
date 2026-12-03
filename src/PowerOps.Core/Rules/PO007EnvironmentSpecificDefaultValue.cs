@@ -42,6 +42,14 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         "common", "organizations", "consumers",
     };
 
+    // Matches user/email principals (alice@contoso.com) while ignoring Graph/OData query annotations (@microsoft.graph.downloadUrl, @odata.id).
+    [GeneratedRegex(@"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex EmbeddedPrincipal();
+
+    // Matches tenant-specific SharePoint or Dataverse hosts embedded in a Graph/portal path or query (e.g. /sites/contoso.sharepoint.com:).
+    [GeneratedRegex(@"\b[a-z0-9-]+\.(?:sharepoint\.(?:com|us|cn)|(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn))\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex EmbeddedTenantHost();
+
     // NonBacktracking: the backtracking engine took quadratic time on a long value of dots (R-3).
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.NonBacktracking)]
     private static partial Regex Email();
@@ -58,22 +66,29 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     }
 
     /// <summary>
-    /// True for an http(s) URL with no user info on a <see cref="PublicMicrosoftHosts"/> host that names no GUID, no `@` principal, no environment
-    /// (a non-empty segment after <c>/environments/</c>), and on Entra login hosts uses only root or <c>common</c>/<c>organizations</c>/<c>consumers</c>.
+    /// True for an http(s) URL with no user info on a <see cref="PublicMicrosoftHosts"/> host that names no GUID, no embedded UPN or tenant host,
+    /// no environment (a non-empty segment after <c>/environments/</c>), and on Entra login hosts uses only root, <c>/error</c>, or <c>common</c>/<c>organizations</c>/<c>consumers</c>.
     /// </summary>
     internal static bool IsPublicMicrosoftEndpoint(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)
-            || u.UserInfo.Length > 0 || !PublicMicrosoftHosts.Contains(u.Host) || GuidAnywhere().IsMatch(u.AbsoluteUri)
-            || Uri.UnescapeDataString(u.AbsoluteUri).Contains('@'))
+            || u.UserInfo.Length > 0 || !PublicMicrosoftHosts.Contains(u.Host) || GuidAnywhere().IsMatch(u.AbsoluteUri))
+        {
+            return false;
+        }
+
+        var unescaped = Uri.UnescapeDataString(u.AbsoluteUri);
+        if (EmbeddedPrincipal().IsMatch(unescaped) || EmbeddedTenantHost().IsMatch(u.AbsolutePath + u.Query))
         {
             return false;
         }
 
         if (LoginHosts.Contains(u.Host))
         {
-            var first = u.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-            if (first is not null && !MultiTenantLoginSegments.Contains(first))
+            var segments = u.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length > 0
+                && !MultiTenantLoginSegments.Contains(segments[0])
+                && !(segments.Length == 1 && string.Equals(segments[0], "error", StringComparison.OrdinalIgnoreCase)))
             {
                 return false;
             }

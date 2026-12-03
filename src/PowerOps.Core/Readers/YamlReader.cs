@@ -565,7 +565,7 @@ public static partial class YamlReader
         // Content digests are charged to what the diff budget has left without marking it exceeded.
         string? HashFile(string p)
         {
-            if (diffBudget.Exceeded)
+            if (diffBudget.Exceeded || diffBudget.Remaining <= 0)
             {
                 return null;
             }

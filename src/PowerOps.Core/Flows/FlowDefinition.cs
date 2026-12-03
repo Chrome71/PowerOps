@@ -126,6 +126,9 @@ public sealed partial record FlowDefinition(
     /// <summary>The string default of each parameter under <c>definition.parameters</c> bound to an environment variable, in key order.</summary>
     public IReadOnlyList<EnvironmentVariableDefault> EnvironmentVariableDefaults { get; init; } = [];
 
+    /// <summary>Validation error when the category-5 JSON lacks a valid <c>properties.definition</c> envelope, <c>triggers</c>/<c>actions</c> map, or <c>connectionReferences</c> object.</summary>
+    internal string? EnvelopeError { get; init; }
+
     private const string DataverseConnector = "shared_commondataserviceforapps";
     private const string EndpointLiteral = "literal";
     private const string EndpointVariable = "variable";
@@ -203,23 +206,34 @@ public sealed partial record FlowDefinition(
 
             if (Get(doc.RootElement, "properties") is not { } props)
             {
-                return new FlowDefinition(connections, envVars, children, literals, [], 0, 0, []);
+                return new FlowDefinition(connections, envVars, children, literals, [], 0, 0, [])
+                {
+                    EnvelopeError = "Flow definition JSON has no 'properties' object.",
+                };
             }
 
-            if (Get(props, "connectionReferences") is { ValueKind: JsonValueKind.Object } refs)
+            string? envelopeError = null;
+            if (props.TryGetProperty("connectionReferences", out var refsEl))
             {
-                foreach (var r in refs.EnumerateObject())
+                if (refsEl.ValueKind == JsonValueKind.Object)
                 {
-                    connections.Add(new FlowConnectionReference(
-                        r.Name,
-                        Str(Get(Get(r.Value, "connection"), "connectionReferenceLogicalName")),
-                        Str(Get(Get(r.Value, "api"), "name"))));
+                    foreach (var r in refsEl.EnumerateObject())
+                    {
+                        connections.Add(new FlowConnectionReference(
+                            r.Name,
+                            Str(Get(Get(r.Value, "connection"), "connectionReferenceLogicalName")),
+                            Str(Get(Get(r.Value, "api"), "name"))));
+                    }
+                }
+                else
+                {
+                    envelopeError ??= "Flow definition JSON has 'connectionReferences' that is not an object.";
                 }
             }
 
-            if (Get(props, "definition") is { } definition)
+            if (props.TryGetProperty("definition", out var defEl) && defEl.ValueKind == JsonValueKind.Object)
             {
-                if (Get(definition, "parameters") is { ValueKind: JsonValueKind.Object } parameters)
+                if (Get(defEl, "parameters") is { ValueKind: JsonValueKind.Object } parameters)
                 {
                     foreach (var p in parameters.EnumerateObject())
                     {
@@ -234,37 +248,78 @@ public sealed partial record FlowDefinition(
                     }
                 }
 
-                if (Get(definition, "triggers") is { ValueKind: JsonValueKind.Object } triggerObjects)
+                if (defEl.TryGetProperty("triggers", out var trEl))
                 {
-                    foreach (var t in triggerObjects.EnumerateObject())
+                    if (trEl.ValueKind == JsonValueKind.Object)
                     {
-                        var inputs = Get(t.Value, "inputs");
-                        var triggerParams = Get(inputs, "parameters");
-                        var type = Str(Get(t.Value, "type"));
-                        var recurrence = Get(t.Value, "recurrence");
-                        triggers.Add(new FlowTrigger(
-                            t.Name,
-                            Str(Get(Get(inputs, "host"), "operationId")),
-                            Int(Get(triggerParams, "subscriptionRequest/message")),
-                            Str(Get(triggerParams, "subscriptionRequest/entityname")),
-                            Str(Get(triggerParams, "subscriptionRequest/filteringattributes")))
+                        foreach (var t in trEl.EnumerateObject())
                         {
-                            Type = type,
-                            Frequency = string.Equals(type, "Recurrence", StringComparison.OrdinalIgnoreCase) ? Str(Get(recurrence, "frequency")) : null,
-                            Interval = Int(Get(recurrence, "interval")),
-                            Kind = Str(Get(t.Value, "kind")),
-                            ApiId = Str(Get(Get(inputs, "host"), "apiId")),
-                            ConnectionName = ConnectionName(Get(inputs, "host")),
-                            Line = LineOf(Key(DefinitionKey, "triggers", t.Name)),
-                        });
+                            if (t.Value.ValueKind != JsonValueKind.Object)
+                            {
+                                envelopeError ??= $"Flow trigger '{t.Name}' is not an object.";
+                                continue;
+                            }
+
+                            var inputs = Get(t.Value, "inputs");
+                            var triggerParams = Get(inputs, "parameters");
+                            var type = Str(Get(t.Value, "type"));
+                            var recurrence = Get(t.Value, "recurrence");
+                            triggers.Add(new FlowTrigger(
+                                t.Name,
+                                Str(Get(Get(inputs, "host"), "operationId")),
+                                Int(Get(triggerParams, "subscriptionRequest/message")),
+                                Str(Get(triggerParams, "subscriptionRequest/entityname")),
+                                Str(Get(triggerParams, "subscriptionRequest/filteringattributes")))
+                            {
+                                Type = type,
+                                Frequency = string.Equals(type, "Recurrence", StringComparison.OrdinalIgnoreCase) ? Str(Get(recurrence, "frequency")) : null,
+                                Interval = Int(Get(recurrence, "interval")),
+                                Kind = Str(Get(t.Value, "kind")),
+                                ApiId = Str(Get(Get(inputs, "host"), "apiId")),
+                                ConnectionName = ConnectionName(Get(inputs, "host")),
+                                Line = LineOf(Key(DefinitionKey, "triggers", t.Name)),
+                            });
+                        }
+                    }
+                    else
+                    {
+                        envelopeError ??= "Flow definition JSON has 'definition.triggers' that is not an object.";
                     }
                 }
 
-                WalkActions(definition, DefinitionKey, null, lines, 0, null, connections, ref actionCount, ref maxDepth, nestedLoops, dataverse, all);
-                Walk(definition, 0, false, false, children, literals);
+                if (defEl.TryGetProperty("actions", out var acEl))
+                {
+                    if (acEl.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var a in acEl.EnumerateObject())
+                        {
+                            if (a.Value.ValueKind != JsonValueKind.Object)
+                            {
+                                envelopeError ??= $"Flow action '{a.Name}' is not an object.";
+                            }
+                        }
+                    }
+                    else
+                    {
+                        envelopeError ??= "Flow definition JSON has 'definition.actions' that is not an object.";
+                    }
+                }
+
+                WalkActions(defEl, DefinitionKey, null, lines, 0, null, connections, ref actionCount, ref maxDepth, nestedLoops, dataverse, all);
+                Walk(defEl, 0, false, false, children, literals);
+            }
+            else
+            {
+                envelopeError ??= "Flow definition JSON has no 'properties.definition' object.";
             }
 
-            return new FlowDefinition(connections, envVars, children.Distinct().ToList(), literals, triggers, actionCount, maxDepth, nestedLoops) { DataverseActions = dataverse, EnvironmentVariableDefaults = envDefaults, Actions = all };
+            return new FlowDefinition(connections, envVars, children.Distinct().ToList(), literals, triggers, actionCount, maxDepth, nestedLoops)
+            {
+                DataverseActions = dataverse,
+                EnvironmentVariableDefaults = envDefaults,
+                Actions = all,
+                EnvelopeError = envelopeError,
+            };
         }
         // InvalidOperationException: GetString on a string with a lone surrogate.
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)

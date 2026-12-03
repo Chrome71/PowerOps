@@ -366,13 +366,24 @@ public static partial class InventoryReport
             return null;
         }
 
-        // Prefer an exact connection reference key match over a last-segment apiId heuristic when both appear.
-        var byKey = connections.FirstOrDefault(r => string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase));
-        var api = byKey is not null
-            ? Segment(byKey.ApiName)
-            : Segment(connectionName) is { } target
-                ? connections.Select(r => Segment(r.ApiName)).FirstOrDefault(a => a == target)
-                : null;
+        // Prefer an exact ordinal key match; fall back to case-insensitive only when unique (ambiguous keys stay unresolved), else ApiName last-segment fallback.
+        string? api;
+        if (connections.FirstOrDefault(r => string.Equals(r.Key, connectionName, StringComparison.Ordinal)) is { } exact)
+        {
+            api = Segment(exact.ApiName);
+        }
+        else
+        {
+            var ciMatches = connections.Where(r => string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase)).ToList();
+            api = ciMatches.Count == 1
+                ? Segment(ciMatches[0].ApiName)
+                : ciMatches.Count > 1
+                    ? null
+                    : Segment(connectionName) is { } target
+                        ? connections.Select(r => Segment(r.ApiName)).FirstOrDefault(a => a == target)
+                        : null;
+        }
+
         unresolved = api is null;
         return api;
     }

@@ -1125,5 +1125,55 @@ public class InventoryReportTests
         var reqReport = One(B.Empty() with { Workflows = [reqTrigger] });
         Assert.Contains(reqReport.Connectors, c => c.Id == "shared_teams");
         Assert.Empty(reqReport.NotRead);
+
+        // Ordinal exact key match beats case-insensitive collision regardless of property order; ambiguous case-only match reports uncertainty.
+        foreach (var reversed in new[] { false, true })
+        {
+            var refs = reversed
+                ? new Dictionary<string, object> { ["key"] = new { api = new { name = "shared_uiflow" } }, ["KEY"] = new { api = new { name = "shared_office365" } } }
+                : new Dictionary<string, object> { ["KEY"] = new { api = new { name = "shared_office365" } }, ["key"] = new { api = new { name = "shared_uiflow" } } };
+
+            var exactFlow = new Workflow(
+                G1,
+                "ExactKey",
+                5,
+                1,
+                "Workflows/ExactKey.json",
+                JsonSerializer.Serialize(new
+                {
+                    properties = new
+                    {
+                        connectionReferences = refs,
+                        definition = new
+                        {
+                            triggers = new { },
+                            actions = new { Call = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "key" } } } },
+                        },
+                    },
+                }));
+            Assert.Contains(One(B.Empty() with { Workflows = [exactFlow] }).LicenceDrivers, d => d.Id == "desktop-flow-call");
+
+            var ambigFlow = new Workflow(
+                G2,
+                "AmbigKey",
+                5,
+                1,
+                "Workflows/AmbigKey.json",
+                JsonSerializer.Serialize(new
+                {
+                    properties = new
+                    {
+                        connectionReferences = refs,
+                        definition = new
+                        {
+                            triggers = new { },
+                            actions = new { Call = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "KeY" } } } },
+                        },
+                    },
+                }));
+            var ambigReport = One(B.Empty() with { Workflows = [ambigFlow] });
+            Assert.DoesNotContain(ambigReport.LicenceDrivers, d => d.Id == "desktop-flow-call");
+            Assert.Contains(ambigReport.NotRead, n => n.Contains("has no readable connector id", StringComparison.Ordinal));
+        }
     }
 }

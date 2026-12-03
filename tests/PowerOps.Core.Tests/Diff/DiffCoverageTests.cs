@@ -827,20 +827,26 @@ public class DiffCoverageTests
     [Fact]
     public void HashStream_respects_budget_without_overreading_and_normalizes_text_crlf()
     {
-        // Seekable stream over budget returns null reading zero bytes; non-seekable stops at budget + 1 EOF probe byte.
+        // Seekable stream over budget returns null reading zero bytes; non-seekable stops strictly within shared budget across multiple streams.
         var payload = "0123456789A"u8.ToArray();
         var seekable = new TrackingStream(payload, canSeek: true);
         Assert.Null(StructuralReader.HashStream(seekable, new ReadBudget(maxTotalBytes: 4)));
         Assert.Equal(0, seekable.BytesRead);
 
-        var unseekable = new TrackingStream(payload, canSeek: false);
-        var b4 = new ReadBudget(maxTotalBytes: 4);
-        Assert.Null(StructuralReader.HashStream(unseekable, b4));
-        Assert.True(unseekable.BytesRead <= 5, $"Read {unseekable.BytesRead} bytes on 4-byte budget");
-        Assert.False(b4.Exceeded);
+        var s1 = new TrackingStream(payload, canSeek: false);
+        var s2 = new TrackingStream(payload, canSeek: false);
+        var s3 = new TrackingStream(payload, canSeek: false);
+        var shared = new ReadBudget(maxTotalBytes: 4);
+        Assert.Null(StructuralReader.HashStream(s1, shared));
+        Assert.Null(StructuralReader.HashStream(s2, shared));
+        Assert.Null(StructuralReader.HashStream(s3, shared));
+        Assert.Equal(4, s1.BytesRead + s2.BytesRead + s3.BytesRead);
+        Assert.Equal(0, s2.BytesRead + s3.BytesRead);
+        Assert.False(shared.Exceeded);
 
-        // Exact fit succeeds.
-        Assert.NotNull(StructuralReader.HashStream(new TrackingStream("abcd"u8.ToArray(), canSeek: false), new ReadBudget(maxTotalBytes: 4)));
+        // Exact fit succeeds on seekable stream at 4-byte budget and on non-seekable stream when 1 byte remains for EOF detection.
+        Assert.NotNull(StructuralReader.HashStream(new TrackingStream("abcd"u8.ToArray(), canSeek: true), new ReadBudget(maxTotalBytes: 4)));
+        Assert.NotNull(StructuralReader.HashStream(new TrackingStream("abcd"u8.ToArray(), canSeek: false), new ReadBudget(maxTotalBytes: 5)));
 
         // CRLF text (including a CRLF pair split at the 81920-byte chunk boundary) hashes equal to LF, while binary holding NUL preserves raw bytes.
         var prefix = new string('x', 81919);

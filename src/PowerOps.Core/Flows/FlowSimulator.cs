@@ -198,8 +198,31 @@ public static class FlowSimulator
         /// <summary>Every block of actions inside an action: <c>actions</c>, <c>else.actions</c>, <c>cases.*.actions</c> and <c>default.actions</c>.</summary>
         private static IEnumerable<JsonObject> Blocks(JsonObject action, string owner = "An action")
         {
-            var holders = new[] { action, action["else"], action["default"] }.Concat(action["cases"] is JsonObject cases ? cases.Select(c => c.Value) : []);
-            return holders.OfType<JsonObject>().Select(h => Field<JsonObject>(h, "actions", owner)).OfType<JsonObject>();
+            var holders = new List<JsonObject> { action };
+            if (Field<JsonObject>(action, "else", owner) is { } @else)
+            {
+                holders.Add(@else);
+            }
+
+            if (Field<JsonObject>(action, "default", owner) is { } @default)
+            {
+                holders.Add(@default);
+            }
+
+            if (Field<JsonObject>(action, "cases", owner) is { } cases)
+            {
+                foreach (var (caseName, caseNode) in cases)
+                {
+                    if (caseNode is not JsonObject caseObj)
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"{owner} has case '{caseName}' that is not an object.");
+                    }
+
+                    holders.Add(caseObj);
+                }
+            }
+
+            return holders.Select(h => Field<JsonObject>(h, "actions", owner)).OfType<JsonObject>();
         }
 
         /// <summary>A property that may be absent but, when there, must be a <typeparamref name="T"/> (an object or an array): a malformed definition must not pass by running nothing.</summary>

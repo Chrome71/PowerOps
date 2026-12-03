@@ -718,4 +718,32 @@ public class DlpEvaluatorTests
         var u = Assert.Single(result.Resources, r => r.Name == "UnbackedReq");
         Assert.Equal("incomplete", u.Result);
     }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"properties":{"definition":null}}""")]
+    [InlineData("""{"properties":{"definition":{"actions":[]}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":[]}}}""")]
+    [InlineData("""{"properties":{"connectionReferences":[]}}""")]
+    public void Malformed_cloud_flow_envelope_throws_InvalidDataException_naming_workflow_file(string clientData)
+    {
+        var bad = new Workflow("11111111-1111-1111-1111-111111111111", "BadEnvelope", 5, 1, "Workflows/BadEnvelope.json", clientData);
+
+        var ex = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [bad] })));
+        Assert.StartsWith("Workflows/BadEnvelope.json:", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Well_formed_connector_free_cloud_flow_stays_permitted()
+    {
+        var clean = CustomFlow(
+            name: "CleanCompose",
+            triggers: new Dictionary<string, object> { ["m"] = new { type = "Recurrence", recurrence = new { frequency = "Day", interval = 1 } } },
+            actions: new Dictionary<string, object> { ["c"] = new { type = "Compose", inputs = 1 } });
+
+        var result = Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [clean] }));
+
+        Assert.Equal("permitted", result.Result);
+        Assert.Empty(result.Resources);
+    }
 }

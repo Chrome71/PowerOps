@@ -63,7 +63,10 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private static readonly string[] Wrappers = ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "xargs", "env", "sudo", "doas", "exec", "nohup", "time", "timeout", "nice", "stdbuf", "watch", "pwsh", "powershell", "cmd"];
 
     // Wrappers whose string arguments can be re-evaluated by a nested shell, so single quotes in the outer command do not prevent variable/command expansion.
-    private static readonly string[] EvalWrappers = ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "pwsh", "powershell", "cmd"];
+    private static readonly string[] EvalWrappers = ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "watch", "pwsh", "powershell", "cmd"];
+
+    // Shell keywords and builtins that immediately precede an inner command word in the same tokenized segment (`if ...; then cmd`, `! cmd`, `command cmd`).
+    private static readonly string[] CommandPrefixes = ["then", "do", "else", "elif", "!", "coproc", "command", "builtin", "setsid"];
 
     private static readonly Dictionary<string, string> Canonical = new(StringComparer.Ordinal)
     {
@@ -346,7 +349,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var imports = new List<Segment>();
         var applies = new List<Segment>();
         var rest = command.ToCharArray();
-        var (candidate, wrapped, evalWrapped) = (false, false, false);
+        var (candidate, wrapped) = (false, false);
         foreach (var segment in segments)
         {
             var words = segment.Words;
@@ -359,13 +362,13 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
             // The word the shell runs, read as the shell would join it, whatever the assignments before it hold.
             var shellWords = words[assigned..];
-            var runs = shellWords.Length > 0 ? FileName(Normalize(shellWords[0].Raw)).ToLowerInvariant() : "";
-            var baseRun = runs.EndsWith(".exe", StringComparison.Ordinal) ? runs[..^4] : runs;
+            var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
             wrapped |= Wrappers.Contains(baseRun);
-            evalWrapped |= EvalWrappers.Contains(baseRun);
 
-            // A command word the shell builds ($CMD, ${P}c) or that follows a $(...) can be pac or powerops.
-            if (shellWords.Length > 0 && (!shellWords[0].Literal || Previous(command, segment.Start) == ')'))
+            // A command word the shell builds ($CMD, ${P}c, or after shell prefixes `then`/`do`/`!`/`builtin`/`setsid`/`command`/`wrappers`) can be pac or powerops.
+            var execWords = shellWords.SkipWhile(w => CommandPrefixes.Contains(w.Value) || Wrappers.Contains(BaseName(w.Raw))).ToArray();
+            if ((shellWords.Length > 0 && (!shellWords[0].Literal || Previous(command, segment.Start) == ')'))
+                || (execWords.Length > 0 && !execWords[0].Literal))
             {
                 built.Add(segment);
             }
@@ -520,7 +523,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     applies.Add(segment);
                 }
             }
-            else if (shellWords.Length > 0 && !shellWords[0].Literal && runs is "pac" or "pac.exe")
+            else if (shellWords.Length > 0 && !shellWords[0].Literal && baseRun == "pac")
             {
                 // A program word that the shell joins into pac, such as {pac,}, runs pac unread.
                 lines.Add(CantRead);
@@ -533,24 +536,23 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             Array.Fill(rest, ' ', segment.Start, segment.End - segment.Start);
         }
 
-        // A write word pairs with pac or powerops only in its own segment (cd ~/pac && sf data import is no pac call), unless a function or alias can run pac under another name.
+        // A write word pairs with pac or powerops across the command when a segment defines an alias/function or invokes a dynamically built command word, else only within its own segment.
         static Word[] ShellWords(Segment s) => [.. s.Words.SkipWhile(w => Assignment().IsMatch(w.Raw.Replace("\\\n", "")))];
         var defines = FunctionDefinition().IsMatch(command) || segments.Any(s => ShellWords(s) is [{ Value: "alias" or "function" }, ..]);
         var left = new string(rest);
         var joined = Normalize(PowerShellJoiners().Replace(command, ""));
         var anyDynamic = segments.Any(s => s.Words.Any(w => !w.Literal));
-        var definesWithWrite = defines && (HasMarker(left) || ((PacWrites().IsMatch(left) || PacWrites().IsMatch(joined) || SignOff().IsMatch(left) || SignOff().IsMatch(joined)) && anyDynamic));
-        if (Markers().IsMatch(left) || Markers().IsMatch(Normalize(left)) || definesWithWrite
+        var hasWrite = PacWrites().IsMatch(left) || PacWrites().IsMatch(joined) || SignOff().IsMatch(left) || SignOff().IsMatch(joined);
+        var definesWithWrite = defines && (HasMarker(left) || (hasWrite && anyDynamic));
+        var builtWithWrite = built.Count > 0 && hasWrite;
+        if (Markers().IsMatch(left) || Markers().IsMatch(Normalize(left)) || definesWithWrite || builtWithWrite
             || segments.Where(s => !recognized.Contains(s)).Any(s => SegmentMarked(command, s, built.Contains(s))))
         {
             lines.Add(CantRead);
         }
 
-        // sh -c, xargs, pwsh -c and the like run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere (or any variable/backtick expansion with a write subcommand).
-        var evalDynamicWrite = evalWrapped
-            && (PacWrites().IsMatch(command) || PacWrites().IsMatch(joined) || SignOff().IsMatch(command) || SignOff().IsMatch(joined))
-            && (command.Contains('$') || command.Contains('`'));
-        if (evalDynamicWrite || (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined))))
+        // sh -c, xargs, pwsh -c and the like run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere.
+        if (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined)))
         {
             lines.Add(CantRead);
         }
@@ -587,20 +589,31 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private static string Join(Segment segment) => string.Join(' ', segment.Words.Select(w => w.Value));
 
-    // A marker in the segment's words, or a write word in its words/raw text with pac/powerops named, a built command word, or a non-literal word at or before the write subcommand.
+    private static string BaseName(string raw)
+    {
+        var name = FileName(Normalize(raw)).ToLowerInvariant();
+        return name.EndsWith(".exe", StringComparison.Ordinal) ? name[..^4] : name;
+    }
+
+    // A marker in the segment's words, or a write word in its words/raw text with pac/powerops named, a built command word, an eval wrapper with $ or backticks, or a dynamic prefix before/in the write subcommand.
     private static bool SegmentMarked(string command, Segment segment, bool built)
     {
         var (text, raw) = (Join(segment), command[segment.Start..segment.End]);
         string[] texts = [text, Normalize(text), raw, Normalize(raw)];
         bool Has(Regex regex) => texts.Any(regex.IsMatch);
+        var evalInSegment = segment.Words.Any(w => EvalWrappers.Contains(BaseName(w.Raw))) && (raw.Contains('$') || raw.Contains('`'));
         return Markers().IsMatch(texts[0]) || Markers().IsMatch(texts[1])
-            || (Has(PacWrites()) && (built || Has(PacWord()) || HasDynamicPrefix(segment, text, PacWrites())))
-            || (Has(SignOff()) && (built || Has(PowerOpsWord()) || HasDynamicPrefix(segment, text, SignOff())));
+            || (Has(PacWrites()) && (built || evalInSegment || Has(PacWord()) || HasDynamicPrefix(segment, text, PacWrites())))
+            || (Has(SignOff()) && (built || evalInSegment || Has(PowerOpsWord()) || HasDynamicPrefix(segment, text, SignOff())));
     }
 
-    // True when a word at or before any matched write subcommand is non-literal (catches `if true; then $P solution delete` and `env $P solution delete`, while keeping `docker plugin push "$TAG"` passing).
+    // True when a matched write subcommand can be controlled by a non-literal word or command substitution. Literal programs like `sf --org "$ORG" data import` pass, while `if/then $P`, `env $P`, or backticks/$() block.
     private static bool HasDynamicPrefix(Segment segment, string text, Regex writeRegex)
     {
+        var shellWords = segment.Words.SkipWhile(w => Assignment().IsMatch(w.Raw.Replace("\\\n", ""))).ToArray();
+        var first = shellWords.FirstOrDefault();
+        var prefixedOrWrapped = first is null || !first.Literal || CommandPrefixes.Contains(first.Value) || Wrappers.Contains(BaseName(first.Raw));
+
         var matches = writeRegex.Matches(text);
         if (matches.Count == 0)
         {
@@ -609,27 +622,47 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
         foreach (Match m in matches)
         {
+            var firstChar = m.Index;
             var lastChar = m.Index + m.Length - 1;
             var pos = 0;
-            var matched = false;
+            var startWord = -1;
+            var endWord = -1;
             for (var i = 0; i < segment.Words.Length; i++)
             {
-                pos += segment.Words[i].Value.Length;
-                if (lastChar < pos)
+                var nextPos = pos + segment.Words[i].Value.Length;
+                if (startWord < 0 && firstChar < nextPos)
                 {
-                    matched = true;
-                    if (segment.Words.Take(i + 1).Any(w => !w.Literal))
-                    {
-                        return true;
-                    }
+                    startWord = i;
+                }
 
+                if (lastChar < nextPos)
+                {
+                    endWord = i;
                     break;
                 }
 
-                pos++;
+                pos = nextPos + 1;
             }
 
-            if (!matched && segment.Words.Any(w => !w.Literal))
+            if (endWord < 0 || startWord < 0)
+            {
+                if (segment.Words.Any(w => !w.Literal))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (prefixedOrWrapped)
+            {
+                if (segment.Words.Take(endWord + 1).Any(w => !w.Literal))
+                {
+                    return true;
+                }
+            }
+            else if (segment.Words.Skip(startWord).Take(endWord - startWord + 1).Any(w => !w.Literal)
+                || segment.Words.Take(endWord + 1).Any(w => w.Raw.Contains('`') || w.Raw.Contains("$(")))
             {
                 return true;
             }

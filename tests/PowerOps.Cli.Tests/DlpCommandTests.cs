@@ -408,4 +408,38 @@ public class DlpCommandTests : IDisposable
         Assert.Equal(2, code);
         Assert.Equal($"error: path not found: {Redaction.Placeholder}\n", err);
     }
+
+    [Theory]
+    [InlineData("{}", true)]
+    [InlineData("""{"properties":{"definition":null}}""", true)]
+    [InlineData("""{"properties":{"definition":{"actions":[]}}}""", true)]
+    [InlineData("""{"properties":{"connectionReferences":{},"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"c":{"type":"Compose","inputs":1}}}}}""", false)]
+    public void Malformed_cloud_flow_in_zip_exits_3_and_names_workflow_member(string clientData, bool expectError)
+    {
+        var zipPath = Path.Combine(_temp, $"flow-{Guid.NewGuid():N}.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            static void Add(System.IO.Compression.ZipArchive z, string name, string text)
+            {
+                using var w = new StreamWriter(z.CreateEntry(name).Open());
+                w.Write(text);
+            }
+
+            Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>BadFlowZip</UniqueName><LocalizedNames><LocalizedName description=\"BadFlowZip\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents/><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            Add(archive, "customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"Bad\"><JsonFileName>/Workflows/Bad.json</JsonFileName><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            Add(archive, "Workflows/Bad.json", clientData);
+        }
+
+        var (code, stdout, stderr) = Run("dlp", zipPath, "--policies", PermittedSnapshot, "--format", "json");
+        if (expectError)
+        {
+            Assert.Equal(3, code);
+            Assert.Contains("Workflows/Bad.json", stderr, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(0, code);
+            Assert.Contains("\"result\": \"permitted\"", stdout, StringComparison.Ordinal);
+        }
+    }
 }

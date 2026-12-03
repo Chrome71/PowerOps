@@ -158,6 +158,11 @@ internal static class StructuralReader
     public static string? HashStream(Stream source, ReadBudget budget)
     {
         using var stream = source;
+        if (budget.Remaining <= 0)
+        {
+            return null;
+        }
+
         if (stream.CanSeek)
         {
             var length = stream.Length - stream.Position;
@@ -185,13 +190,8 @@ internal static class StructuralReader
                     break;
                 }
 
-                // Non-seekable streams only reveal EOF with a 1-byte probe without overreading into an oversized payload.
-                if (stream.Read(chunk, 0, 1) > 0)
-                {
-                    return null;
-                }
-
-                break;
+                // Never read past the shared or per-file allowance; abstain if EOF cannot be established within budget.
+                return null;
             }
 
             var take = (int)Math.Min(chunk.Length, allowed);

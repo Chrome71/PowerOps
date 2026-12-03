@@ -1652,7 +1652,7 @@ internal static partial class SolutionParser
 
         string? HashFile(string path)
         {
-            if (diffBudget.Exceeded || files.OpenRead is not { } open || !paths.TryGetValue(path, out var actual))
+            if (diffBudget.Exceeded || diffBudget.Remaining <= 0 || files.OpenRead is not { } open || !paths.TryGetValue(path, out var actual))
             {
                 return null;
             }

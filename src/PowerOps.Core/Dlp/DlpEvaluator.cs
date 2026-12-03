@@ -186,6 +186,11 @@ public static class DlpEvaluator
     {
         foreach (var (w, f) in RuleHelpers.CloudFlows(s))
         {
+            if (f.EnvelopeError is { } envelopeError)
+            {
+                throw new InvalidDataException($"{w.File}: {envelopeError}");
+            }
+
             var rawSet = new HashSet<string>(StringComparer.Ordinal);
             var unreadable = new List<string>();
 
