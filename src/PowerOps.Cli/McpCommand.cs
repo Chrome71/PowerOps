@@ -203,7 +203,7 @@ public static partial class McpCommand
             var id = invalid.Params?["id"] is JsonValue value
                 ? value.TryGetValue<string>(out var s) ? new RequestId(s) : value.TryGetValue<long>(out var n) ? new RequestId(n) : default
                 : default;
-            await context.Server.SendMessageAsync(new JsonRpcError { Id = id, Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.InvalidRequest, Message = "Invalid Request: expected a single JSON-RPC object with method." } }, cancellationToken);
+            await context.Server.SendMessageAsync(new JsonRpcError { Id = id, Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.InvalidRequest, Message = "Invalid Request: expected a single JSON-RPC 2.0 object." } }, cancellationToken);
             return;
         }
 

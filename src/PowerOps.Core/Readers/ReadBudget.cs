@@ -14,6 +14,8 @@ internal sealed class ReadBudget(
 
     public bool Exceeded { get; private set; }
 
+    internal long Remaining => _remaining;
+
     public long MaxFileBytes { get; } = maxFileBytes;
 
     public long MaxTotalBytes { get; } = maxTotalBytes;

@@ -114,7 +114,7 @@ public class SarifReportTests
         var r = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
         var loc = r.GetProperty("locations")[0];
         Assert.Equal("my%20sol/%C3%B6/Other/a%20b.xml", loc.GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
-        Assert.False(loc.GetProperty("physicalLocation").TryGetProperty("region", out _));
+        Assert.Equal(1, loc.GetProperty("physicalLocation").GetProperty("region").GetProperty("startLine").GetInt32());
         Assert.True(IsValid(json));
         Assert.False(loc.TryGetProperty("logicalLocations", out _));
         Assert.Equal("error", r.GetProperty("level").GetString());
@@ -219,14 +219,22 @@ public class SarifReportTests
     }
 
     [Fact]
-    public void Zip_solution_points_at_the_zip_and_names_the_inner_file()
+    public void Zip_solution_points_at_the_zip_names_the_inner_file_and_keeps_start_line_1()
     {
-        var json = Sarif("x/S.ZIP", new Finding("PO001", Severity.Error, "m", "customizations.xml", null));
+        var json = Sarif("x/S.ZIP", new Finding("PO001", Severity.Error, "m", "customizations.xml", null), new Finding("PO038", Severity.Warning, "m", "Workflows/f.json", "A") { Line = 59 });
 
+        Assert.True(IsValid(json));
         using var doc = JsonDocument.Parse(json);
-        var loc = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0].GetProperty("locations")[0];
-        Assert.Equal("x/S.ZIP", loc.GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
-        Assert.Equal("customizations.xml", loc.GetProperty("logicalLocations")[0].GetProperty("fullyQualifiedName").GetString());
+        var results = doc.RootElement.GetProperty("runs")[0].GetProperty("results");
+        var first = results[0].GetProperty("locations")[0];
+        Assert.Equal("x/S.ZIP", first.GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
+        Assert.Equal(1, first.GetProperty("physicalLocation").GetProperty("region").GetProperty("startLine").GetInt32());
+        Assert.Equal("customizations.xml", first.GetProperty("logicalLocations")[0].GetProperty("fullyQualifiedName").GetString());
+
+        var flowLoc = results[1].GetProperty("locations")[0];
+        Assert.Equal("x/S.ZIP", flowLoc.GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
+        Assert.Equal(1, flowLoc.GetProperty("physicalLocation").GetProperty("region").GetProperty("startLine").GetInt32());
+        Assert.Equal("Workflows/f.json", flowLoc.GetProperty("logicalLocations")[0].GetProperty("fullyQualifiedName").GetString());
     }
 
     [Fact]

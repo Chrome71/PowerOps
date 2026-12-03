@@ -214,7 +214,7 @@ public static class FlowSimulator
 
         private static bool TakesMock(ActionInfo action) => MockedTypes.Contains(action.Type) || StaticResultOn(action.Definition);
 
-        private void Index(JsonObject? block, IReadOnlyList<string> loops)
+        private void Index(JsonObject? block, IReadOnlyList<string> loops, int depth = 0)
         {
             foreach (var (name, node) in block ?? new JsonObject())
             {
@@ -224,6 +224,12 @@ public static class FlowSimulator
                 }
 
                 var type = Str(action["type"]) ?? "";
+                if (string.Equals(type, "InitializeVariable", StringComparison.OrdinalIgnoreCase) && depth > 0)
+                {
+                    // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: global/top level only.
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}': InitializeVariable is only allowed at the top level of a flow.");
+                }
+
                 if (!_actions.TryAdd(name, new ActionInfo(name, type, action, loops)))
                 {
                     throw new RunStop(FlowRunOutcome.Unsupported, $"The flow has two actions named '{name}'.");
@@ -231,7 +237,7 @@ public static class FlowSimulator
 
                 foreach (var inner in Blocks(action, $"Action '{name}'"))
                 {
-                    Index(inner, type is "Foreach" or "Until" ? [.. loops, name] : loops);
+                    Index(inner, type is "Foreach" or "Until" ? [.. loops, name] : loops, depth + 1);
                 }
             }
         }

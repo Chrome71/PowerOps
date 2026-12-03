@@ -1388,4 +1388,39 @@ public class ImportCallTests
     {
         Assert.Equal(new string('x', 99), ImportCall.Printable(new string('x', 99) + "\U0001F600"));
     }
+
+    [Theory]
+    [InlineData("if true; then $P solution delete --name foo; fi")]
+    [InlineData("while true; do $P plugin push --id 1; done")]
+    [InlineData("! $P solution delete --name foo")]
+    [InlineData("for t in pac; do $t solution delete --name foo; done")]
+    [InlineData("PO=powerops; if true; then $PO plan sign-off plan.md; fi")]
+    [InlineData("echo `$P solution delete --name foo`")]
+    [InlineData("coproc $P solution delete --name foo")]
+    [InlineData("env $P solution delete --name foo")]
+    [InlineData("eval \"$C solution delete --name foo\"")]
+    [InlineData("sh -c \"$C solution delete --name foo\"")]
+    [InlineData("sh -c '$C solution delete --name foo'")]
+    [InlineData("FOO=1 alias p=pac; p solution delete --name foo")]
+    [InlineData("FOO=1 function p { pac \"$@\"; }; p solution delete --name foo")]
+    [InlineData("command $P solution delete --name foo")]
+    public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
+    {
+        var blocked = Blocked(Bash(command));
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("docker plugin push \"$TAG\"")]
+    [InlineData("time docker plugin push \"$TAG\"")]
+    [InlineData("cd ~/pac && sf data import tree -f plan.json")]
+    [InlineData("ls ~/pac; if true; then docker plugin push myorg/plugin:1.0; fi")]
+    [InlineData("sh -c 'git commit -m \"plan sign-off\"'")]
+    [InlineData("git commit -m \"plan sign-off checklist\"")]
+    [InlineData("command -v pac")]
+    public void Literal_non_pac_commands_with_trailing_variables_or_compound_text_stay_not_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
 }

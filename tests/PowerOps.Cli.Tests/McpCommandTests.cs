@@ -2503,7 +2503,7 @@ public sealed class McpCommandTests : IAsyncLifetime
         var reply = await raw.Read();
 
         Assert.Equal(-32600, (int)reply["error"]!["code"]!);
-        Assert.Equal("Invalid Request: expected a single JSON-RPC object with method.", (string)reply["error"]!["message"]!);
+        Assert.Equal("Invalid Request: expected a single JSON-RPC 2.0 object.", (string)reply["error"]!["message"]!);
         Assert.True(reply.AsObject().TryGetPropertyValue("id", out var echoed));
         Assert.Equal(id, echoed?.ToJsonString());
         await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);

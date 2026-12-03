@@ -151,7 +151,7 @@ public static partial class SolutionDiff
         (Solution Old, Solution New)? variants = null;
         if (old.Both && @new.Both && (old.ManagedVariant is not null || @new.ManagedVariant is not null) && !OverBudget(old) && !OverBudget(@new))
         {
-            var (managedOld, managedNew) = (Flavour(old, true) with { Managed = true }, Flavour(@new, true) with { Managed = true });
+            var (managedOld, managedNew) = (Flavour(old, true), Flavour(@new, true));
             Families(ref managedOld, ref managedNew);
             variants = (managedOld, managedNew);
         }
@@ -290,6 +290,7 @@ public static partial class SolutionDiff
         s.ManagedVariant is { } v && managed
             ? s with
             {
+                Managed = true,
                 Forms = v.Forms,
                 Views = v.Views,
                 AppModules = v.AppModules,
@@ -297,7 +298,7 @@ public static partial class SolutionDiff
                 Roles = v.Roles,
                 Unread = [.. s.Unread.Where(u => u.Kind is not ("form" or "view")), .. v.Unread],
             }
-            : s;
+            : s.Both && managed ? s with { Managed = true } : s;
 
     /// <summary>
     /// The changes plus each change of the managed flavour that the unmanaged one doesn't hold alike, marked `(managed variant)`, placed after the unmanaged change of its key.
@@ -369,7 +370,6 @@ public static partial class SolutionDiff
         List<UnreadItem> newUnread,
         List<Change> changes)
     {
-        var crossFlavour = old.Managed != @new.Managed;
         var budgetExceeded = oldUnread.Any(u => u.Kind == "structure" && u.Reason == "read-budget")
             || newUnread.Any(u => u.Kind == "structure" && u.Reason == "read-budget");
 
@@ -570,7 +570,7 @@ public static partial class SolutionDiff
                 oldForms.Where(f => bothTableNames.Contains(f.Table)),
                 newForms.Where(f => bothTableNames.Contains(f.Table)),
                 f => f.Id, f => $"{f.Table} {f.Kind}", null,
-                (a, b) => SameForm(a, b, crossFlavour) ? null : "definition changed",
+                (a, b) => SameForm(a, b, old.Managed, @new.Managed) ? null : "definition changed",
                 (a, b) => ("canonical-structured", a?.Digest, b?.Digest)));
 
             changes.AddRange(KeyedWithDigests("view",
@@ -590,23 +590,25 @@ public static partial class SolutionDiff
     }
 
     /// <summary>
-    /// Two forms are alike when their digests are; across flavours also when they differ only in `label` descriptions that one side has empty,
-    /// because a managed export empties some (observed in an unmanaged and managed export of one version). A text that changed is still a change.
+    /// Two forms are alike when their digests are; across flavours also when they differ only in `label` descriptions that the managed export leaves empty
+    /// (observed in an unmanaged and managed export of one version). A text that changed or a label description added only on the managed side is still a change.
     /// </summary>
-    private static bool SameForm(SolutionForm a, SolutionForm b, bool crossFlavour)
+    private static bool SameForm(SolutionForm a, SolutionForm b, bool aManaged, bool bManaged)
     {
         if (a.Digest == b.Digest)
         {
             return true;
         }
 
-        if (!crossFlavour || a.StructureDigest is null || a.StructureDigest != b.StructureDigest
+        if (aManaged == bManaged || a.StructureDigest is null || a.StructureDigest != b.StructureDigest
             || a.LabelDescriptions is not { } x || b.LabelDescriptions is not { } y || x.Count != y.Count)
         {
             return false;
         }
 
-        return x.Zip(y).All(p => p.First == p.Second || string.IsNullOrEmpty(p.First) || string.IsNullOrEmpty(p.Second));
+        return x.Zip(y).All(p => p.First == p.Second
+            || (bManaged && string.IsNullOrEmpty(p.Second))
+            || (aManaged && string.IsNullOrEmpty(p.First)));
     }
 
     private static string? AppModuleDetail(AppModule a, AppModule b)

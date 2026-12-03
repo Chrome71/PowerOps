@@ -1594,4 +1594,17 @@ public class FlowSimulatorTests
         var after = Snapshot();
         Assert.Equal(before, after);
     }
+
+    [Theory]
+    [InlineData("""{"S":{"type":"Scope","actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    [InlineData("""{"C":{"type":"If","expression":{"equals":[1,1]},"actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    [InlineData("""{"L":{"type":"Foreach","foreach":"@createArray(1)","actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    [InlineData("""{"U":{"type":"Until","expression":{"equals":[1,1]},"limit":{"count":1,"timeout":"PT1H"},"actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    public void InitializeVariable_nested_inside_a_container_is_unsupported(string actions)
+    {
+        var run = Run(actions);
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("top level", run.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

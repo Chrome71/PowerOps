@@ -154,25 +154,112 @@ internal static class StructuralReader
         return SolutionParser.NormalizeId(stem) ?? stem;
     }
 
-    /// <summary>The SHA-256 of a stream's bytes, charged to <paramref name="budget"/> without ever marking it exceeded; null past its per-file cap or what it has left.</summary>
+    /// <summary>The SHA-256 of a stream's bytes (with CRLF normalized to LF for text streams holding no zero byte), charged to <paramref name="budget"/> without ever marking it exceeded; null past its per-file cap or what it has left.</summary>
     public static string? HashStream(Stream source, ReadBudget budget)
     {
         using var stream = source;
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var chunk = new byte[81920];
-        long total = 0;
-        int n;
-        while ((n = stream.Read(chunk, 0, chunk.Length)) > 0)
+        if (stream.CanSeek)
         {
-            if ((total += n) > budget.MaxFileBytes || !budget.TryConsume(n))
+            var length = stream.Length - stream.Position;
+            if (length > budget.MaxFileBytes || length > budget.Remaining)
+            {
+                return null;
+            }
+        }
+
+        using var rawHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var textHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var chunk = new byte[81920];
+        var norm = new byte[chunk.Length + 1];
+        long total = 0;
+        var hasZero = false;
+        var pendingCr = false;
+
+        while (true)
+        {
+            var allowed = Math.Min(budget.MaxFileBytes - total, budget.Remaining);
+            if (allowed <= 0)
+            {
+                if (stream.CanSeek && stream.Position >= stream.Length)
+                {
+                    break;
+                }
+
+                // Non-seekable streams only reveal EOF with a 1-byte probe without overreading into an oversized payload.
+                if (stream.Read(chunk, 0, 1) > 0)
+                {
+                    return null;
+                }
+
+                break;
+            }
+
+            var take = (int)Math.Min(chunk.Length, allowed);
+            var n = stream.Read(chunk, 0, take);
+            if (n == 0)
+            {
+                break;
+            }
+
+            total += n;
+            if (!budget.TryConsume(n))
             {
                 return null;
             }
 
-            hash.AppendData(chunk, 0, n);
+            rawHash.AppendData(chunk, 0, n);
+            if (!hasZero)
+            {
+                if (Array.IndexOf(chunk, (byte)0, 0, n) >= 0)
+                {
+                    hasZero = true;
+                }
+                else
+                {
+                    var normLen = NormalizeTextChunk(chunk, n, norm, ref pendingCr);
+                    if (normLen > 0)
+                    {
+                        textHash.AppendData(norm, 0, normLen);
+                    }
+                }
+            }
         }
 
-        return Convert.ToHexStringLower(hash.GetHashAndReset());
+        if (!hasZero && pendingCr)
+        {
+            textHash.AppendData([(byte)'\r']);
+        }
+
+        return Convert.ToHexStringLower((hasZero ? rawHash : textHash).GetHashAndReset());
+    }
+
+    private static int NormalizeTextChunk(byte[] chunk, int n, byte[] norm, ref bool pendingCr)
+    {
+        var outIdx = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var b = chunk[i];
+            if (pendingCr)
+            {
+                if (b != (byte)'\n')
+                {
+                    norm[outIdx++] = (byte)'\r';
+                }
+
+                pendingCr = false;
+            }
+
+            if (b == (byte)'\r')
+            {
+                pendingCr = true;
+            }
+            else
+            {
+                norm[outIdx++] = b;
+            }
+        }
+
+        return outIdx;
     }
 
     /// <summary>`files:` and a digest of each file's path and content hash in ordinal path order; null without <paramref name="hashFile"/> or when a file can't be hashed.</summary>

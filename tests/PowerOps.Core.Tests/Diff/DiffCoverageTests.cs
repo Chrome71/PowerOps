@@ -780,4 +780,124 @@ public class DiffCoverageTests
         Assert.Equal(["WebResources: 1 element not compared by diff"], diff.NotCompared);
         Assert.Equal(["Changed solution managed: managed → unmanaged"], Lines(SolutionDiff.Compare(managed, unmanaged)));
     }
+
+    private sealed class TrackingStream(byte[] data, bool canSeek) : Stream
+    {
+        private int _pos;
+
+        public long BytesRead { get; private set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => canSeek;
+
+        public override bool CanWrite => false;
+
+        public override long Length => canSeek ? data.Length : throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => canSeek ? _pos : throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var n = Math.Min(count, data.Length - _pos);
+            if (n <= 0)
+            {
+                return 0;
+            }
+
+            Array.Copy(data, _pos, buffer, offset, n);
+            _pos += n;
+            BytesRead += n;
+            return n;
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void HashStream_respects_budget_without_overreading_and_normalizes_text_crlf()
+    {
+        // Seekable stream over budget returns null reading zero bytes; non-seekable stops at budget + 1 EOF probe byte.
+        var payload = "0123456789A"u8.ToArray();
+        var seekable = new TrackingStream(payload, canSeek: true);
+        Assert.Null(StructuralReader.HashStream(seekable, new ReadBudget(maxTotalBytes: 4)));
+        Assert.Equal(0, seekable.BytesRead);
+
+        var unseekable = new TrackingStream(payload, canSeek: false);
+        var b4 = new ReadBudget(maxTotalBytes: 4);
+        Assert.Null(StructuralReader.HashStream(unseekable, b4));
+        Assert.True(unseekable.BytesRead <= 5, $"Read {unseekable.BytesRead} bytes on 4-byte budget");
+        Assert.False(b4.Exceeded);
+
+        // Exact fit succeeds.
+        Assert.NotNull(StructuralReader.HashStream(new TrackingStream("abcd"u8.ToArray(), canSeek: false), new ReadBudget(maxTotalBytes: 4)));
+
+        // CRLF text (including a CRLF pair split at the 81920-byte chunk boundary) hashes equal to LF, while binary holding NUL preserves raw bytes.
+        var prefix = new string('x', 81919);
+        var crlfBoundary = System.Text.Encoding.UTF8.GetBytes(prefix + "\r\ntail\r\n");
+        var lfBoundary = System.Text.Encoding.UTF8.GetBytes(prefix + "\ntail\n");
+        Assert.Equal(
+            StructuralReader.HashStream(new MemoryStream(lfBoundary), new ReadBudget()),
+            StructuralReader.HashStream(new MemoryStream(crlfBoundary), new ReadBudget()));
+
+        Assert.NotEqual(
+            StructuralReader.HashStream(new MemoryStream([0, (byte)'\r', (byte)'\n']), new ReadBudget()),
+            StructuralReader.HashStream(new MemoryStream([0, (byte)'\n']), new ReadBudget()));
+    }
+
+    [Fact]
+    public void Both_against_managed_reports_cleared_form_label_and_cross_flavour_only_ignores_managed_side_blanks()
+    {
+        static string LabeledForm(string? desc) =>
+            $"<forms><systemform><formid>{{{G1}}}</formid><form><tabs><tab name=\"t\"><labels><label description=\"{desc ?? ""}\" languagecode=\"1033\" /></labels></tab></tabs></form></systemform></forms>";
+
+        using var bothFolder = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest("S", "1.0.0.0", "2", "pub", "p"))
+            .Write("Other/Customizations.xml", "<ImportExportXml><Entities /><Roles /></ImportExportXml>")
+            .Write("Entities/p_Item/Entity.xml", """<Entity><Name LocalizedName="Item" OriginalName="Item">p_Item</Name><EntityInfo><entity Name="p_Item"><attributes /></entity></EntityInfo><FormXml /><SavedQueries /><RibbonDiffXml /></Entity>""")
+            .Write($"Entities/p_Item/FormXml/main/{{{G1}}}.xml", LabeledForm("Main title"))
+            .Write($"Entities/p_Item/FormXml/main/{{{G1}}}_managed.xml", LabeledForm("Main title"));
+
+        using var managedCleared = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest("S", "1.0.0.0", "1", "pub", "p"))
+            .Write("Other/Customizations.xml", "<ImportExportXml><Entities /><Roles /></ImportExportXml>")
+            .Write("Entities/p_Item/Entity.xml", """<Entity><Name LocalizedName="Item" OriginalName="Item">p_Item</Name><EntityInfo><entity Name="p_Item"><attributes /></entity></EntityInfo><FormXml /><SavedQueries /><RibbonDiffXml /></Entity>""")
+            .Write($"Entities/p_Item/FormXml/main/{{{G1}}}.xml", LabeledForm(""));
+
+        // Both vs managed is comparing managed-vs-managed, so clearing a label description MUST be reported.
+        var bothDiff = SolutionDiff.Compare(Load(bothFolder.Path), Load(managedCleared.Path));
+        Assert.Equal([$"Changed form {G1}: definition changed"], Lines(bothDiff));
+
+        // Real unmanaged-vs-managed: unmanaged has text and managed clears it -> suppressed; reverse (unmanaged blank, managed has text) -> reported.
+        using var unmanagedWithDesc = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest("S", "1.0.0.0", "0", "pub", "p"))
+            .Write("Other/Customizations.xml", "<ImportExportXml><Entities /><Roles /></ImportExportXml>")
+            .Write("Entities/p_Item/Entity.xml", """<Entity><Name LocalizedName="Item" OriginalName="Item">p_Item</Name><EntityInfo><entity Name="p_Item"><attributes /></entity></EntityInfo><FormXml /><SavedQueries /><RibbonDiffXml /></Entity>""")
+            .Write($"Entities/p_Item/FormXml/main/{{{G1}}}.xml", LabeledForm("Main title"));
+        using var unmanagedBlank = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest("S", "1.0.0.0", "0", "pub", "p"))
+            .Write("Other/Customizations.xml", "<ImportExportXml><Entities /><Roles /></ImportExportXml>")
+            .Write("Entities/p_Item/Entity.xml", """<Entity><Name LocalizedName="Item" OriginalName="Item">p_Item</Name><EntityInfo><entity Name="p_Item"><attributes /></entity></EntityInfo><FormXml /><SavedQueries /><RibbonDiffXml /></Entity>""")
+            .Write($"Entities/p_Item/FormXml/main/{{{G1}}}.xml", LabeledForm(""));
+        using var managedWithDesc = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest("S", "1.0.0.0", "1", "pub", "p"))
+            .Write("Other/Customizations.xml", "<ImportExportXml><Entities /><Roles /></ImportExportXml>")
+            .Write("Entities/p_Item/Entity.xml", """<Entity><Name LocalizedName="Item" OriginalName="Item">p_Item</Name><EntityInfo><entity Name="p_Item"><attributes /></entity></EntityInfo><FormXml /><SavedQueries /><RibbonDiffXml /></Entity>""")
+            .Write($"Entities/p_Item/FormXml/main/{{{G1}}}.xml", LabeledForm("Main title"));
+
+        Assert.Equal(["Changed solution managed: unmanaged → managed"], Lines(SolutionDiff.Compare(Load(unmanagedWithDesc.Path), Load(managedCleared.Path))));
+        Assert.Equal(
+            ["Changed solution managed: unmanaged → managed", $"Changed form {G1}: definition changed"],
+            Lines(SolutionDiff.Compare(Load(unmanagedBlank.Path), Load(managedWithDesc.Path))));
+    }
 }
