@@ -693,11 +693,11 @@ public static partial class SolutionDiff
         var rawDigest = CanonicalXml.Sha256($"{state}\n{modern}\n{w.ClientData}");
         try
         {
-            var clean = WithoutOperationMetadataIds(JsonNode.Parse(w.ClientData));
+            var (clean, orderedActionMaps) = CleanWorkflowJson(JsonNode.Parse(w.ClientData));
             using var ms = new MemoryStream();
             using (var writer = new Utf8JsonWriter(ms, CanonicalWriterOptions))
             {
-                WriteCanonicalJson(writer, clean);
+                WriteCanonicalJson(writer, clean, orderedActionMaps);
             }
 
             var json = System.Text.Encoding.UTF8.GetString(ms.ToArray());
@@ -709,7 +709,7 @@ public static partial class SolutionDiff
         }
     }
 
-    private static void WriteCanonicalJson(Utf8JsonWriter writer, JsonNode? node)
+    private static void WriteCanonicalJson(Utf8JsonWriter writer, JsonNode? node, HashSet<JsonObject> orderedActionMaps)
     {
         switch (node)
         {
@@ -718,10 +718,11 @@ public static partial class SolutionDiff
                 break;
             case JsonObject obj:
                 writer.WriteStartObject();
-                foreach (var prop in Flows.Expression.CanonicalProperties(obj))
+                var properties = orderedActionMaps.Contains(obj) ? obj : Flows.Expression.CanonicalProperties(obj);
+                foreach (var prop in properties)
                 {
                     writer.WritePropertyName(prop.Key);
-                    WriteCanonicalJson(writer, prop.Value);
+                    WriteCanonicalJson(writer, prop.Value, orderedActionMaps);
                 }
 
                 writer.WriteEndObject();
@@ -730,7 +731,7 @@ public static partial class SolutionDiff
                 writer.WriteStartArray();
                 foreach (var item in arr)
                 {
-                    WriteCanonicalJson(writer, item);
+                    WriteCanonicalJson(writer, item, orderedActionMaps);
                 }
 
                 writer.WriteEndArray();
@@ -1118,9 +1119,11 @@ public static partial class SolutionDiff
 
         try
         {
-            // Order- and whitespace-insensitive structural equality (preserving int vs float numeric token kind as FlowSimulator does).
+            // Order- and whitespace-insensitive structural equality (preserving int vs float numeric token kind and workflow action-map member order as FlowSimulator does).
             // operationMetadataId is a designer-generated GUID that can change on a re-save without a real edit, so it is dropped first.
-            return JsonNodesEqual(WithoutOperationMetadataIds(JsonNode.Parse(a)), WithoutOperationMetadataIds(JsonNode.Parse(b)));
+            var (leftRoot, leftOrdered) = CleanWorkflowJson(JsonNode.Parse(a));
+            var (rightRoot, rightOrdered) = CleanWorkflowJson(JsonNode.Parse(b));
+            return JsonNodesEqual(leftRoot, rightRoot, leftOrdered, rightOrdered);
         }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {
@@ -1128,7 +1131,7 @@ public static partial class SolutionDiff
         }
     }
 
-    private static bool JsonNodesEqual(JsonNode? left, JsonNode? right)
+    private static bool JsonNodesEqual(JsonNode? left, JsonNode? right, HashSet<JsonObject> leftOrdered, HashSet<JsonObject> rightOrdered)
     {
         if (left is null || right is null)
         {
@@ -1138,11 +1141,11 @@ public static partial class SolutionDiff
         return (left, right) switch
         {
             (JsonObject lo, JsonObject ro) => lo.Count == ro.Count
-                && Flows.Expression.CanonicalProperties(lo)
-                    .Zip(Flows.Expression.CanonicalProperties(ro), (l, r) => string.Equals(l.Key, r.Key, StringComparison.Ordinal) && JsonNodesEqual(l.Value, r.Value))
+                && (leftOrdered.Contains(lo) ? lo : Flows.Expression.CanonicalProperties(lo))
+                    .Zip(rightOrdered.Contains(ro) ? ro : Flows.Expression.CanonicalProperties(ro), (l, r) => string.Equals(l.Key, r.Key, StringComparison.Ordinal) && JsonNodesEqual(l.Value, r.Value, leftOrdered, rightOrdered))
                     .All(eq => eq),
             (JsonArray la, JsonArray ra) => la.Count == ra.Count
-                && la.Zip(ra, JsonNodesEqual).All(eq => eq),
+                && la.Zip(ra, (l, r) => JsonNodesEqual(l, r, leftOrdered, rightOrdered)).All(eq => eq),
             (JsonValue lv, JsonValue rv) => lv.GetValueKind() == JsonValueKind.Number && rv.GetValueKind() == JsonValueKind.Number
                 ? string.Equals(Flows.ExpressionFunctions.CanonicalNumber(lv), Flows.ExpressionFunctions.CanonicalNumber(rv), StringComparison.Ordinal)
                 : JsonNode.DeepEquals(lv, rv),
@@ -1150,9 +1153,10 @@ public static partial class SolutionDiff
         };
     }
 
-    // Only properties.definition's triggers and actions are cleaned; the same holders FlowDefinition.WalkActions walks, to any depth.
-    private static JsonNode? WithoutOperationMetadataIds(JsonNode? root)
+    // Only properties.definition's triggers and actions are cleaned; the same holders FlowDefinition.WalkActions and FlowSimulator.Blocks walk, to any depth.
+    private static (JsonNode? Root, HashSet<JsonObject> OrderedActionMaps) CleanWorkflowJson(JsonNode? root)
     {
+        var orderedActionMaps = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
         if (root is JsonObject r && r["properties"] is JsonObject p && p["definition"] is JsonObject definition)
         {
             if (definition["triggers"] is JsonObject triggers)
@@ -1163,30 +1167,32 @@ public static partial class SolutionDiff
                 }
             }
 
-            StripActions(definition);
+            StripActions(definition, orderedActionMaps);
         }
 
-        return root;
+        return (root, orderedActionMaps);
     }
 
-    private static void StripActions(JsonNode? holder)
+    private static void StripActions(JsonNode? holder, HashSet<JsonObject> orderedActionMaps)
     {
         if (holder is not JsonObject h || h["actions"] is not JsonObject actions)
         {
             return;
         }
 
+        // Kahn tie-breaking in FlowSimulator executes ready sibling actions in definition order, so action-map key order is semantically significant.
+        orderedActionMaps.Add(actions);
         foreach (var a in actions.Select(x => x.Value).OfType<JsonObject>().ToList())
         {
             (a["metadata"] as JsonObject)?.Remove("operationMetadataId");
-            StripActions(a);
-            StripActions(a["else"]);
-            StripActions(a["default"]);
+            StripActions(a, orderedActionMaps);
+            StripActions(a["else"], orderedActionMaps);
+            StripActions(a["default"], orderedActionMaps);
             if (a["cases"] is JsonObject cases)
             {
                 foreach (var c in cases.Select(x => x.Value).ToList())
                 {
-                    StripActions(c);
+                    StripActions(c, orderedActionMaps);
                 }
             }
         }

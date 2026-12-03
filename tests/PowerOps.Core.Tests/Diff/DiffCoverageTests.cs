@@ -41,7 +41,7 @@ public class DiffCoverageTests
         // A component listed twice is not the same set as once, and a different component is a change.
         Assert.NotEqual(ordered, Digest("""<AppModuleComponents><AppModuleComponent type="1" schemaName="a" /><AppModuleComponent type="1" schemaName="a" /><AppModuleComponent type="1" schemaName="b" /><AppModuleComponent type="60" id="{AA}" /></AppModuleComponents>"""));
         Assert.NotEqual(ordered, Digest("""<AppModuleComponents><AppModuleComponent type="1" schemaName="a" /><AppModuleComponent type="1" schemaName="c" /><AppModuleComponent type="60" id="{AA}" /></AppModuleComponents>"""));
-        Assert.Equal(5, CanonicalXml.CanonicalizerVersion);
+        Assert.Equal(6, CanonicalXml.CanonicalizerVersion);
     }
 
     // ---- A3: Both packages ----

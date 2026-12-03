@@ -5,10 +5,10 @@ using System.Xml.Linq;
 
 namespace PowerOps.Core.Readers;
 
-/// <summary>Deterministic canonical XML normalization and SHA-256 digests for structural diffing (canonicalizerVersion 5: app-module components are order-invariant, workflow digests encode StateCode/ModernFlowType/ClientData, JSON floats and leading-zero/huge zero exponents use canonical decimals, and case-colliding JSON key order is preserved).</summary>
+/// <summary>Deterministic canonical XML normalization and SHA-256 digests for structural diffing (canonicalizerVersion 6: app-module components are order-invariant, workflow digests encode StateCode/ModernFlowType/ClientData with workflow action-map member order preserved, JSON floats and leading-zero/huge zero exponents use canonical decimals, and case-colliding JSON key order is preserved).</summary>
 internal static class CanonicalXml
 {
-    public const int CanonicalizerVersion = 5;
+    public const int CanonicalizerVersion = 6;
 
     public static string Sha256(string text) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));

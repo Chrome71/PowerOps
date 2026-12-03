@@ -254,7 +254,7 @@ public static class ExpressionFunctions
     }
 
     /// <summary>The capture run (M06, M07, M08): null equals only null, a boolean only a boolean, numbers by value; strings are compared ordinally (not on Learn, plan "Not on Learn").</summary>
-    private static bool Equal(JsonNode? x, JsonNode? y)
+    internal static bool Equal(JsonNode? x, JsonNode? y)
     {
         if (x is null || y is null)
         {

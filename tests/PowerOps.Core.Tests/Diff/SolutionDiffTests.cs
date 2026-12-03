@@ -1427,4 +1427,45 @@ public class SolutionDiffTests
         Assert.Equal("definition changed", cCollision.Detail);
         Assert.NotEqual(cCollision.BeforeDigest, cCollision.AfterDigest);
     }
+
+    [Fact]
+    public void Swapping_ready_workflow_action_map_order_at_any_nesting_is_a_change_while_data_objects_stay_order_insensitive()
+    {
+        static Solution WithBody(string json) => B.Empty() with { Workflows = [B.Flow() with { ClientData = json }] };
+
+        var siblingAb = WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"Init":{"type":"InitializeVariable","inputs":{"variables":[{"name":"s","type":"string","value":""}]},"runAfter":{}},"A":{"type":"SetVariable","inputs":{"name":"s","value":"A"},"runAfter":{"Init":["Succeeded"]}},"B":{"type":"SetVariable","inputs":{"name":"s","value":"B"},"runAfter":{"Init":["Succeeded"]}}}}}}""");
+        var siblingBa = WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"Init":{"type":"InitializeVariable","inputs":{"variables":[{"name":"s","type":"string","value":""}]},"runAfter":{}},"B":{"type":"SetVariable","inputs":{"name":"s","value":"B"},"runAfter":{"Init":["Succeeded"]}},"A":{"type":"SetVariable","inputs":{"name":"s","value":"A"},"runAfter":{"Init":["Succeeded"]}}}}}}""");
+        var topSwap = SolutionDiff.Compare(siblingAb, siblingBa);
+        var cTop = Assert.Single(topSwap.Changes);
+        Assert.True(topSwap.Complete);
+        Assert.Equal("definition changed", cTop.Detail);
+        Assert.NotEqual(cTop.BeforeDigest, cTop.AfterDigest);
+
+        var scopeSwap = SolutionDiff.Compare(
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":{"A":{"type":"SetVariable"},"B":{"type":"SetVariable"}}}}}}}"""),
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":{"B":{"type":"SetVariable"},"A":{"type":"SetVariable"}}}}}}}"""));
+        Assert.NotEqual(Assert.Single(scopeSwap.Changes).BeforeDigest, scopeSwap.Changes[0].AfterDigest);
+
+        var elseSwap = SolutionDiff.Compare(
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"I":{"type":"If","else":{"actions":{"A":{"type":"Compose"},"B":{"type":"Compose"}}}}}}}}"""),
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"I":{"type":"If","else":{"actions":{"B":{"type":"Compose"},"A":{"type":"Compose"}}}}}}}}"""));
+        Assert.NotEqual(Assert.Single(elseSwap.Changes).BeforeDigest, elseSwap.Changes[0].AfterDigest);
+
+        var caseSwap = SolutionDiff.Compare(
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"W":{"type":"Switch","cases":{"C1":{"actions":{"A":{"type":"Compose"},"B":{"type":"Compose"}}}}}}}}}"""),
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"W":{"type":"Switch","cases":{"C1":{"actions":{"B":{"type":"Compose"},"A":{"type":"Compose"}}}}}}}}}"""));
+        Assert.NotEqual(Assert.Single(caseSwap.Changes).BeforeDigest, caseSwap.Changes[0].AfterDigest);
+
+        var defaultSwap = SolutionDiff.Compare(
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"W":{"type":"Switch","default":{"actions":{"A":{"type":"Compose"},"B":{"type":"Compose"}}}}}}}}"""),
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"W":{"type":"Switch","default":{"actions":{"B":{"type":"Compose"},"A":{"type":"Compose"}}}}}}}}"""));
+        Assert.NotEqual(Assert.Single(defaultSwap.Changes).BeforeDigest, defaultSwap.Changes[0].AfterDigest);
+
+        // An ordinary JSON object in inputs — even one named "actions" — remains order-insensitive.
+        var dataReordered = SolutionDiff.Compare(
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"Compose","inputs":{"b":2,"actions":{"B":1,"A":2},"a":1}}}}}}"""),
+            WithBody("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"Compose","inputs":{"a":1,"actions":{"A":2,"B":1},"b":2}}}}}}"""));
+        Assert.True(dataReordered.Complete);
+        Assert.Empty(dataReordered.Changes);
+    }
 }

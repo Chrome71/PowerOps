@@ -845,4 +845,25 @@ public class FlowTestTests
 
         Assert.Equal(["a.flowtest.json"], found);
     }
+
+    [Fact]
+    public void Numeric_output_assertions_compare_large_and_zero_exponent_numbers_exactly_and_reject_extreme_exponents_cleanly()
+    {
+        var zeroFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('0e99999999999999999999')","runAfter":{}}}""");
+        var hugeEqFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('1.0e99999999999999999999')","runAfter":{}}}""");
+        var nestedFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('{\"v\":[0e99999999999999999999, 9223372036854775808]}')","runAfter":{}}}""");
+        var extremeFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('1e__9__')","runAfter":{}}}""".Replace("__9__", new string('9', 10_001), StringComparison.Ordinal));
+
+        Assert.Equal(FlowTestOutcome.Passed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":0.0}]"""), zeroFlow).Outcome);
+        var failZero = RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":1.0}]"""), zeroFlow);
+        Assert.Equal(FlowTestOutcome.Failed, failZero.Outcome);
+        Assert.False(Assert.Single(failZero.Assertions).Passed);
+
+        Assert.Equal(FlowTestOutcome.Passed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":10e99999999999999999998}]"""), hugeEqFlow).Outcome);
+        Assert.Equal(FlowTestOutcome.Passed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":{"v":[0.0, 9223372036854775808]}}]"""), nestedFlow).Outcome);
+        Assert.Equal(FlowTestOutcome.Failed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":{"v":[0.0, 9223372036854775809]}}]"""), nestedFlow).Outcome);
+
+        var unsupported = RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":1.0}]"""), extremeFlow);
+        Assert.Equal(FlowTestOutcome.Unsupported, unsupported.Outcome);
+    }
 }

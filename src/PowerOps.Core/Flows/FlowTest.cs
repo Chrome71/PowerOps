@@ -368,8 +368,15 @@ public static class FlowTestRunner
 
         var actions = new HashSet<string>();
         ActionNames(definition, actions);
-        var results = test.Assertions.Select((a, i) => Check(i, a, run, actions)).ToList();
-        return new FlowTestResult(file, workflow.Name, solution.UniqueName, results.All(r => r.Passed) ? FlowTestOutcome.Passed : FlowTestOutcome.Failed, run.Status, null, results);
+        try
+        {
+            var results = test.Assertions.Select((a, i) => Check(i, a, run, actions)).ToList();
+            return new FlowTestResult(file, workflow.Name, solution.UniqueName, results.All(r => r.Passed) ? FlowTestOutcome.Passed : FlowTestOutcome.Failed, run.Status, null, results);
+        }
+        catch (UnsupportedException e)
+        {
+            return Stop(FlowTestOutcome.Unsupported, e.Message, workflow.Name, solution.UniqueName);
+        }
     }
 
     private static string Named(Solution s, string? location) =>
@@ -597,5 +604,5 @@ public static class FlowTestRunner
         return true;
     }
 
-    private static bool Same(JsonNode? a, JsonNode? b) => a is null || b is null ? a is null && b is null : JsonNode.DeepEquals(a, b);
+    private static bool Same(JsonNode? a, JsonNode? b) => ExpressionFunctions.Equal(a, b);
 }
