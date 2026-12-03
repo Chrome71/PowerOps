@@ -107,6 +107,13 @@ public static partial class InventoryReport
             [.. raw.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(N)];
 
         var flows = RuleHelpers.CloudFlows(s).ToList();
+        foreach (var (w, f) in flows)
+        {
+            if (f.EnvelopeError is { } envelopeError)
+            {
+                throw new InvalidDataException($"{w.File}: {envelopeError}");
+            }
+        }
         var notRead = new List<string>();
         if (loaded.FromYaml)
         {

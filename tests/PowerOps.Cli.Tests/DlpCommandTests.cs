@@ -411,8 +411,14 @@ public class DlpCommandTests : IDisposable
 
     [Theory]
     [InlineData("{}", true)]
+    [InlineData("""{"properties":null}""", true)]
     [InlineData("""{"properties":{"definition":null}}""", true)]
     [InlineData("""{"properties":{"definition":{"actions":[]}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"S":{"type":"Scope","actions":[]}}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"C":{"type":"If","expression":true,"actions":{},"else":[]}}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"Sw":{"type":"Switch","expression":1,"cases":[]}}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{},"default":[]}}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"S":{"type":"Scope","actions":{"Bad":null}}}}}}""", true)]
     [InlineData("""{"properties":{"connectionReferences":{},"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"c":{"type":"Compose","inputs":1}}}}}""", false)]
     public void Malformed_cloud_flow_in_zip_exits_3_and_names_workflow_member(string clientData, bool expectError)
     {

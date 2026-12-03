@@ -42,13 +42,17 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         "common", "organizations", "consumers",
     };
 
-    // Matches user/email principals (alice@contoso.com) while ignoring Graph/OData query annotations (@microsoft.graph.downloadUrl, @odata.id).
-    [GeneratedRegex(@"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
-    private static partial Regex EmbeddedPrincipal();
+    // Matches @<host> tokens anywhere in URLs/queries so UPNs and `@contoso.com` filters are caught while Graph/OData annotations (`@odata.*`, `@microsoft.graph.*`) are filtered out below.
+    [GeneratedRegex(@"@([a-z0-9-]+(?:\.[a-z0-9-]+)+)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex EmbeddedAtDomain();
 
     // Matches tenant-specific SharePoint or Dataverse hosts embedded in a Graph/portal path or query (e.g. /sites/contoso.sharepoint.com:).
     [GeneratedRegex(@"\b[a-z0-9-]+\.(?:sharepoint\.(?:com|us|cn)|(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn))\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex EmbeddedTenantHost();
+
+    // Matches Graph /domains/<domain> paths naming a specific domain while leaving the /domains collection endpoint quiet.
+    [GeneratedRegex(@"(?:^|/)domains/[^/?#]+\.[^/?#]+", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex GraphDomainPath();
 
     // NonBacktracking: the backtracking engine took quadratic time on a long value of dots (R-3).
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.NonBacktracking)]
@@ -78,7 +82,23 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         }
 
         var unescaped = Uri.UnescapeDataString(u.AbsoluteUri);
-        if (EmbeddedPrincipal().IsMatch(unescaped) || EmbeddedTenantHost().IsMatch(u.AbsolutePath + u.Query))
+        foreach (Match atMatch in EmbeddedAtDomain().Matches(unescaped))
+        {
+            var host = atMatch.Groups[1].Value;
+            if (!host.StartsWith("odata.", StringComparison.OrdinalIgnoreCase)
+                && !host.StartsWith("microsoft.graph.", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (EmbeddedTenantHost().IsMatch(u.AbsolutePath + u.Query))
+        {
+            return false;
+        }
+
+        if (string.Equals(u.Host, "graph.microsoft.com", StringComparison.OrdinalIgnoreCase)
+            && GraphDomainPath().IsMatch(Uri.UnescapeDataString(u.AbsolutePath)))
         {
             return false;
         }

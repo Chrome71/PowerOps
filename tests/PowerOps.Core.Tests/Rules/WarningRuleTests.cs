@@ -3460,12 +3460,18 @@ public class WarningRuleTests
     [InlineData("https://graph.microsoft.com/v1.0/users/alice@contoso.com", true)]
     [InlineData("https://graph.microsoft.com/v1.0/users/alice%40contoso.com", true)]
     [InlineData("https://graph.microsoft.com/v1.0/sites/contoso.sharepoint.com:/sites/team", true)]
+    [InlineData("https://graph.microsoft.com/v1.0/domains/contoso.com", true)]
+    [InlineData("https://graph.microsoft.com/beta/domains/contoso.onmicrosoft.com/verificationDnsRecords", true)]
+    [InlineData("https://graph.microsoft.com/v1.0/users?$filter=endswith(mail,'@contoso.com')", true)]
+    [InlineData("https://graph.microsoft.com/v1.0/users?$select=id,@microsoft.graph.downloadUrl&$filter=endswith(mail,'@contoso.com')", true)]
     [InlineData("https://login.microsoftonline.com/", false)]
     [InlineData("https://login.microsoftonline.com/error?code=50058", false)]
     [InlineData("https://login.microsoftonline.com/common/oauth2/v2.0/token", false)]
     [InlineData("https://login.microsoftonline.com/organizations/v2.0", false)]
     [InlineData("https://login.microsoftonline.com/consumers", false)]
     [InlineData("https://graph.microsoft.com/v1.0/me", false)]
+    [InlineData("https://graph.microsoft.com/v1.0/domains", false)]
+    [InlineData("https://graph.microsoft.com/v1.0/groups?$select=id,members@odata.count", false)]
     [InlineData("https://graph.microsoft.com/v1.0/me/drive/root/children?$select=id,name,@microsoft.graph.downloadUrl", false)]
     public void PO007_flags_tenant_specific_entra_paths_and_upn_paths_while_exempting_multitenant_endpoints(string url, bool expectsFinding)
     {

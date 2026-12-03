@@ -746,4 +746,19 @@ public class DlpEvaluatorTests
         Assert.Equal("permitted", result.Result);
         Assert.Empty(result.Resources);
     }
+
+    [Theory]
+    [InlineData("""{"properties":null}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true,"actions":{},"else":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{},"default":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":{"Bad":null}}}}}}""")]
+    public void Nested_malformed_cloud_flow_envelope_throws_InvalidDataException(string clientData)
+    {
+        var bad = new Workflow("11111111-1111-1111-1111-111111111111", "BadNested", 5, 1, "Workflows/BadNested.json", clientData);
+
+        var ex = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [bad] })));
+        Assert.StartsWith("Workflows/BadNested.json:", ex.Message, StringComparison.Ordinal);
+    }
 }

@@ -127,4 +127,28 @@ public class InventoryCommandTests : IDisposable
         Assert.Equal($"error: path not found: {Redaction.Placeholder}\n", Run("inventory", url).Err);
         Assert.Equal($"error: path not found: {url}\n", Run("inventory", url, "--show-values").Err);
     }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"properties":{"definition":null}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true,"actions":{},"else":[]}}}}}""")]
+    public void Malformed_cloud_flow_envelope_exits_3_and_names_workflow_file(string clientData)
+    {
+        Directory.CreateDirectory(Path.Combine(_temp, "Other"));
+        Directory.CreateDirectory(Path.Combine(_temp, "Workflows"));
+        File.WriteAllText(Path.Combine(_temp, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>BadEnv</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(_temp, "Workflows", "BadEnv.json.data.xml"), """
+            <Workflow WorkflowId="{AA-11}" Name="Bad env"><JsonFileName>/Workflows/BadEnv.json</JsonFileName><Category>5</Category><StateCode>0</StateCode></Workflow>
+            """);
+        File.WriteAllText(Path.Combine(_temp, "Workflows", "BadEnv.json"), clientData);
+
+        var (code, output, err) = Run("inventory", _temp);
+
+        Assert.Equal(3, code);
+        Assert.Equal("", output);
+        Assert.Contains("Workflows/BadEnv.json:", err, StringComparison.Ordinal);
+    }
 }

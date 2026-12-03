@@ -1176,4 +1176,17 @@ public class InventoryReportTests
             Assert.Contains(ambigReport.NotRead, n => n.Contains("has no readable connector id", StringComparison.Ordinal));
         }
     }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"properties":null}""")]
+    [InlineData("""{"properties":{"definition":null}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":[]}}}}}""")]
+    public void Malformed_cloud_flow_envelope_throws_InvalidDataException(string clientData)
+    {
+        var bad = new Workflow(G1, "BadEnv", 5, 1, "Workflows/BadEnv.json", clientData);
+
+        var ex = Assert.Throws<InvalidDataException>(() => One(B.Empty() with { Workflows = [bad] }));
+        Assert.Contains("Workflows/BadEnv.json:", ex.Message, StringComparison.Ordinal);
+    }
 }

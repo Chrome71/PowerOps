@@ -258,6 +258,31 @@ public static class FlowSimulator
                     throw new RunStop(FlowRunOutcome.Unsupported, $"The flow has two actions named '{name}'.");
                 }
 
+                if (string.Equals(type, "Switch", StringComparison.OrdinalIgnoreCase)
+                    && Field<JsonObject>(action, "cases", $"Action '{name}'") is { } cases)
+                {
+                    var seenCaseValues = new List<JsonNode?>();
+                    foreach (var (caseName, caseNode) in cases)
+                    {
+                        if (caseNode is not JsonObject caseObj)
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' that is not an object.");
+                        }
+
+                        if (!caseObj.TryGetPropertyValue("case", out var caseValue))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' with no 'case' value.");
+                        }
+
+                        if (seenCaseValues.Any(prev => JsonNode.DeepEquals(prev, caseValue)))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has duplicate Switch case value on '{caseName}'.");
+                        }
+
+                        seenCaseValues.Add(caseValue);
+                    }
+                }
+
                 foreach (var inner in Blocks(action, $"Action '{name}'"))
                 {
                     Index(inner, type is "Foreach" or "Until" ? [.. loops, name] : loops, depth + 1);

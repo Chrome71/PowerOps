@@ -1613,6 +1613,9 @@ public class FlowSimulatorTests
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":[],"default":{"actions":{"Ok":{"type":"Compose","inputs":1}}},"runAfter":{}}}""", "'cases'")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"a":{"case":2,"actions":{}}},"default":[],"runAfter":{}}}""", "'default'")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":[]},"default":{"actions":{}},"runAfter":{}}}""", "case 'c1'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"actions":{}},"c2":{"case":1,"actions":{"Fail":{"type":"Compose","inputs":"@variables('missing')"}}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":"a","cases":{"c1":{"case":"a","actions":{}},"c2":{"case":"a","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "no 'case' value")]
     public void Malformed_branch_containers_are_unsupported(string actions, string expectedToken)
     {
         var run = Run(actions);

@@ -204,7 +204,7 @@ public sealed partial record FlowDefinition(
             var envDefaults = new List<EnvironmentVariableDefault>();
             var all = new List<FlowAction>();
 
-            if (Get(doc.RootElement, "properties") is not { } props)
+            if (Get(doc.RootElement, "properties") is not { ValueKind: JsonValueKind.Object } props)
             {
                 return new FlowDefinition(connections, envVars, children, literals, [], 0, 0, [])
                 {
@@ -305,7 +305,7 @@ public sealed partial record FlowDefinition(
                     }
                 }
 
-                WalkActions(defEl, DefinitionKey, null, lines, 0, null, connections, ref actionCount, ref maxDepth, nestedLoops, dataverse, all);
+                WalkActions(defEl, DefinitionKey, null, lines, 0, null, connections, ref actionCount, ref maxDepth, nestedLoops, dataverse, all, ref envelopeError);
                 Walk(defEl, 0, false, false, children, literals);
             }
             else
@@ -328,19 +328,30 @@ public sealed partial record FlowDefinition(
         }
     }
 
-    /// <summary>Counts and records the actions under <paramref name="holder"/>'s <c>actions</c> object, at <paramref name="depth"/>, and everything nested in them. A holder or <c>actions</c> value that is not an object is skipped.</summary>
-    private static void WalkActions(JsonElement? holder, ulong holderKey, string? branch, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, IReadOnlyList<FlowConnectionReference> connections, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<FlowAction> all)
+    /// <summary>Counts and records the actions under <paramref name="holder"/>'s <c>actions</c> object, at <paramref name="depth"/>, and everything nested in them. Non-object <c>actions</c>, action entries, <c>else</c>, <c>default</c>, <c>cases</c>, or case entries record <paramref name="envelopeError"/> while keeping traversal non-throwing.</summary>
+    private static void WalkActions(JsonElement? holder, ulong holderKey, string? branch, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, IReadOnlyList<FlowConnectionReference> connections, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<FlowAction> all, ref string? envelopeError)
     {
-        if (Get(holder, "actions") is not { ValueKind: JsonValueKind.Object } actions)
+        if (holder is not { ValueKind: JsonValueKind.Object } h || !h.TryGetProperty("actions", out var actionsEl))
         {
             return;
         }
 
-        foreach (var a in actions.EnumerateObject())
+        if (actionsEl.ValueKind != JsonValueKind.Object)
+        {
+            envelopeError ??= "Flow container has 'actions' that is not an object.";
+            return;
+        }
+
+        foreach (var a in actionsEl.EnumerateObject())
         {
             count++;
             var path = Key(holderKey, "actions", a.Name);
             maxDepth = Math.Max(maxDepth, depth);
+            if (a.Value.ValueKind != JsonValueKind.Object)
+            {
+                envelopeError ??= $"Flow action '{a.Name}' is not an object.";
+            }
+
             var actionType = Str(Get(a.Value, "type"));
             var isLoop = actionType is { } type
                 && (type.Equals("Foreach", StringComparison.OrdinalIgnoreCase) || type.Equals("Until", StringComparison.OrdinalIgnoreCase));
@@ -397,14 +408,54 @@ public sealed partial record FlowDefinition(
 
             // Whatever the action's type, these hold the next level: its own actions, a Condition's else, a Switch's default and cases.
             var loop = isLoop ? a.Name : enclosingLoop;
-            WalkActions(a.Value, path, null, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
-            WalkActions(Get(a.Value, "else"), Key(path, "else"), "else", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
-            WalkActions(Get(a.Value, "default"), Key(path, "default"), "default", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
-            if (Get(a.Value, "cases") is { ValueKind: JsonValueKind.Object } cases)
+            WalkActions(a.Value, path, null, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+
+            if (a.Value.ValueKind == JsonValueKind.Object)
             {
-                foreach (var c in cases.EnumerateObject())
+                if (a.Value.TryGetProperty("else", out var elseEl))
                 {
-                    WalkActions(c.Value, Key(path, "cases", c.Name), "case:" + c.Name, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
+                    if (elseEl.ValueKind != JsonValueKind.Object)
+                    {
+                        envelopeError ??= $"Flow action '{a.Name}' has 'else' that is not an object.";
+                    }
+                    else
+                    {
+                        WalkActions(elseEl, Key(path, "else"), "else", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+                    }
+                }
+
+                if (a.Value.TryGetProperty("default", out var defaultEl))
+                {
+                    if (defaultEl.ValueKind != JsonValueKind.Object)
+                    {
+                        envelopeError ??= $"Flow action '{a.Name}' has 'default' that is not an object.";
+                    }
+                    else
+                    {
+                        WalkActions(defaultEl, Key(path, "default"), "default", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+                    }
+                }
+
+                if (a.Value.TryGetProperty("cases", out var casesEl))
+                {
+                    if (casesEl.ValueKind != JsonValueKind.Object)
+                    {
+                        envelopeError ??= $"Flow action '{a.Name}' has 'cases' that is not an object.";
+                    }
+                    else
+                    {
+                        foreach (var c in casesEl.EnumerateObject())
+                        {
+                            if (c.Value.ValueKind != JsonValueKind.Object)
+                            {
+                                envelopeError ??= $"Flow action '{a.Name}' has case '{c.Name}' that is not an object.";
+                            }
+                            else
+                            {
+                                WalkActions(c.Value, Key(path, "cases", c.Name), "case:" + c.Name, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+                            }
+                        }
+                    }
                 }
             }
 

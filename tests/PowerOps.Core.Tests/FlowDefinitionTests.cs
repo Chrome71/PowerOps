@@ -587,4 +587,20 @@ public class FlowDefinitionTests
 
         Assert.Equal(["751183fc-db68-ea11-a811-000d3a31cf04", "5625768c-bd3d-ec11-8c63-00224829720b"], flow.ChildFlowIds);
     }
+
+    [Theory]
+    [InlineData("""{"properties":null}""")]
+    [InlineData("""{"properties":[]}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true,"actions":{},"else":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{"c1":[]}}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{},"default":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":{"Bad":null}}}}}}""")]
+    public void Malformed_properties_or_nested_containers_record_envelope_error_without_throwing(string clientData)
+    {
+        var flow = FlowDefinition.Parse(clientData);
+
+        Assert.NotNull(flow.EnvelopeError);
+    }
 }

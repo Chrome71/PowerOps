@@ -135,43 +135,35 @@ public static class DlpCommand
 
             context = new LoadContext();
             loaded = AnalysisResult.LoadFound(found, Directory.GetCurrentDirectory(), context);
+            var evaluation = DlpEvaluator.Evaluate(snapshot, loaded, context.SkippedLinks);
+            DlpReport.WriteNotes(context.SkippedLinks, error);
+            InventoryReport.WriteNotes(error, evaluation.Inventory);
+
+            var report = new StringWriter();
+            if (format == "json")
+            {
+                DlpReport.WriteJson(report, evaluation);
+            }
+            else
+            {
+                DlpReport.WriteText(report, evaluation);
+            }
+
+            if (outFile is null)
+            {
+                output.Write(report.ToString());
+            }
+            else
+            {
+                SafeWrite.WriteText(outFile, report.ToString(), inputs);
+            }
+
+            // The report keeps the verdict; --fail-on only decides whether incomplete fails the run.
+            return evaluation.Result == "prohibited" || (evaluation.Result == "incomplete" && failOn == "incomplete") ? 1 : 0;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             return AnalyzeCommand.Fail(ex, error);
         }
-
-        var evaluation = DlpEvaluator.Evaluate(snapshot, loaded, context.SkippedLinks);
-        DlpReport.WriteNotes(context.SkippedLinks, error);
-        InventoryReport.WriteNotes(error, evaluation.Inventory);
-
-        var report = new StringWriter();
-        if (format == "json")
-        {
-            DlpReport.WriteJson(report, evaluation);
-        }
-        else
-        {
-            DlpReport.WriteText(report, evaluation);
-        }
-
-        if (outFile is null)
-        {
-            output.Write(report.ToString());
-        }
-        else
-        {
-            try
-            {
-                SafeWrite.WriteText(outFile, report.ToString(), inputs);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                return AnalyzeCommand.Fail(ex, error);
-            }
-        }
-
-        // The report keeps the verdict; --fail-on only decides whether incomplete fails the run.
-        return evaluation.Result == "prohibited" || (evaluation.Result == "incomplete" && failOn == "incomplete") ? 1 : 0;
     }
 }
