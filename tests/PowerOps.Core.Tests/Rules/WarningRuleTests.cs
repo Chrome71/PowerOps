@@ -3469,6 +3469,9 @@ public class WarningRuleTests
     [InlineData("https://graph.microsoft.com/v1.0/users/alice@microsoft.graph.example.com", true)]
     [InlineData("https://graph.microsoft.com/v1.0/users?$filter=endswith(mail,'@odata.example.com')", true)]
     [InlineData("https://graph.microsoft.com/v1.0/users?$select=id,alice@odata.example.com", true)]
+    [InlineData("https://graph.microsoft.com/v1.0/me/drive/root?$expand=children($select=alice@odata.example.com,id)", true)]
+    [InlineData("https://graph.microsoft.com/v1.0/me/drive/root?$expand=children($filter=startswith(mail,'@microsoft.graph.downloadUrl'))", true)]
+    [InlineData("https://graph.microsoft.com/beta/users?select=id,alice@odata.example.com", true)]
     [InlineData("https://login.microsoftonline.com/", false)]
     [InlineData("https://login.microsoftonline.com/error?code=50058", false)]
     [InlineData("https://login.microsoftonline.com/common/oauth2/v2.0/token", false)]
@@ -3478,6 +3481,10 @@ public class WarningRuleTests
     [InlineData("https://graph.microsoft.com/v1.0/domains", false)]
     [InlineData("https://graph.microsoft.com/v1.0/groups?$select=id,members@odata.count", false)]
     [InlineData("https://graph.microsoft.com/v1.0/me/drive/root/children?$select=id,name,@microsoft.graph.downloadUrl", false)]
+    [InlineData("https://graph.microsoft.com/v1.0/me/drive/root?$expand=children($select=@microsoft.graph.downloadUrl,id)", false)]
+    [InlineData("https://graph.microsoft.com/v1.0/me/drive/root?$expand=children($select=id,@microsoft.graph.downloadUrl)", false)]
+    [InlineData("https://graph.microsoft.com/beta/me/drive/root?expand=children(select=@microsoft.graph.downloadUrl,id)", false)]
+    [InlineData("https://graph.microsoft.com/beta/groups?select=id,members@odata.count", false)]
     public void PO007_flags_tenant_specific_entra_paths_and_upn_paths_while_exempting_multitenant_endpoints(string url, bool expectsFinding)
     {
         var s = B.Empty() with { EnvironmentVariables = [B.Env("demo_Endpoint", def: url)] };

@@ -50,6 +50,10 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     [GeneratedRegex(@"^(?:[a-z0-9_]+)?@(?:odata|microsoft\.graph)\.[a-z0-9_]+$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex GraphAnnotationToken();
 
+    // Strips nested `$select=` / `select=` / `$expand=` / `expand=` prefixes inside Graph `$expand` projections so field order does not matter.
+    [GeneratedRegex(@"^\$?(?:select|expand)=", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex NestedGraphProjectionPrefix();
+
     // Matches tenant-specific SharePoint or Dataverse hosts embedded in a Graph/portal path or query (e.g. /sites/contoso.sharepoint.com:).
     [GeneratedRegex(@"\b[a-z0-9-]+\.(?:sharepoint\.(?:com|us|cn)|(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn))\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex EmbeddedTenantHost();
@@ -105,10 +109,14 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
                     return false;
                 }
 
-                if (isGraph && (key.Equals("$select", StringComparison.OrdinalIgnoreCase) || key.Equals("$expand", StringComparison.OrdinalIgnoreCase)))
+                if (isGraph && (key.Equals("$select", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("select", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("$expand", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("expand", StringComparison.OrdinalIgnoreCase)))
                 {
-                    foreach (var token in val.Split([',', '(', ')', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    foreach (var rawToken in val.Split([',', '(', ')', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
+                        var token = NestedGraphProjectionPrefix().Replace(rawToken, "");
                         if (EmbeddedAtDomain().IsMatch(token) && !GraphAnnotationToken().IsMatch(token))
                         {
                             return false;

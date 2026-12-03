@@ -757,6 +757,12 @@ public class DlpEvaluatorTests
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Empty":{}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":null}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":" "}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"L":{"type":"Foreach"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"U":{"type":"Until"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true}}}}}""")]
     public void Nested_malformed_cloud_flow_envelope_throws_InvalidDataException(string clientData)
     {
         var bad = new Workflow("11111111-1111-1111-1111-111111111111", "BadNested", 5, 1, "Workflows/BadNested.json", clientData);

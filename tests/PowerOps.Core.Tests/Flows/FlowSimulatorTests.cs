@@ -1620,6 +1620,10 @@ public class FlowSimulatorTests
     [InlineData("""{"S":{"type":"Switch","expression":"x","cases":{"Dyn":{"case":"@{variables('missing')}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "dynamic Switch case value")]
     [InlineData("""{"S":{"type":"Switch","expression":"p-1","cases":{"Dyn":{"case":"p-@{1}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "dynamic Switch case value")]
     [InlineData("""{"Sc":{"type":"Scope","runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"L":{"type":"Foreach","foreach":"@createArray(1)","runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"U":{"type":"Until","expression":"@equals(1,1)","limit":{"count":1,"timeout":"PT1H"},"runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"C":{"type":"If","expression":true,"runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"S":{"type":"Switch","expression":"@literal","cases":{"c1":{"case":"@@a","actions":{}},"c2":{"case":"@@a","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
     public void Malformed_branch_containers_are_unsupported(string actions, string expectedToken)
     {
         var run = Run(actions);
@@ -1628,15 +1632,27 @@ public class FlowSimulatorTests
         Assert.Contains(expectedToken, run.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Switch_case_with_escaped_leading_double_at_stays_static_literal()
+    [Theory]
+    [InlineData("@@literal", true)]
+    [InlineData("@{concat('@', 'literal')}", true)]
+    [InlineData("other", false)]
+    public void Switch_case_with_escaped_leading_double_at_matches_unescaped_at_literal(string expression, bool hitsEscapedCase)
     {
         var run = Run("""
-            {"S":{"type":"Switch","expression":"@{concat('@', '@literal')}","cases":{"Esc":{"case":"@@literal","actions":{"Ok":{"type":"Compose","inputs":1}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":2}}},"runAfter":{}}}
-            """);
+            {"S":{"type":"Switch","expression":"%EXPR%","cases":{"Esc":{"case":"@@literal","actions":{"Ok":{"type":"Compose","inputs":1}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":2}}},"runAfter":{}}}
+            """.Replace("%EXPR%", expression, StringComparison.Ordinal));
 
         Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
         Assert.Equal("Succeeded", run.Status);
-        Assert.Equal("Succeeded", St(run, "Ok"));
+        if (hitsEscapedCase)
+        {
+            Assert.Equal("Succeeded", St(run, "Ok"));
+            Assert.Equal("Skipped", St(run, "Def"));
+        }
+        else
+        {
+            Assert.Equal("Skipped", St(run, "Ok"));
+            Assert.Equal("Succeeded", St(run, "Def"));
+        }
     }
 }

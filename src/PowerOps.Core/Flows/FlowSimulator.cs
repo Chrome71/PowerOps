@@ -247,6 +247,11 @@ public static class FlowSimulator
                 || s.Contains("@{", StringComparison.Ordinal);
         }
 
+        private static JsonNode? NormalizeStaticCase(JsonNode? node) =>
+            node is JsonValue v && v.TryGetValue(out string? s) && s.StartsWith("@@", StringComparison.Ordinal)
+                ? JsonValue.Create(s[1..])
+                : node;
+
         private static bool TakesMock(ActionInfo action) => MockedTypes.Contains(action.Type) || StaticResultOn(action.Definition);
 
         private void Index(JsonObject? block, IReadOnlyList<string> loops, int depth = 0)
@@ -265,9 +270,13 @@ public static class FlowSimulator
                     throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}': InitializeVariable is only allowed at the top level of a flow.");
                 }
 
-                if (string.Equals(type, "Scope", StringComparison.OrdinalIgnoreCase) && !action.ContainsKey("actions"))
+                if ((string.Equals(type, "Scope", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(type, "Foreach", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(type, "Until", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(type, "If", StringComparison.OrdinalIgnoreCase))
+                    && !action.ContainsKey("actions"))
                 {
-                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Scope) has no 'actions' object.");
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' ({type}) has no 'actions' object.");
                 }
 
                 if (!_actions.TryAdd(name, new ActionInfo(name, type, action, loops)))
@@ -296,12 +305,13 @@ public static class FlowSimulator
                             throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has dynamic Switch case value on '{caseName}'; Switch cases must be static constants.");
                         }
 
-                        if (seenCaseValues.Any(prev => JsonNode.DeepEquals(prev, caseValue)))
+                        var normalizedCase = NormalizeStaticCase(caseValue);
+                        if (seenCaseValues.Any(prev => JsonNode.DeepEquals(prev, normalizedCase)))
                         {
                             throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has duplicate Switch case value on '{caseName}'.");
                         }
 
-                        seenCaseValues.Add(caseValue);
+                        seenCaseValues.Add(normalizedCase);
                     }
                 }
 
@@ -685,7 +695,7 @@ public static class FlowSimulator
                     return Branch(def, holds ? def["actions"] : (def["else"] as JsonObject)?["actions"]);
                 case "Switch":
                     var subject = Expression.EvaluateValue(def["expression"], this);
-                    var chosen = (def["cases"] as JsonObject)?.Select(c => c.Value).OfType<JsonObject>().FirstOrDefault(c => JsonNode.DeepEquals(c["case"], subject)) ?? def["default"] as JsonObject;
+                    var chosen = (def["cases"] as JsonObject)?.Select(c => c.Value).OfType<JsonObject>().FirstOrDefault(c => JsonNode.DeepEquals(NormalizeStaticCase(c["case"]), subject)) ?? def["default"] as JsonObject;
                     return Branch(def, chosen?["actions"]);
                 case "Scope":
                     // the capture run (Try): a Scope that fails because of its actions

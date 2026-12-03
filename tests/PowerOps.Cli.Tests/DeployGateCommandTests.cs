@@ -1054,4 +1054,28 @@ public class DeployGateCommandTests : DeployTestBase
         Assert.Equal("", r.Out);
         Assert.StartsWith("error: ", r.Err);
     }
+
+    [Theory]
+    [InlineData("git log | head; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"", 0)]
+    [InlineData("N=$(git log | wc -l); bash build.sh; git commit -m \"plan sign-off notes\"", 0)]
+    [InlineData("docker --context=\"$CTX\" plugin push x", 0)]
+    [InlineData("git --no-pager log --grep=\"$Q\" -S \"plan sign-off\"", 0)]
+    [InlineData("timeout --signal KILL 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"", 2)]
+    [InlineData("sh -c 'sh' <<< \"$X\"; git commit -m \"plan sign-off\"", 2)]
+    [InlineData("bash -c 'source /dev/stdin' < <(echo \"$X\"); git commit -m \"plan sign-off\"", 2)]
+    [InlineData("echo \"$P\" | (true; sh); git commit -m \"plan sign-off\"", 2)]
+    [InlineData("git --no-pager -c\"alias.z=!$PO\" z \"plan sign-off\"", 2)]
+    [InlineData("docker -t -$Y plugin push x", 2)]
+    public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
+    {
+        var test = SeedTarget();
+        var pac = new FakePac();
+
+        var r = Gate(Environments(test), Hook("Bash", new JsonObject { ["command"] = command }), pac);
+
+        Assert.Equal(expectedExit, r.Code);
+        Assert.Equal("", r.Out);
+        Assert.Empty(pac.Calls);
+        Assert.Equal(0, test.Calls);
+    }
 }

@@ -422,6 +422,10 @@ public class DlpCommandTests : IDisposable
     [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"Empty":{}}}}}""", true)]
     [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"NullType":{"type":null}}}}}""", true)]
     [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"S":{"type":"Scope"}}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{}},"actions":{}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":null}},"actions":{}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":"  "}},"actions":{}}}}""", true)]
+    [InlineData("""{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"L":{"type":"Foreach"}}}}}""", true)]
     [InlineData("""{"properties":{"connectionReferences":{},"definition":{"triggers":{"m":{"type":"Recurrence","recurrence":{"frequency":"Day","interval":1}}},"actions":{"c":{"type":"Compose","inputs":1}}}}}""", false)]
     public void Malformed_cloud_flow_in_zip_exits_3_and_names_workflow_member(string clientData, bool expectError)
     {

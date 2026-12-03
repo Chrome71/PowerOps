@@ -1459,9 +1459,91 @@ public class ImportCallTests
     [InlineData("P=pac; A=\"solution delete -sn x\"; command -p $P $A")]
     [InlineData("P=pac; A=\"solution delete -sn x\"; env -i $P $A")]
     [InlineData("sh -c 'eval $0' \"$X\"; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --signal KILL 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --kill-after 1 5 bash -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --signal=KILL 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --unknown foo 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo --user root sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo -D /tmp $P $A; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo -u0 bash -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo --unknown foo $P solution delete -sn x")]
+    [InlineData("nice --adjustment 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("nice -5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("stdbuf --output L sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("stdbuf -oL sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("xargs --max-args 1 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("xargs -I{} sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("/usr/bin/time -f %e sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("/usr/bin/time -f%e sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("env -S 'eval \"$X\"' solution delete -sn x")]
+    [InlineData("bash -o errexit -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sh -c 'sh' <<< \"$X\"; git commit -m \"plan sign-off\"")]
+    [InlineData("bash -c 'source /dev/stdin' < <(echo \"$X\"); git commit -m \"plan sign-off\"")]
+    [InlineData("sh -c 'cat | sh' 0<<< \"$X\"; git commit -m \"plan sign-off\"")]
+    [InlineData("bash -c 'sh' <<EOF\n$X\nEOF\ngit commit -m \"plan sign-off\"")]
+    [InlineData("<<< \"$X\" sh -c 'sh'; git commit -m \"plan sign-off\"")]
+    [InlineData("echo \"$P\" | (true; sh); git commit -m \"plan sign-off\"")]
+    [InlineData("echo \"$P\" | { true; sh; }; git commit -m \"plan sign-off\"")]
+    [InlineData("{ $P solution delete; }")]
+    [InlineData("git --no-pager -c\"alias.z=!$PO\" z \"plan sign-off\"")]
+    [InlineData("git --no-pager -calias.z=!$PO z \"plan sign-off\"")]
+    [InlineData("git --no-pager --config-env=\"$CFG\" z \"plan sign-off\"")]
+    [InlineData("git --no-pager -c \"$CFG\" z \"plan sign-off\"")]
+    [InlineData("docker run --entrypoint \"$P\" img solution delete")]
+    [InlineData("docker run --entrypoint=\"$P\" img solution delete")]
+    [InlineData("docker -t -$Y plugin push x")]
+    [InlineData("docker --entrypoint=\"$P\" plugin push x")]
+    [InlineData("P=pac; A=\"solution delete -sn x\"; $P -$X solution delete")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    public static TheoryData<string, string, string, string> WrapperOptionShellMatrix()
+    {
+        var data = new TheoryData<string, string, string, string>();
+        string[] wrappers =
+        [
+            "timeout --signal KILL 5",
+            "timeout --unknown foo 5",
+            "sudo --user root",
+            "sudo -u0",
+            "nice --adjustment 5",
+            "stdbuf --output L",
+            "xargs --max-args 1",
+            "/usr/bin/time -f %e",
+            "env -S 'sh -c' --",
+        ];
+        string[] shells = ["sh", "bash"];
+        string[] payloads = ["-c 'eval \"$X\"'", "-c 'true' <<< \"$X\""];
+        foreach (var w in wrappers)
+        {
+            if (w.StartsWith("env -S", StringComparison.Ordinal))
+            {
+                data.Add(w, "sh", "eval \"$X\"", "git commit -m \"plan sign-off\"");
+                continue;
+            }
+
+            foreach (var s in shells)
+            {
+                foreach (var p in payloads)
+                {
+                    data.Add(w, s, p, "git commit -m \"plan sign-off\"");
+                }
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(WrapperOptionShellMatrix))]
+    public void Wrapper_option_shell_matrix_with_dynamic_eval_or_input_redirect_blocks(string wrapper, string shell, string payload, string trailing)
+    {
+        var cmd = $"{wrapper} {shell} {payload}; {trailing}";
+        var blocked = Blocked(Bash(cmd));
         Assert.Contains(CantRead, blocked.Lines);
         Assert.True(blocked.Unreadable);
     }
@@ -1513,6 +1595,18 @@ public class ImportCallTests
     [InlineData("if [[ -f x ]]; then docker plugin push y; fi")]
     [InlineData("while [ -f x ]; do docker plugin push y; break; done")]
     [InlineData("git log | head; git commit -m \"plan sign-off notes\"")]
+    [InlineData("git log | head; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("N=$(git log | wc -l); bash build.sh; git commit -m \"plan sign-off notes\"")]
+    [InlineData("(git log | head); sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("{ git log | head; }; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("if true; then git log | head; fi; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("sh -c 'true' 2>/dev/null \"$FILE\"; git log --grep='plan sign-off'")]
+    [InlineData("docker --context=\"$CTX\" plugin push x")]
+    [InlineData("docker --context \"$CTX\" plugin push \"$TAG\"")]
+    [InlineData("timeout 60 docker plugin push \"$TAG\"")]
+    [InlineData("git --no-pager log --grep=\"$Q\" -S \"plan sign-off\"")]
+    [InlineData("gh pr create --repo=\"$REPO\" --title \"plan sign-off\"")]
+    [InlineData("env sf -o \"$ORG\" data import tree")]
     [InlineData("echo 'solution delete notes' | sh -c 'cat'")]
     [InlineData("git commit -m \"plan sign-off checklist\"")]
     [InlineData("command -v pac")]

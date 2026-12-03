@@ -135,6 +135,10 @@ public class InventoryCommandTests : IDisposable
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Empty":{}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":null}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":" "}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"L":{"type":"Foreach"}}}}}""")]
     public void Malformed_cloud_flow_envelope_exits_3_and_names_workflow_file(string clientData)
     {
         Directory.CreateDirectory(Path.Combine(_temp, "Other"));

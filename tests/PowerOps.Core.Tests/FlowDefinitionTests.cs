@@ -601,6 +601,12 @@ public class FlowDefinitionTests
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"BlankType":{"type":"  "}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":null}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":"  "}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"L":{"type":"Foreach"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"U":{"type":"Until"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true}}}}}""")]
     public void Malformed_properties_or_nested_containers_record_envelope_error_without_throwing(string clientData)
     {
         var flow = FlowDefinition.Parse(clientData);

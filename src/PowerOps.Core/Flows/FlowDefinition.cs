@@ -263,6 +263,11 @@ public sealed partial record FlowDefinition(
                             var inputs = Get(t.Value, "inputs");
                             var triggerParams = Get(inputs, "parameters");
                             var type = Str(Get(t.Value, "type"));
+                            if (string.IsNullOrWhiteSpace(type))
+                            {
+                                envelopeError ??= $"Flow trigger '{t.Name}' has no 'type' string.";
+                            }
+
                             var recurrence = Get(t.Value, "recurrence");
                             triggers.Add(new FlowTrigger(
                                 t.Name,
@@ -359,9 +364,13 @@ public sealed partial record FlowDefinition(
                 {
                     envelopeError ??= $"Flow action '{a.Name}' has no 'type' string.";
                 }
-                else if (actionType.Equals("Scope", StringComparison.OrdinalIgnoreCase) && !a.Value.TryGetProperty("actions", out _))
+                else if ((actionType.Equals("Scope", StringComparison.OrdinalIgnoreCase)
+                        || actionType.Equals("Foreach", StringComparison.OrdinalIgnoreCase)
+                        || actionType.Equals("Until", StringComparison.OrdinalIgnoreCase)
+                        || actionType.Equals("If", StringComparison.OrdinalIgnoreCase))
+                    && !a.Value.TryGetProperty("actions", out _))
                 {
-                    envelopeError ??= $"Flow Scope action '{a.Name}' has no 'actions' object.";
+                    envelopeError ??= $"Flow {actionType} action '{a.Name}' has no 'actions' object.";
                 }
             }
             var isLoop = actionType is { } type
