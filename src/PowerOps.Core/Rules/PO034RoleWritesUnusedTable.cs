@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 using PowerOps.Core.Diff;
 using PowerOps.Core.Model;
 
@@ -13,6 +11,7 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
     [
         "UserEntityUISettings", "AsyncOperation", "WorkflowSession", "TranslationProcess", "NewProcess", "ExpiredProcess", "UserForm", "UserQuery", "UserQueryVisualizations",
         "UserApplicationMetadata", "UserEntityInstanceData", "UserSettings", "TraceLog", "MailboxTrackingFolder", "CallbackRegistration", "ExchangeSyncIdMapping", "Import", "ImportFile", "ImportMap",
+        "ProcessSession", "ActionCard", "ActionCardUserSettings", "EmailSignature", "PersonalDocumentTemplate", "SyncError", "ExpanderEvent",
     ];
 
     public string Id => "PO034";
@@ -27,7 +26,7 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
     {
         var reason = Unreadable(solution);
         return reason is not null ? [] : Left(solution).SelectMany(x => x.Tables.Select(t =>
-            new Finding(Id, Severity, $"Role '{x.Role.Name}' has {t.Verbs} on '{t.Table}', which no component in the solution uses, so it may grant more than the solution needs.", x.Role.File, x.Role.Name)));
+            new Finding(Id, Severity, $"Role '{x.Role.Name}' has {t.Verbs} on '{t.Table}', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.", x.Role.File, x.Role.Name)));
     }
 
     // Plugin code, classic workflows and agent parts it can't place can write any table, so a finding there could be wrong. A business rule counts for its primary table and a Dataverse tool for the table it names (M74).
@@ -129,20 +128,21 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
         used.UnionWith(s.Workflows.Where(IsBusinessRule).Select(w => w.PrimaryEntity!));
         used.UnionWith(s.Agents.SelectMany(a => a.Tools).Select(t => t.Table?.Name).OfType<string>()); // a guard for a table file whose root component is missing; in an export that table is already used
 
-        // Whether a table appears in some flow, found once per table and shared by every role.
-        var inFlow = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        bool InFlow(string table)
+        // The tables cloud flows act on: each Dataverse action's literal entity set and each trigger's table, and the table a solution table's EntitySetName maps such a set to.
+        // Text elsewhere in a flow, such as a Compose or an email body, doesn't count.
+        var flowNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, flow) in RuleHelpers.CloudFlows(s))
         {
-            if (!inFlow.TryGetValue(table, out var found))
-            {
-                // shortcut: the table's name, or its plural with s or es (an entity set name such as a Dataverse action's entityName), as a whole word anywhere in a flow's clientdata,
-                // which can only hide a finding, never add one; an entity set name that is not such a plural is missed, so upgrade to the tables' EntitySetName if that gives false findings.
-                var word = new Regex($@"\b{Regex.Escape(table)}(?:s|es)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-                inFlow[table] = found = s.Workflows.Any(w => w.ClientData is { } data && word.IsMatch(data));
-            }
-
-            return found;
+            flowNames.UnionWith(flow.DataverseActions.Select(a => a.EntitySet).OfType<string>());
+            flowNames.UnionWith(flow.Triggers.Select(t => t.Entity).OfType<string>());
         }
+
+        flowNames.UnionWith([.. flowNames.Select(n => s.EntitySets.GetValueOrDefault(n)).OfType<string>()]);
+
+        // A set not in the solution's tables still matches a table by the regular plurals: s, es, and ies for a consonant and y.
+        bool InFlow(string table) =>
+            flowNames.Contains(table) || flowNames.Contains(table + "s") || flowNames.Contains(table + "es")
+            || (table.Length > 1 && table[^1] is 'y' or 'Y' && !"aeiouAEIOU".Contains(table[^2]) && flowNames.Contains(table[..^1] + "ies"));
 
         foreach (var role in SecurityRoles.Custom(s).Where(r => r.Privileges is not null))
         {

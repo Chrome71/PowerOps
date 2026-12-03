@@ -406,6 +406,48 @@ public class WarningRuleTests
         Assert.Equal("Flow 'First' and 1 other flow hold a default for environment variable 'demo_Url' that looks like a URL.", Assert.Single(FlowFindings(B.Empty() with { Workflows = flows[..2] })).Message);
     }
 
+    [Theory]
+    [InlineData("<p>Hello, see https://contoso.sharepoint.com/sites/hr for details.</p>")]
+    [InlineData("https://contoso.sharepoint.com/sites/hr and more")]
+    [InlineData("Go to https://contoso.sharepoint.com")]
+    public void PO007_quiet_for_text_that_only_holds_a_url(string value)
+    {
+        var s = B.Empty() with
+        {
+            EnvironmentVariables = [B.Env("admin_eMailBodyStart", def: value)],
+            Workflows = [FlowWithParam("Body (demo_Body)", null, Quote(value))],
+        };
+
+        Assert.Empty(Run(new PO007EnvironmentSpecificDefaultValue(), s));
+    }
+
+    [Theory]
+    [InlineData("https://Ann.Lee@Contoso.COM:443/Sites?Q=A#Top", "https://Ann.Lee@contoso.com:443/Sites?Q=A#Top", false)]
+    [InlineData("HTTPS://CONTOSO.COM?Q=A", "https://contoso.com?Q=A", false)]
+    [InlineData("https://Ann.Lee@contoso.com/", "https://ann.lee@contoso.com/", true)]
+    [InlineData("https://contoso.com?Q=A", "https://contoso.com?q=a", true)]
+    [InlineData("https://contoso.com#Top", "https://contoso.com#top", true)]
+    public void PO007_compares_a_url_default_with_only_its_scheme_and_host_ignoring_case(string flowDefault, string definitionDefault, bool fires)
+    {
+        var s = B.Empty() with
+        {
+            Workflows = [FlowWithParam("Url (demo_Url)", null, Quote(flowDefault))],
+            EnvironmentVariables = [B.Env("demo_Url", def: definitionDefault)],
+        };
+
+        Assert.Equal(fires ? 1 : 0, FlowFindings(s).Count);
+    }
+
+    [Theory]
+    [InlineData("HTTPS://Contoso.COM", "https://contoso.com")]
+    [InlineData("https://Contoso.COM/Path/A?Q=B#C", "https://contoso.com/Path/A?Q=B#C")]
+    [InlineData("https://Contoso.COM?Q=B", "https://contoso.com?Q=B")]
+    [InlineData("https://Contoso.COM#Frag", "https://contoso.com#Frag")]
+    [InlineData("https://User:Pa@ss@Contoso.COM:8443/X", "https://User:Pa@ss@contoso.com:8443/X")]
+    [InlineData("http://?Q", "http://?Q")]
+    public void PO007_LowerSchemeAndHost_keeps_user_info_path_query_and_fragment(string url, string expected) =>
+        Assert.Equal(expected, PO007EnvironmentSpecificDefaultValue.LowerSchemeAndHost(url));
+
     [Fact]
     public void PO007_flow_default_differing_only_in_case_from_the_definitions_still_fires()
     {
@@ -2169,7 +2211,7 @@ public class WarningRuleTests
 
         Assert.Equal("PO034", f.RuleId);
         Assert.Equal(Severity.Warning, f.Severity);
-        Assert.Equal("Role 'Front desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.", f.Message);
+        Assert.Equal("Role 'Front desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.", f.Message);
         Assert.Equal("Front desk", f.Component);
         Assert.Equal("Roles/Front desk.xml", f.File);
         Assert.Empty(new PO034RoleWritesUnusedTable().NotChecked(s));
@@ -2182,24 +2224,49 @@ public class WarningRuleTests
 
         Assert.Equal(
             [
-                "Role 'Front desk' has Create and Write on 'Alpha', which no component in the solution uses, so it may grant more than the solution needs.",
-                "Role 'Front desk' has Create on 'Beta', which no component in the solution uses, so it may grant more than the solution needs.",
-                "Role 'Front desk' has Write on 'Zeta', which no component in the solution uses, so it may grant more than the solution needs.",
+                "Role 'Front desk' has Create and Write on 'Alpha', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
+                "Role 'Front desk' has Create on 'Beta', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
+                "Role 'Front desk' has Write on 'Zeta', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
             ],
             Run(new PO034RoleWritesUnusedTable(), s).Select(f => f.Message));
+    }
+
+    // A cloud flow with one Microsoft Dataverse connector action on `entitySet` and, when given, a row trigger on `triggerTable`; any other text goes in a Compose.
+    private static Workflow DataverseFlow(string? entitySet = null, string? triggerTable = null, string? text = null, string id = "11111111-1111-1111-1111-111111111111")
+    {
+        var actions = new Dictionary<string, object>();
+        if (entitySet is not null)
+        {
+            actions["Update"] = new
+            {
+                type = "OpenApiConnection",
+                inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps", operationId = "UpdateRecord" }, parameters = new Dictionary<string, object> { ["entityName"] = entitySet } },
+            };
+        }
+
+        if (text is not null)
+        {
+            actions["Body"] = new { type = "Compose", inputs = text };
+        }
+
+        object? triggers = triggerTable is null ? null : new Dictionary<string, object>
+        {
+            ["When"] = new { type = "OpenApiConnectionWebhook", inputs = new { host = new { operationId = "SubscribeWebhookTrigger" }, parameters = new Dictionary<string, object> { ["subscriptionRequest/entityname"] = triggerTable } } },
+        };
+        return B.Flow(id: id, triggers: triggers, actions: actions);
     }
 
     [Fact]
     public void PO034_is_quiet_for_a_table_the_solution_uses()
     {
         var role = B.SecurityRole("Front desk", CustomRole, "prvCreatepops_Loan", "prvWritepops_Loan");
-        var flowText = B.Flow() with { ClientData = """{"entityName":"pops_loans","x":"POPS_LOAN"}""" };
         var used = new[]
         {
             WithRoles(role) with { RootComponents = [new RootComponent("1", "POPS_loan", null)] },
             WithRoles(role) with { MissingDependencies = [B.Dep("1", "pops_loan")] },
             WithRoles(role) with { CanvasApps = [B.CodeApp("demo_code", tables: ["Pops_Loan"])] },
-            WithRoles(role) with { Workflows = [flowText] },
+            WithRoles(role) with { Workflows = [DataverseFlow(entitySet: "pops_loans")] },
+            WithRoles(role) with { Workflows = [DataverseFlow(triggerTable: "POPS_LOAN")] },
         };
 
         foreach (var s in used)
@@ -2219,18 +2286,46 @@ public class WarningRuleTests
             SiteMaps = [new SiteMap("demo_map", [], [], "AppModuleSiteMaps/demo_map/AppModuleSiteMap.xml") { Tables = ["contact"] }],
         };
 
-        Assert.Equal("Role 'Front desk' has Write on 'pops_x', which no component in the solution uses, so it may grant more than the solution needs.", Assert.Single(Run(rule, s)).Message);
+        Assert.Equal("Role 'Front desk' has Write on 'pops_x', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.", Assert.Single(Run(rule, s)).Message);
     }
 
     [Fact]
-    public void PO034_matches_a_table_in_a_flow_as_a_whole_word_only()
+    public void PO034_counts_only_the_tables_a_flow_acts_on_not_other_text_in_it()
     {
         var rule = new PO034RoleWritesUnusedTable();
         var role = B.SecurityRole("Front desk", CustomRole, "prvWriteReport");
 
-        Assert.Single(Run(rule, WithRoles(role) with { Workflows = [B.Flow() with { ClientData = """{"x":"ReportError","y":"myreports"}""" }] }));
-        Assert.Empty(Run(rule, WithRoles(role) with { Workflows = [B.Flow() with { ClientData = """{"entityName":"reports"}""" }] }));
-        Assert.Empty(Run(rule, WithRoles(role) with { Workflows = [B.Flow() with { ClientData = """{"x":"report"}""" }] }));
+        Assert.Single(Run(rule, WithRoles(role) with { Workflows = [DataverseFlow(text: "<p>Report</p> reports")] }));
+        Assert.Single(Run(rule, WithRoles(role) with { Workflows = [DataverseFlow(entitySet: "reporterrors", text: "report")] }));
+        Assert.Single(Run(rule, WithRoles(role) with { Workflows = [B.Flow() with { ClientData = """{"entityName":"reports"}""" }] }));
+        Assert.Empty(Run(rule, WithRoles(role) with { Workflows = [DataverseFlow(entitySet: "reports")] }));
+        Assert.Empty(Run(rule, WithRoles(role) with { Workflows = [DataverseFlow(triggerTable: "report")] }));
+    }
+
+    [Theory]
+    [InlineData("prvWritepops_Box", "pops_boxes", true)]
+    [InlineData("prvWritepops_Box", "pops_boxs", true)]
+    [InlineData("prvWritepops_Category", "pops_categories", true)]
+    [InlineData("prvWritepops_Day", "pops_daies", false)]
+    [InlineData("prvWritepops_Day", "pops_days", true)]
+    [InlineData("prvWritepops_Person", "pops_people", false)]
+    [InlineData("prvWritepops_Item", "pops_itemsx", false)]
+    public void PO034_matches_a_flow_entity_set_to_a_table_by_its_regular_plurals(string privilege, string entitySet, bool used)
+    {
+        var s = WithRoles(B.SecurityRole("Front desk", CustomRole, privilege)) with { Workflows = [DataverseFlow(entitySet: entitySet)] };
+
+        Assert.Equal(used ? 0 : 1, Run(new PO034RoleWritesUnusedTable(), s).Count);
+    }
+
+    [Fact]
+    public void PO034_matches_a_flow_entity_set_to_a_table_through_the_tables_entity_set_name()
+    {
+        var rule = new PO034RoleWritesUnusedTable();
+        var role = B.SecurityRole("Front desk", CustomRole, "prvWritepops_Person");
+        var s = WithRoles(role) with { Workflows = [DataverseFlow(entitySet: "POPS_PEOPLE")] };
+
+        Assert.Single(Run(rule, s));
+        Assert.Empty(Run(rule, s with { EntitySets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["pops_people"] = "pops_Person" } }));
     }
 
     [Fact]
@@ -2257,11 +2352,15 @@ public class WarningRuleTests
     [Fact]
     public void PO034_skips_the_platform_tables_a_copied_basic_user_role_holds_and_keeps_business_tables()
     {
-        var platform = new[] { "AsyncOperation", "WorkflowSession", "UserQuery", "UserSettings", "ImportFile", "MailboxTrackingFolder" };
-        var s = WithRoles(B.SecurityRole("Front desk", CustomRole, [.. platform.Select(t => "prvWrite" + t), "prvWriteAccount", "prvWriteContact", "prvWritemsdyn_project", "prvWritenew_thing"]));
+        var platform = new[]
+        {
+            "AsyncOperation", "WorkflowSession", "UserQuery", "UserSettings", "ImportFile", "MailboxTrackingFolder",
+            "ProcessSession", "ActionCard", "ActionCardUserSettings", "EmailSignature", "PersonalDocumentTemplate", "SyncError", "ExpanderEvent",
+        };
+        var s = WithRoles(B.SecurityRole("Front desk", CustomRole, [.. platform.Select(t => "prvWrite" + t), "prvWriteAccount", "prvWriteContact", "prvWriteSharePointData", "prvWriteWorkflow", "prvWritemsdyn_project", "prvWritenew_thing"]));
 
         Assert.Equal(
-            ["Account", "Contact", "msdyn_project", "new_thing"],
+            ["Account", "Contact", "msdyn_project", "new_thing", "SharePointData", "Workflow"],
             Run(new PO034RoleWritesUnusedTable(), s).Select(f => f.Message.Split('\'')[3]));
     }
 
@@ -2373,7 +2472,7 @@ public class WarningRuleTests
         var s = WithRoles(role) with { Workflows = [rowRule], Agents = [B.Agent(tools: [Dataverse("pops_zs", "pops_z")])] };
 
         var f = Assert.Single(Run(rule, s));
-        Assert.Equal("Role 'Front desk' has Create on 'pops_x', which no component in the solution uses, so it may grant more than the solution needs.", f.Message);
+        Assert.Equal("Role 'Front desk' has Create on 'pops_x', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.", f.Message);
         Assert.Empty(rule.NotChecked(s));
         Assert.Empty(Run(rule, s with { Agents = [B.Agent(tools: [Dataverse("pops_xs", "pops_x"), Dataverse("pops_zs", "pops_z")])] }));
     }
@@ -2399,8 +2498,8 @@ public class WarningRuleTests
         var role = B.SecurityRole("Front desk", CustomRole, "prvWritepops_a");
         AgentTool FlowTool(string id) => B.Tool(action: "InvokeFlowTaskAction") with { FlowId = id };
         Solution With(Workflow flow) => WithRoles(role) with { Workflows = [flow], Agents = [B.Agent(tools: [FlowTool(B.Guid(0xaa))])] };
-        var naming = B.Flow(id: B.Guid(0xaa)) with { ClientData = """{"entityName":"pops_a"}""" };
-        var other = B.Flow(id: B.Guid(0xaa)) with { ClientData = """{"entityName":"pops_other"}""" };
+        var naming = DataverseFlow(entitySet: "pops_a", id: B.Guid(0xaa));
+        var other = DataverseFlow(entitySet: "pops_other", id: B.Guid(0xaa));
         var classic = B.Flow(id: B.Guid(0xaa), category: 0) with { ClientData = null };
 
         Assert.Empty(Run(rule, With(naming)));
@@ -2827,6 +2926,42 @@ public class WarningRuleTests
     [Fact]
     public void PO037_quiet_when_a_mail_runs_after_the_catch_on_succeeded() =>
         Assert.Empty(Po037("{" + Try + "," + Catch() + ",\"Mail\":" + Mail("""{"Catch":["Succeeded"]}""") + "}"));
+
+    // A Try scope whose inner handler only sets a flag when Get fails; `after` follows the scope at the root.
+    private static string FlagInScope(string after) =>
+        "{\"Try\":" + """{"type":"Scope","actions":{"Get":{"type":"Http","inputs":{"method":"GET"}},"Flag":{"type":"SetVariable","runAfter":{"Get":["Failed"]}}}}""" + after + "}";
+
+    [Fact]
+    public void PO037_quiet_when_a_handler_inside_a_scope_is_followed_by_a_mail_after_the_scope() =>
+        Assert.Empty(Po037(FlagInScope(",\"Mail\":" + Mail("""{"Try":["Succeeded"]}"""))));
+
+    [Fact]
+    public void PO037_climbs_out_of_every_container_the_failure_path_ends()
+    {
+        var nested = """{"Outer":{"type":"Scope","actions":{"Inner":{"type":"Scope","actions":{"Get":{"type":"Http","inputs":{"method":"GET"}},"Flag":{"type":"SetVariable","runAfter":{"Get":["Failed"]}},"Log":{"type":"Compose","runAfter":{"Flag":["Succeeded"]}}}}}},""";
+
+        Assert.Empty(Po037(nested + "\"Stop\":" + """{"type":"Terminate","runAfter":{"Outer":["Succeeded"]},"inputs":{"runStatus":"Failed"}}}"""));
+        Assert.Equal("Flow 'Flow' has a failure handler 'Flag' that tells no one, so the run ends as succeeded.", Assert.Single(Po037(nested + "\"Done\":" + """{"type":"Compose","runAfter":{"Outer":["Succeeded"]}}}""")).Message);
+    }
+
+    [Fact]
+    public void PO037_fires_on_a_handler_inside_a_scope_when_nothing_tells_after_the_scope_on_succeeded()
+    {
+        Assert.Equal("Flag", Assert.Single(Po037(FlagInScope(""))).Message.Split('\'')[3]);
+        Assert.Equal("Flag", Assert.Single(Po037(FlagInScope(",\"Mail\":" + Mail("""{"Try":["Failed"]}""")))).Message.Split('\'')[3]);
+    }
+
+    [Fact]
+    public void PO037_names_every_silent_handler_in_walk_order()
+    {
+        var other = "\"Other\":" + """{"type":"Scope","actions":{}}""";
+        var first = "\"Catch_A\":" + """{"type":"Scope","runAfter":{"Try":["Failed"]},"actions":{"Set":{"type":"SetVariable"}}}""";
+        var alerting = "\"Catch_Mail\":" + """{"type":"Scope","runAfter":{"Try":["TimedOut"]},"actions":{"Mail":""" + Mail() + "}}";
+        var second = "\"Catch_B\":" + """{"type":"Scope","runAfter":{"Other":["Failed"]},"actions":{"Set":{"type":"SetVariable"}}}""";
+        var final = "\"Finally\":" + """{"type":"Compose","runAfter":{"Catch_B":["Succeeded","Failed"]}}""";
+
+        Assert.Equal(["Catch_A", "Catch_B"], Po037("{" + Try + "," + other + "," + first + "," + alerting + "," + second + "," + final + "}").Select(f => f.Message.Split('\'')[3]));
+    }
 
     [Fact]
     public void PO037_quiet_without_a_handler() =>

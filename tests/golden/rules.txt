@@ -29,7 +29,7 @@ PO010 warning Solution uses a default or generated publisher prefix
   fix: Create a publisher with a meaningful prefix and build the solution under it.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO010.md
 PO011 warning Cloud flow is turned off
-  fix: Turn the flow on before export, or remove it from the solution if it is no longer needed.
+  fix: Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md
 PO012 warning Dataverse row-updated trigger has no filter columns
   fix: Set the trigger's filter columns to the columns whose update should start the flow.

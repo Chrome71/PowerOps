@@ -118,14 +118,20 @@ public static class Expression
     };
 
     // An argument may also be an array or an object: both are literals whose strings and condition objects are evaluated.
-    // A one-property object is a nested condition only when its key is a condition operator, so {"status":"ok"} stays a literal.
+    // A one-property object is a nested condition only when its key is a condition operator and its value has an operator's shape: an array of arguments,
+    // or for not a condition object or an expression. So {"status":"ok"}, {"empty":false} and {"contains":"text"} stay literals.
     private static JsonNode? EvaluateArgument(JsonNode? argument, IExpressionContext context) => argument switch
     {
         JsonArray arr => new JsonArray(arr.Select(item => EvaluateArgument(item, context)).ToArray()),
-        JsonObject { Count: 1 } call when ConditionOperators.Contains(call.Single().Key) => EvaluateCondition(call, context),
+        JsonObject { Count: 1 } call when IsOperatorCall(call.Single().Key, call.Single().Value) => EvaluateCondition(call, context),
         JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, EvaluateArgument(p.Value, context)))),
         _ => EvaluateCondition(argument, context),
     };
+
+    private static bool IsOperatorCall(string name, JsonNode? value) =>
+        ConditionOperators.Contains(name)
+        && (value is JsonArray
+            || (name.Equals("not", StringComparison.OrdinalIgnoreCase) && (value is JsonObject || (IsString(value) && value!.GetValue<string>().StartsWith('@')))));
 
     /// <summary>The text form used by <c>@{...}</c>, <c>string()</c> and <c>concat()</c>, always in the invariant culture.</summary>
     internal static string ToText(JsonNode? value) => value switch
@@ -213,7 +219,7 @@ public static class Expression
     private static JsonNode? Eval(Node node, IExpressionContext context) => node switch
     {
         Literal l => l.Value,
-        Call { Name: "if", Args: [var test, var yes, var no] } => EvalIf(test, yes, no, context),
+        Call { Args: [var test, var yes, var no] } c when string.Equals(c.Name, "if", StringComparison.OrdinalIgnoreCase) => EvalIf(test, yes, no, context),
         Call c => ExpressionFunctions.Invoke(c.Name, c.Args.Select(a => Eval(a, context)).ToArray(), context),
         Access a => Read(Eval(a.Target, context), Eval(a.Key, context), a.Optional),
         _ => throw new InvalidOperationException(),

@@ -619,6 +619,9 @@ public class ExpressionTests
     [InlineData("if(false, 1, null)", "null")]
     [InlineData("if(equals(1, 1), 'yes', json('not json'))", "\"yes\"")] // the capture run M04: only the branch it returns is evaluated
     [InlineData("if(false, triggerOutputs()['nope'], 'no')", "\"no\"")]
+    [InlineData("If(equals(1, 1), 'yes', json('not json'))", "\"yes\"")]
+    [InlineData("IF(false, triggerOutputs()['nope'], 'no')", "\"no\"")]
+    [InlineData("iF(true, createArray(1), triggerOutputs()['nope'])", "[1]")]
     public void If(string expression, string expectedJson) => AssertEval(expression, expectedJson);
 
     [Theory]
@@ -1603,6 +1606,19 @@ public class ExpressionTests
     [InlineData("""{"and":["@equals(1, 1)",true]}""", "true")]
     [InlineData("""{"equals":["@{variables('numItems')}","20"]}""", "true")]
     public void EvaluateCondition_object_form(string condition, string expectedJson) =>
+        AssertJson(expectedJson, Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
+
+    [Theory]
+    [InlineData("""{"equals":[{"empty":false},{"empty":false}]}""", "true")]
+    [InlineData("""{"equals":[{"contains":"text"},{"contains":"text"}]}""", "true")]
+    [InlineData("""{"equals":[{"contains":"text"},{"contains":"other"}]}""", "false")]
+    [InlineData("""{"equals":[{"not":"text"},{"not":"text"}]}""", "true")]
+    [InlineData("""{"equals":[{"not":true},false]}""", "false")]
+    [InlineData("""{"equals":[{"empty":[""]},true]}""", "true")]
+    [InlineData("""{"equals":[{"not":"@equals(1, 2)"},true]}""", "true")]
+    [InlineData("""{"equals":[{"not":{"equals":[1,2]}},true]}""", "true")]
+    [InlineData("""{"equals":[{"not":[{"equals":[1,1]}]},false]}""", "true")]
+    public void EvaluateCondition_takes_a_one_key_operator_object_as_a_condition_only_in_operator_shape(string condition, string expectedJson) =>
         AssertJson(expectedJson, Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
 
     [Fact]

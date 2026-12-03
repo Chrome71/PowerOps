@@ -73,7 +73,7 @@ public static partial class InventoryReport
             [Designation, Types], Verified, []),
         new("dataverse-in-canvas-app", "A canvas app that uses Dataverse needs Power Apps Premium or per app for its users.", [AppsFaq], Verified, []),
         new("model-driven-app", "A model-driven app is premium: its users need Power Apps Premium or per app.", [AppsFaq], Verified, []),
-        new("code-app", "A code app's users sign in with Microsoft Entra ID and each needs a qualifying licence: Power Apps Premium, pay-as-you-go, an App Pass or auto-claim.",
+        new("code-app", "A code app's users sign in with Microsoft Entra ID and each needs a qualifying licence: Power Apps Premium, pay-as-you-go, an App Pass, or a Dynamics licence with Power Apps use rights (auto-claim can assign an available Premium licence).",
             ["https://learn.microsoft.com/power-apps/developer/code-apps/overview"], VerifiedWaveC, []),
         new("desktop-flow-call", "Running a desktop flow from a cloud flow needs Power Automate Premium for the connection's user; an unattended run also needs a Process licence or the unattended RPA add-on.",
             ["https://learn.microsoft.com/connectors/uiflow/", "https://learn.microsoft.com/troubleshoot/power-platform/power-automate/desktop-flows/desktop-flow-run-time-license-check", Types], Verified, []),
@@ -178,15 +178,15 @@ public static partial class InventoryReport
             }
 
             // A connector only an action's or trigger's host names still counts (C1).
-            foreach (var (step, apiId, connectionName) in f.Actions.Select(a => (a.Name, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Name, t.ApiId, t.ConnectionName))))
+            foreach (var (step, type, apiId, connectionName) in f.Actions.Select(a => (a.Name, a.Type, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Name, t.Type, t.ApiId, t.ConnectionName))))
             {
-                if (ConnectorId(HostConnector(apiId, connectionName, f, out var unresolved)) is { } id)
+                if (ConnectorId(HostConnector(type, apiId, connectionName, f, out var unresolved)) is { } id)
                 {
                     uses.Add((id, null, new InventoryUser("flow", w.Name)));
                 }
                 else if (unresolved)
                 {
-                    notRead.Add($"flow '{N(w.Name)}' step '{N(step)}' names its connector by a path outside /apis/ that no connection reference backs, so that connector is not reported");
+                    notRead.Add($"flow '{N(w.Name)}' step '{N(step)}' has no readable connector id: its host names no /apis/ path and no connection reference backs it, so that connector is not reported");
                 }
             }
         }
@@ -214,27 +214,19 @@ public static partial class InventoryReport
 
         var byId = uses.GroupBy(u => u.Id, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
 
-        // Display ids first: two raw ids that print alike after redaction get " (2)", " (3)" ... in raw order, so no id repeats.
-        var display = new Dictionary<string, string>(StringComparer.Ordinal);
-        var shownIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var g in byId)
-        {
-            var shown = N(g.Key);
-            for (var n = 2; !shownIds.Add(shown); n++)
-            {
-                shown = $"{N(g.Key)} ({n})";
-            }
+        // Display ids first, in raw order, so no id repeats after redaction.
+        var display = byId.Select(g => g.Key).Zip(Disambiguate(byId.Select(g => N(g.Key)))).ToDictionary(p => p.First, p => p.Second, StringComparer.Ordinal);
 
-            display[g.Key] = shown;
-        }
-
+        // Users are sorted by kind, so each kind's names are disambiguated as one contiguous group.
         var connectors = byId.Select(g => new InventoryConnector(
             display[g.Key],
-            Names(g.Select(u => u.Reference).OfType<string>()),
+            Disambiguate(Names(g.Select(u => u.Reference).OfType<string>())),
             [.. g.Select(u => u.User).OfType<InventoryUser>().Distinct()
                 .OrderBy(u => u.Kind, StringComparer.Ordinal).ThenBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ThenBy(u => u.Name, StringComparer.Ordinal)
-                .Select(u => u with { Name = N(u.Name) })])).ToList();
-        var undeclaredCustom = byId.Where(g => !customIds.Contains(g.Key) && LooksLikeCustomConnector(g.Key, customIds)).Select(g => display[g.Key]).ToList();
+                .GroupBy(u => u.Kind, StringComparer.Ordinal)
+                .SelectMany(k => k.Zip(Disambiguate(k.Select(u => N(u.Name))), (u, shown) => u with { Name = shown }))])).ToList();
+        var undeclaredCustom = byId.Where(g => !customIds.Any(c => MatchesDeclaredCustom(g.Key, c)) && LooksLikeCustomConnector(g.Key, customIds))
+            .Select(g => display[g.Key] + " (inferred from connector id)").ToList();
 
         var http = new List<InventoryHttpAction>();
         var httpDriver = new List<string>();
@@ -338,31 +330,37 @@ public static partial class InventoryReport
     internal static string? Segment(string? raw) =>
         string.IsNullOrEmpty(raw) ? null : NullIfEmpty(raw[(raw.LastIndexOf('/') + 1)..].ToLowerInvariant());
 
+    private static readonly HashSet<string> ConnectorStepTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "OpenApiConnection", "OpenApiConnectionWebhook", "ApiConnection", "ApiConnectionWebhook", "OpenApiConnectionNotification",
+    };
+
     /// <summary>
     /// The connector an action's or trigger's <c>inputs.host</c> names: the lower-case last segment of an <paramref name="apiId"/> under <c>/apis/</c>.
-    /// Null for no apiId, and for another path, such as the built-in operation group <c>providers/Microsoft.ProcessSimple/operationGroups/aibuilder</c>,
-    /// whose <paramref name="connectionName"/> is a key of the flow's connection references (they name the connector);
-    /// <paramref name="unresolved"/> is true when no reference backs such a path, rather than reading its last segment as a custom connector.
+    /// Another path, such as the built-in operation group <c>providers/Microsoft.ProcessSimple/operationGroups/aibuilder</c>, and a connector step of
+    /// <paramref name="type"/> with no apiId, name it by <paramref name="connectionName"/>, a key of the flow's connection references (they name the connector):
+    /// the connector of the matching reference, else null with <paramref name="unresolved"/> true, rather than reading the path's last segment as a custom connector.
+    /// Null, and not unresolved, for any other step with no apiId (Recurrence, Compose, Scope ...).
     /// </summary>
-    internal static string? HostConnector(string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved)
+    internal static string? HostConnector(string? type, string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved)
     {
         unresolved = false;
-        if (string.IsNullOrEmpty(apiId))
-        {
-            return null;
-        }
-
-        if (apiId.Contains("/apis/", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(apiId) && apiId.Contains("/apis/", StringComparison.OrdinalIgnoreCase))
         {
             return Segment(apiId);
         }
 
+        if (string.IsNullOrEmpty(apiId) && (type is null || !ConnectorStepTypes.Contains(type)))
+        {
+            return null;
+        }
+
         var target = Segment(connectionName);
-        unresolved = string.IsNullOrEmpty(connectionName)
-            || !flow.ConnectionReferences.Any(r => Segment(r.ApiName) is { } api
-                && (string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase)
-                    || (target is not null && string.Equals(api, target, StringComparison.OrdinalIgnoreCase))));
-        return null;
+        var api = string.IsNullOrEmpty(connectionName) ? null
+            : flow.ConnectionReferences.Select(r => (r.Key, Api: Segment(r.ApiName)))
+                .FirstOrDefault(r => r.Api is not null && (string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase) || r.Api == target)).Api;
+        unresolved = api is null;
+        return api;
     }
 
     /// <summary>
@@ -375,11 +373,36 @@ public static partial class InventoryReport
         || id.Contains("-5f", StringComparison.Ordinal)
         || id.Contains("_5f", StringComparison.Ordinal);
 
-    /// <summary>True when the connector id is the declared custom connector <paramref name="name"/> or its observed <c>shared_&lt;name with - for _&gt;-5f&lt;suffix&gt;</c> form.</summary>
+    /// <summary>
+    /// True when the connector id is the declared custom connector <paramref name="name"/> or its observed <c>shared_&lt;name with - for _&gt;-5f&lt;suffix&gt;</c> form,
+    /// with or without the name's publisher prefix (the part before its first <c>_</c>).
+    /// </summary>
     internal static bool MatchesDeclaredCustom(string id, string name)
     {
         var lower = name.ToLowerInvariant();
-        return id == lower || id.StartsWith("shared_" + lower.Replace('_', '-') + "-5f", StringComparison.Ordinal);
+        var u = lower.IndexOf('_');
+        return id == lower
+            || id.StartsWith("shared_" + lower.Replace('_', '-') + "-5f", StringComparison.Ordinal)
+            || (u > 0 && id.StartsWith("shared_" + lower[(u + 1)..].Replace('_', '-') + "-5f", StringComparison.Ordinal));
+    }
+
+    /// <summary>The names in the order given, the second and later of those that print alike suffixed " (2)", " (3)" ..., so no name repeats.</summary>
+    private static List<string> Disambiguate(IEnumerable<string> names)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<string>();
+        foreach (var name in names)
+        {
+            var shown = name;
+            for (var n = 2; !seen.Add(shown); n++)
+            {
+                shown = $"{name} ({n})";
+            }
+
+            result.Add(shown);
+        }
+
+        return result;
     }
 
     private static string? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;

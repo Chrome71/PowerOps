@@ -370,7 +370,7 @@ public class DlpEvaluatorTests
         var s = B.Empty() with
         {
             RootComponents = [new RootComponent("372", "new_unreferenced", null)],
-            Workflows = [new Workflow("33333333-3333-3333-3333-333333333333", "LegacyWf", 3, 1, "Workflows/LegacyWf.xaml", null)],
+            Workflows = [new Workflow("33333333-3333-3333-3333-333333333333", "DesktopWf", 6, 1, "Workflows/DesktopWf.json", null)],
             Agents =
             [
                 B.Agent("demo_bot", tools: [new AgentTool("tool1", null, true, "invoker", "botcomponents/tool1/data", ConnectionReference: "demo_missing", Kind: "McpTool")]),
@@ -382,7 +382,7 @@ public class DlpEvaluatorTests
         Assert.Equal("incomplete", result.Result);
         Assert.Contains(result.Resources, r => r.Kind == "agentTool" && r.Result == "incomplete");
         Assert.Contains(result.OverallNotes, n => n.Contains("no evaluated resource binding"));
-        Assert.Contains(result.OverallNotes, n => n.Contains("category 3"));
+        Assert.Contains(result.OverallNotes, n => n.Contains("category 6"));
         Assert.Contains(result.OverallNotes, n => n.Contains("Copilot Studio agents"));
 
         var yamlResult = Eval(Snapshot(policies: Policy()), Loaded(B.Empty(), path: "yaml-sol", fromYaml: true));
@@ -537,10 +537,103 @@ public class DlpEvaluatorTests
         var a = Assert.Single(result.Resources, r => r.Name == "FlowA");
         Assert.Equal("incomplete", a.Result);
         Assert.Empty(a.Connectors);
-        Assert.Contains(a.Reasons, r => r.Contains("outside /apis/ that no connection reference backs"));
+        Assert.Contains(a.Reasons, r => r.Contains("no readable connector id: its host names no /apis/ path and no connection reference backs it"));
         var t = Assert.Single(result.Resources, r => r.Name == "TriggerOnly");
         Assert.Equal("prohibited", t.Result);
         Assert.Equal(["shared_twitter"], t.Connectors);
+    }
+
+    [Theory]
+    [InlineData(0, null, "permitted")]
+    [InlineData(1, null, "permitted")]
+    [InlineData(2, null, "permitted")]
+    [InlineData(3, null, "permitted")]
+    [InlineData(4, null, "permitted")]
+    [InlineData(5, null, "incomplete")]
+    [InlineData(6, null, "incomplete")]
+    [InlineData(9, null, "incomplete")]
+    [InlineData(6, "{}", "incomplete")]
+    public void Dataverse_server_side_workflows_are_not_incomplete_but_desktop_unreadable_and_unknown_categories_are(int category, string? clientData, string expected)
+    {
+        var s = B.Empty() with { Workflows = [new Workflow("33333333-3333-3333-3333-333333333333", "Wf", category, 1, "Workflows/Wf.xaml", clientData)] };
+
+        var result = Eval(Snapshot(policies: Policy()), Loaded(s));
+
+        Assert.Equal(expected, result.Result);
+        Assert.Equal(expected == "incomplete", result.OverallNotes.Any(n => n.Contains($"(category {category}) has no readable cloud-flow definition")));
+    }
+
+    [Fact]
+    public void A_request_trigger_reason_names_its_sorted_distinct_kinds()
+    {
+        static Workflow Requests(string id, string name, params string?[] kinds) => CustomFlow(
+            id: id,
+            name: name,
+            triggers: kinds.Select((k, i) => (k, i)).ToDictionary(x => $"t{x.i}", x => (object)(x.k is null ? new { type = "Request" } : new { type = "request", kind = x.k })));
+        var s = B.Empty() with
+        {
+            Workflows =
+            [
+                Requests("11111111-1111-1111-1111-111111111111", "Kinds", "PowerApp", "Http", "Http", ""),
+                Requests("22222222-2222-2222-2222-222222222222", "NoKind", [null]),
+            ],
+        };
+
+        var result = Eval(Snapshot(policies: Policy()), Loaded(s));
+
+        Assert.Contains("flow uses a Request trigger (kind: Http, PowerApp) whose classic data-policy classification is not evaluated offline", Assert.Single(result.Resources, r => r.Name == "Kinds").Reasons);
+        Assert.Contains("flow uses a Request trigger whose classic data-policy classification is not evaluated offline", Assert.Single(result.Resources, r => r.Name == "NoKind").Reasons);
+        Assert.All(result.Resources, r => Assert.Equal("incomplete", r.Result));
+    }
+
+    [Theory]
+    [InlineData("shared_teams")]
+    [InlineData("shared_sharepointonline")]
+    [InlineData("shared_cloudappsecurity")]
+    [InlineData("shared_microsoftcopilotstudio")]
+    [InlineData("shared_yammer")]
+    public void An_unblockable_connector_is_non_business_under_a_blocked_default_unless_the_policy_blocks_it_by_name(string connector)
+    {
+        var s = B.Empty() with { Workflows = [CustomFlow(connectionReferences: new() { ["r"] = new { api = new { name = connector } } })] };
+
+        Assert.Equal("permitted", Eval(Snapshot(policies: Policy(defaultGroup: "blocked")), Loaded(s)).Result);
+        Assert.Equal("prohibited", Eval(Snapshot(policies: Policy(defaultGroup: "blocked", nonBusiness: [connector], blocked: [connector])), Loaded(s)).Result);
+    }
+
+    [Fact]
+    public void A_connector_learn_does_not_list_as_unblockable_is_blocked_by_a_blocked_default()
+    {
+        var s = B.Empty() with { Workflows = [CustomFlow(connectionReferences: new() { ["r"] = new { api = new { name = "shared_microsoftdefenderforcloudapps" } } })] };
+
+        Assert.Equal("prohibited", Eval(Snapshot(policies: Policy(defaultGroup: "blocked")), Loaded(s)).Result);
+    }
+
+    [Fact]
+    public void A_connector_step_with_no_api_id_counts_through_its_reference_and_is_incomplete_without_one()
+    {
+        var backed = CustomFlow(
+            name: "Backed",
+            connectionReferences: new() { ["shared_office365"] = new { api = new { name = "shared_office365" } } },
+            actions: new Dictionary<string, object>
+            {
+                ["Send"] = new { type = "ApiConnection", inputs = new { host = new { connectionName = "shared_office365" } } },
+                ["Wait"] = new { type = "Compose", inputs = "x" },
+            },
+            triggers: new Dictionary<string, object> { ["Every"] = new { type = "Recurrence", recurrence = new { frequency = "Day", interval = 1 } } });
+        var lost = CustomFlow(
+            id: "22222222-2222-2222-2222-222222222222",
+            name: "Lost",
+            actions: new Dictionary<string, object> { ["Send"] = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "SendEmailV2" } } } });
+
+        var result = Eval(Snapshot(policies: Policy(business: ["shared_office365"])), Loaded(B.Empty() with { Workflows = [backed, lost] }));
+
+        var b = Assert.Single(result.Resources, r => r.Name == "Backed");
+        Assert.Equal("permitted", b.Result);
+        Assert.Equal(["shared_office365"], b.Connectors);
+        var l = Assert.Single(result.Resources, r => r.Name == "Lost");
+        Assert.Equal("incomplete", l.Result);
+        Assert.Empty(l.Connectors);
+        Assert.Contains(l.Reasons, r => r.StartsWith("flow action or trigger has no readable connector id", StringComparison.Ordinal));
     }
 
     [Fact]

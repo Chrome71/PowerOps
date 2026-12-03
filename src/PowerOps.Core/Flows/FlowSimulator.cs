@@ -718,30 +718,33 @@ public static class FlowSimulator
         private ActionCall InitializeVariable(ActionInfo action)
         {
             var evaluated = EvaluateInputs(action);
-            if (evaluated is not JsonObject { } io || io["variables"] is not JsonArray { Count: > 0 } list || list[0] is not JsonObject variable)
+            if (evaluated is not JsonObject { } io || io["variables"] is not JsonArray { Count: > 0 } list)
             {
                 throw new UnsupportedException("it has no variable to initialize.");
             }
 
-            // Running only the first would drop the rest silently.
-            if (list.Count != 1)
+            foreach (var item in list)
             {
-                throw new UnsupportedException($"it initializes {list.Count} variables; one per action is supported.");
+                if (item is not JsonObject variable)
+                {
+                    throw new UnsupportedException("one of its variables is not an object.");
+                }
+
+                var name = Str(variable["name"]) ?? throw new UnsupportedException("its variable has no name.");
+                var type = Str(variable["type"])?.ToLowerInvariant();
+                if (type is null || !VariableTypes.Contains(type))
+                {
+                    throw new UnsupportedException($"variable type '{Str(variable["type"])}' is not supported.");
+                }
+
+                CheckType(name, type, variable["value"]);
+                CheckDepth(variable["value"]);
+                Charge(variable["value"]);
+
+                // the capture run M17: a string variable initialized without a value reads as ""
+                _vars[name] = new Var(type) { Value = type == "string" && !variable.ContainsKey("value") ? JsonValue.Create("") : variable["value"]?.DeepClone() };
             }
 
-            var name = Str(variable["name"]) ?? throw new UnsupportedException("its variable has no name.");
-            var type = Str(variable["type"])?.ToLowerInvariant();
-            if (type is null || !VariableTypes.Contains(type))
-            {
-                throw new UnsupportedException($"variable type '{Str(variable["type"])}' is not supported.");
-            }
-
-            CheckType(name, type, variable["value"]);
-            CheckDepth(variable["value"]);
-            Charge(variable["value"]);
-
-            // the capture run M17: a string variable initialized without a value reads as ""
-            _vars[name] = new Var(type) { Value = type == "string" && !variable.ContainsKey("value") ? JsonValue.Create("") : variable["value"]?.DeepClone() };
             return new("Succeeded", evaluated, null, null);
         }
 

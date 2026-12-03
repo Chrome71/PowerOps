@@ -59,6 +59,9 @@ public sealed record Solution(
     /// <summary>The navigation properties of the exported one-to-many relationships, in read order; empty when the solution has none (M79).</summary>
     public IReadOnlyList<NavigationProperty> NavigationProperties { get; init; } = [];
 
+    /// <summary>Each table's `EntitySetName` mapped to its table `Name`, ignoring case; read only for a solution that holds a security role (PO034), else empty.</summary>
+    public IReadOnlyDictionary<string, string> EntitySets { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>True when loaded with <c>LoadContext.IncludeStructure = true</c> (or constructed directly in tests); false when diff-only structural loading was skipped.</summary>
     public bool StructureLoaded { get; init; } = true;
 

@@ -75,7 +75,7 @@
       "id": "PO011",
       "severity": "warning",
       "title": "Cloud flow is turned off",
-      "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+      "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
     },
     {

@@ -166,7 +166,7 @@ internal static partial class SolutionParser
             .ToList();
 
         var entityXmlCache = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
-        // Table files are read only when an agent tool names a literal entity set (M74) or a relationship has a role (M79), and then once.
+        // Table files are read only when an agent tool names a literal entity set (M74), a relationship has a role (M79) or the solution holds a security role (PO034), and then once.
         var entitySets = new Lazy<Dictionary<string, string>>(() => ReadEntitySets(files, paths, customizations, entityXmlCache));
         var entitySet = EntitySetOfTable(entitySets);
         var relationships = new List<SolutionRelationship>();
@@ -281,6 +281,7 @@ internal static partial class SolutionParser
             Agents = agents,
             Roles = roles,
             NavigationProperties = navigationProperties,
+            EntitySets = roles.Count > 0 ? entitySets.Value : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
             StructureLoaded = files.IncludeStructure,
             Tables = tables,
             Relationships = relationships,

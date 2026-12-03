@@ -22,7 +22,7 @@ public sealed class PO037CatchTellsNoOne : IRule
     {
         foreach (var (w, flow) in RuleHelpers.CloudFlows(solution))
         {
-            if (FirstSilentHandler(flow.Actions) is { } handler)
+            foreach (var handler in SilentHandlers(flow.Actions))
             {
                 yield return new Finding(Id, Severity, $"Flow '{w.Name}' has a failure handler '{handler}' that tells no one, so the run ends as succeeded.", w.File, w.Name);
             }
@@ -32,16 +32,16 @@ public sealed class PO037CatchTellsNoOne : IRule
     private static bool Has(FlowRunAfter r, string status) => r.Statuses.Contains(status, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The first handler in walk order whose failure path tells no one: neither the handler, the actions that run after it on `Succeeded` (transitively), nor any action inside them is outward
-    /// or a Terminate with a failed or cancelled status. A Response anywhere in the flow leaves every handler alone: the flow answers a caller, and the rule doesn't judge what the caller is told.
-    /// Null when there is no silent handler.
+    /// Every handler, in walk order, whose failure path tells no one: neither the handler, the actions that run after it on `Succeeded` (transitively, and after the container it ends in),
+    /// nor any action inside them is outward or a Terminate with a failed or cancelled status. A Response anywhere in the flow leaves every handler alone: the flow answers a caller,
+    /// and the rule doesn't judge what the caller is told.
     /// </summary>
-    private static string? FirstSilentHandler(IReadOnlyList<FlowAction> actions)
+    private static IEnumerable<string> SilentHandlers(IReadOnlyList<FlowAction> actions)
     {
         var handlers = Enumerable.Range(0, actions.Count).Where(i => actions[i].RunAfter.Any(r => Has(r, "Failed") || Has(r, "TimedOut"))).ToList();
         if (handlers.Count == 0 || actions.Any(a => string.Equals(a.Type, "Response", StringComparison.OrdinalIgnoreCase)))
         {
-            return null;
+            yield break;
         }
 
         // tells[k] counts the actions among the first k that tell someone, so a Descendants slice is checked in O(1).
@@ -79,7 +79,17 @@ public sealed class PO037CatchTellsNoOne : IRule
             }
         }
 
-        List<int> After(int i) => next.GetValueOrDefault((parent[i], actions[i].Name)) ?? [];
+        // What runs next on Succeeded; an action with no successor in its container ends that container, so the path goes on after the container (and after its own, while each ends there).
+        List<int> After(int i)
+        {
+            var after = next.GetValueOrDefault((parent[i], actions[i].Name));
+            for (; after is null && parent[i] >= 0; i = parent[i])
+            {
+                after = next.GetValueOrDefault((parent[parent[i]], actions[parent[i]].Name));
+            }
+
+            return after ?? [];
+        }
 
         // A handler that runs after another handler's path on Succeeded, such as a finally step that runs on every status, is part of that path and not walked on its own.
         var onPath = new HashSet<int>();
@@ -109,11 +119,9 @@ public sealed class PO037CatchTellsNoOne : IRule
 
             if (silent)
             {
-                return actions[h].Name;
+                yield return actions[h].Name;
             }
         }
-
-        return null;
     }
 
     /// <summary>An outward action, except a Notifications connector call (deprecated, its mobile notification no longer delivered: ECO-0027), or a Terminate that ends the run as failed or cancelled.</summary>

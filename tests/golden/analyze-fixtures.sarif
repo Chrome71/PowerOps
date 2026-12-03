@@ -157,7 +157,7 @@
               },
               "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md",
               "help": {
-                "text": "Turn the flow on before export, or remove it from the solution if it is no longer needed."
+                "text": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -741,7 +741,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Service desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Service desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -756,7 +756,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "ce91ccd86f3ebd5fbaec92bec294e767c6002bd64afd01e090f7b7fe2d1a69ca"
+            "poFinding/v1": "26d1d184c374d137d397e0b0ba7cf623c0332c799323a8b622cf8d8b51ddc088"
           }
         },
         {
@@ -1990,7 +1990,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Front desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Front desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -2005,7 +2005,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "30478da1ca8f6b112166900d919bd36d9e8340c13bde4eac22f478ad1afd799c"
+            "poFinding/v1": "dba5f26e83346ec1f564d2bc92cc965f9ec730814b04ef0d15dafa779244e943"
           }
         },
         {
@@ -2013,7 +2013,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'IT staff' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'IT staff' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -2028,7 +2028,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "bc15babb0571014a24c5e37c483f75c3ea1e208de4040ef5d3f17fe6c7ac8caa"
+            "poFinding/v1": "e688e3a37b05ec15664251c9ba49e0259f2353db684ca1600aa0e51ac5ec1b2b"
           }
         },
         {
@@ -2289,6 +2289,29 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
+            "text": "Flow 'PowerOps capture' has a failure handler 'Mixed_after' that tells no one, so the run ends as succeeded."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/flowtests/capture/solution/Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "db68171ceb1c86a698375b8601cf09f4eb4ad723e5761fc56f06b411ad373202"
+          }
+        },
+        {
+          "ruleId": "PO037",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
             "text": "Flow 'Skipped body' has a failure handler 'Pick_code' that tells no one, so the run ends as succeeded."
           },
           "locations": [
@@ -2427,7 +2450,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -2447,7 +2470,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "4267405585dbf828d3adab08147cea48cee94e0fe64cafdfcf19652b05baef99"
+            "poFinding/v1": "b4fd206478ce5ac22d189c392fb0f274f6dd99574ea6af3e9d09bba477f5bb0e"
           }
         },
         {
@@ -2455,7 +2478,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -2475,7 +2498,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "4267405585dbf828d3adab08147cea48cee94e0fe64cafdfcf19652b05baef99"
+            "poFinding/v1": "b4fd206478ce5ac22d189c392fb0f274f6dd99574ea6af3e9d09bba477f5bb0e"
           }
         },
         {

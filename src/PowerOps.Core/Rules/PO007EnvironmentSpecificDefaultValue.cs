@@ -15,7 +15,8 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
 
     public string Fix => "Leave the default empty and set the value per environment at deployment time, or use a default that is valid everywhere.";
 
-    [GeneratedRegex(@"https?://[^\s/]+", RegexOptions.IgnoreCase)]
+    // The whole value, so an HTML body that holds a link is not a URL default.
+    [GeneratedRegex(@"^https?://[^\s]+$", RegexOptions.IgnoreCase)]
     private static partial Regex Url();
 
     [GeneratedRegex(@"^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$", RegexOptions.IgnoreCase)]
@@ -47,11 +48,13 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         }
 
         // A default held in a flow is left to the definition's finding when it is the definition's own. Flows that repeat one default give one finding, on the first of them. The finding never holds the value.
+        var definitions = solution.EnvironmentVariables.GroupBy(v => v.SchemaName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Select(v => v.DefaultValue).ToList(), StringComparer.OrdinalIgnoreCase);
         var held = RuleHelpers.CloudFlows(solution)
             .SelectMany(x => x.Flow.EnvironmentVariableDefaults.Select(d => (x.Workflow, d.SchemaName, Kind: Classify(d.Value), d.Value)))
             .Where(x => x.Kind is not null
-                && !solution.EnvironmentVariables.Any(v => v.SchemaName.Equals(x.SchemaName, StringComparison.OrdinalIgnoreCase)
-                    && v.DefaultValue is { } def && Key(x.Kind, def) == Key(x.Kind, x.Value)))
+                && !(definitions.TryGetValue(x.SchemaName, out var defaults)
+                    && defaults.Any(def => def is not null && Key(x.Kind, def) == Key(x.Kind, x.Value))))
             .GroupBy(x => (Schema: x.SchemaName.ToUpperInvariant(), Key: Key(x.Kind!, x.Value)));
         foreach (var g in held)
         {
@@ -63,7 +66,7 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     }
 
     /// <summary>
-    /// The trimmed value as compared for its kind: a URL's leading scheme and host ignore case and its path and query don't, a GUID is normalized,
+    /// The trimmed value as compared for its kind: a URL's scheme and host ignore case and its user info, path, query and fragment don't, a GUID is normalized,
     /// and anything else, an email address included, compares as written.
     /// </summary>
     private static string Key(string kind, string value)
@@ -71,9 +74,20 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         value = value.Trim();
         return kind switch
         {
-            "a URL" when Url().Match(value) is { Success: true, Index: 0 } m => m.Value.ToLowerInvariant() + value[m.Length..],
+            "a URL" when Url().IsMatch(value) => LowerSchemeAndHost(value),
             "a GUID" => SolutionParser.NormalizeId(value) ?? value,
             _ => value,
         };
+    }
+
+    /// <summary>The URL with its scheme and host (with any port) in lower case: the authority ends at the first <c>/</c>, <c>?</c> or <c>#</c>, and user info before its last <c>@</c> is kept as written.</summary>
+    internal static string LowerSchemeAndHost(string url)
+    {
+        var start = url.IndexOf("://", StringComparison.Ordinal) + 3;
+        var end = url.IndexOfAny(['/', '?', '#'], start);
+        end = end < 0 ? url.Length : end;
+        var host = url.LastIndexOf('@', end - 1, end - start) + 1;
+        host = host == 0 ? start : host;
+        return url[..start].ToLowerInvariant() + url[start..host] + url[host..end].ToLowerInvariant() + url[end..];
     }
 }

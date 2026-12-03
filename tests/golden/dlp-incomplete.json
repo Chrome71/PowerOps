@@ -9,7 +9,7 @@
   "reasons": [
     "advancedConnectorPolicies is 'present'",
     "PowerOpsFlowLimits flow 'Quarterly cleanup': incomplete (flow uses HTTP or HTTP webhook actions or triggers whose classic data-policy connector id and endpoint rules are not evaluated offline)",
-    "PowerOpsFlowLimits flow 'Request long approval': incomplete (flow uses a Request trigger whose classic data-policy classification is not evaluated offline)"
+    "PowerOpsFlowLimits flow 'Request long approval': incomplete (flow uses a Request trigger (kind: Button) whose classic data-policy classification is not evaluated offline)"
   ],
   "solutions": [
     {
@@ -43,7 +43,7 @@
       ],
       "result": "incomplete",
       "reasons": [
-        "flow uses a Request trigger whose classic data-policy classification is not evaluated offline"
+        "flow uses a Request trigger (kind: Button) whose classic data-policy classification is not evaluated offline"
       ],
       "policies": [
         {

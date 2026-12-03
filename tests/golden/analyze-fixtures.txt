@@ -1,6 +1,6 @@
 tests/fixtures/agents/dataverse-tools: PowerOpsAgentTools 1.0.0.0 (publisher demopub, prefix demo)
   warning PO030 botcomponents/demo_Helper.action.MicrosoftDataverse-UpdateRow/data: Tool 'demo_Helper.action.MicrosoftDataverse-UpdateRow' of agent 'demo_Helper' uses the maker's credentials, so every user acts with the maker's permissions.
-  warning PO034 Roles/Service desk.xml: Role 'Service desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.
+  warning PO034 Roles/Service desk.xml: Role 'Service desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.
 tests/fixtures/agents/new-ui/v1-no-learn-tool.zip: PowerOpsLiveAgent 1.0.0.0 (publisher powerops, prefix pops)
   warning PO009 customizations.xml: Component 'cr123_draft_def456.cr.shared_workiqmcp.shared-workiqmcp-00000000-0000-0000-0000-000000000002' does not use the publisher prefix 'pops'.
   warning PO009 customizations.xml: Component 'cr123_loanhelper_abc123.cr.shared_microsoftlearndocsmcpserver.00000000000000000000000000000001' does not use the publisher prefix 'pops'.
@@ -65,8 +65,8 @@ tests/fixtures/equipment-checkout: EquipmentCheckout 1.0.0.0 (publisher contoso,
   warning PO032 AppModules/equipment_checkout_a1a05935/AppModule.xml: App 'equipment_checkout_a1a05935' is shared only with System Administrator or System Customizer, so users without an admin role may not be able to open it.
   warning PO033 Roles/Front desk.xml: Role 'Front desk' has table privileges but none of prvReadAppModule, prvReadUser and prvReadUserQuery, so a user who holds only this role may not be able to open a model-driven app.
   warning PO033 Roles/IT staff.xml: Role 'IT staff' has table privileges but none of prvReadAppModule, prvReadUser and prvReadUserQuery, so a user who holds only this role may not be able to open a model-driven app.
-  warning PO034 Roles/Front desk.xml: Role 'Front desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.
-  warning PO034 Roles/IT staff.xml: Role 'IT staff' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.
+  warning PO034 Roles/Front desk.xml: Role 'Front desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.
+  warning PO034 Roles/IT staff.xml: Role 'IT staff' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.
 tests/fixtures/flow-credits: PowerOpsFlowCredits 1.0.0.0 (publisher demopub, prefix demo)
   no findings
 tests/fixtures/flow-limits: PowerOpsFlowLimits 1.0.0.0 (publisher demopub, prefix demo)
@@ -85,6 +85,7 @@ tests/fixtures/flowtests/capture/solution: PowerOpsCapture 1.0.0.0 (publisher po
   requires Active
   warning PO016 Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json: Flow 'PowerOps capture' has 120 actions and a nesting depth of 1.
   warning PO037 Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json: Flow 'PowerOps capture' has a failure handler 'Catch' that tells no one, so the run ends as succeeded.
+  warning PO037 Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json: Flow 'PowerOps capture' has a failure handler 'Mixed_after' that tells no one, so the run ends as succeeded.
 tests/fixtures/flowtests/skipped-body: PowerOpsSkippedBody 1.0.0.0 (publisher demopub, prefix demo)
   warning PO037 Workflows/Skippedbody-00000000-0000-0000-0000-000000000071.json: Flow 'Skipped body' has a failure handler 'Pick_code' that tells no one, so the run ends as succeeded.
 tests/fixtures/powerops-seed-yaml/v1: PowerOpsSeed 1.0.0.0 (publisher powerops, prefix pops)
@@ -108,14 +109,14 @@ tests/fixtures/structure/v2: StructureSample 1.1.0.0 (publisher stxpublisher, pr
   no findings
 tests/fixtures/zips/ColumnLevelSecuritySampleSolution.zip: ColumnLevelSecuritySampleSolution 1.0.0.0 (publisher ColumnLevelSecuritySamplePublisher, prefix sample)
   requires msft_ColumnLevelSecurityData (1.2.0.28)
-  warning PO034 customizations.xml: Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.
+  warning PO034 customizations.xml: Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.
 tests/fixtures/zips/ColumnLevelSecuritySampleSolution_managed.zip: ColumnLevelSecuritySampleSolution 1.0.0.0 (publisher ColumnLevelSecuritySamplePublisher, prefix sample)
   requires msft_ColumnLevelSecurityData (1.2.0.28)
-  warning PO034 customizations.xml: Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.
+  warning PO034 customizations.xml: Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.
 tests/fixtures/zips/Contoso_sample_1_0_0_1_managed.zip: Contoso_sample 1.0.0.1 (publisher DefaultPublisherorg8a403877, prefix new)
   warning PO005 customizations.xml: Connection reference 'new_D365connection' is not used by any flow or app.
   warning PO008 environmentvariabledefinitions/new_ContosoURL/environmentvariablevalues.json: Environment variable 'new_ContosoURL' ships a current value in the solution.
   warning PO010 solution.xml: Publisher 'DefaultPublisherorg8a403877' (prefix 'new') is a default or generated publisher.
 tests/fixtures/zips/polymorphiclookupexamplesolution.zip: polymorphiclookupexamplesolution 1.0.0.0 (publisher examplepublisher, prefix sample)
   no findings
-27 solutions, 0 errors, 78 warnings
+27 solutions, 0 errors, 79 warnings

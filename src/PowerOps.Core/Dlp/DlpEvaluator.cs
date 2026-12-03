@@ -41,13 +41,15 @@ public static class DlpEvaluator
     private const string DataverseConnector = "shared_commondataserviceforapps";
 
     /// <summary>
-    /// Connectors that a data policy can't block (Learn, <c>power-platform/admin/dlp-connector-classification</c>): under <c>defaultGroup: "blocked"</c> an unlisted one is Non-Business.
+    /// Connectors that a data policy can't block (Learn, <c>power-platform/admin/dlp-connector-classification</c>, verified: 2026-12-02): under <c>defaultGroup: "blocked"</c> an unlisted one is Non-Business.
+    /// An explicit <c>blocked</c> entry of the policy is still checked before this set.
     /// </summary>
     private static readonly HashSet<string> Unblockable = new(StringComparer.Ordinal)
     {
-        "shared_commondataserviceforapps", "shared_commondataservice", "shared_office365", "shared_office365users", "shared_approvals", "shared_flowpush",
-        "shared_excelonlinebusiness", "shared_office365groups", "shared_office365groupsmail", "shared_powerappsnotification", "shared_powerappsnotificationv2",
-        "shared_microsoftdefenderforcloudapps",
+        "shared_approvals", "shared_cloudappsecurity", "shared_commondataservice", "shared_commondataserviceforapps", "shared_excelonlinebusiness", "shared_flowpush",
+        "shared_kaizala", "shared_microsoftcopilotstudio", "shared_microsoftformspro", "shared_office365", "shared_office365groups", "shared_office365groupsmail",
+        "shared_office365users", "shared_onedriveforbusiness", "shared_onenote", "shared_planner", "shared_powerappsnotification", "shared_powerappsnotificationv2",
+        "shared_powerbi", "shared_powervirtualagents", "shared_sharepointonline", "shared_shifts", "shared_skypeforbiz", "shared_teams", "shared_todo", "shared_yammer",
     };
 
     private sealed record ResourceCandidate(
@@ -59,7 +61,7 @@ public static class DlpEvaluator
         List<string> RawConnectors,
         List<string> CoverageReasons,
         bool HasHttp,
-        bool HasRequest,
+        IReadOnlyList<string>? RequestKinds, // null when the flow has no Request trigger
         bool IsAgentTool,
         Func<string, bool> IsCustomConnector);
 
@@ -205,30 +207,32 @@ public static class DlpEvaluator
                 }
             }
 
-            foreach (var (apiId, connectionName) in f.Actions.Select(a => (a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.ApiId, t.ConnectionName))))
+            foreach (var (type, apiId, connectionName) in f.Actions.Select(a => (a.Type, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Type, t.ApiId, t.ConnectionName))))
             {
-                if (InventoryReport.HostConnector(apiId, connectionName, f, out var unresolved) is { } hostSeg)
+                if (InventoryReport.HostConnector(type, apiId, connectionName, f, out var unresolved) is { } hostSeg)
                 {
                     rawSet.Add(hostSeg);
                 }
                 else if (unresolved)
                 {
-                    unreadable.Add("flow action or trigger names its connector by a path outside /apis/ that no connection reference backs");
+                    unreadable.Add("flow action or trigger has no readable connector id: its host names no /apis/ path and no connection reference backs it");
                 }
             }
 
             var hasHttp = f.Actions.Any(a => a.Endpoint is not null)
                 || f.Triggers.Any(t => string.Equals(t.Type, "Http", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(t.Type, "HttpWebhook", StringComparison.OrdinalIgnoreCase));
-            var hasRequest = f.Triggers.Any(t => string.Equals(t.Type, "Request", StringComparison.OrdinalIgnoreCase));
+            var requests = f.Triggers.Where(t => string.Equals(t.Type, "Request", StringComparison.OrdinalIgnoreCase)).ToList();
+            IReadOnlyList<string>? requestKinds = requests.Count == 0 ? null
+                : [.. requests.Where(t => !string.IsNullOrEmpty(t.Kind)).Select(t => DisplayRedact(t.Kind)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
-            if (rawSet.Count == 0 && unreadable.Count == 0 && !hasHttp && !hasRequest)
+            if (rawSet.Count == 0 && unreadable.Count == 0 && !hasHttp && requestKinds is null)
             {
                 continue;
             }
 
             AddCandidate(idx, solDisplay, "flow", !string.IsNullOrEmpty(w.Id) ? w.Id : w.File, DisplayRedact(w.Name),
-                rawSet, unreadable, hasHttp, hasRequest, isAgentTool: false, isCustom, candidates, solutionUsed);
+                rawSet, unreadable, hasHttp, requestKinds, isAgentTool: false, isCustom, candidates, solutionUsed);
         }
     }
 
@@ -270,7 +274,7 @@ public static class DlpEvaluator
 
             var rawId = !string.IsNullOrEmpty(app.File) ? app.File : $"{kind}:{app.Name}";
             AddCandidate(idx, solDisplay, kind, rawId, DisplayRedact(app.Name),
-                rawSet, unreadable, hasHttp: false, hasRequest: false, isAgentTool: false, isCustom, candidates, solutionUsed);
+                rawSet, unreadable, hasHttp: false, requestKinds: null, isAgentTool: false, isCustom, candidates, solutionUsed);
         }
     }
 
@@ -300,7 +304,7 @@ public static class DlpEvaluator
 
                 var rawId = $"{agent.File}::{tool.File}::{tool.SchemaName}";
                 AddCandidate(idx, solDisplay, "agentTool", rawId, DisplayRedact(tool.SchemaName),
-                    rawSet, unreadable, hasHttp: false, hasRequest: false, isAgentTool: true, isCustom, candidates, solutionUsed);
+                    rawSet, unreadable, hasHttp: false, requestKinds: null, isAgentTool: true, isCustom, candidates, solutionUsed);
             }
         }
     }
@@ -338,7 +342,7 @@ public static class DlpEvaluator
 
             var rawId = $"{cr.File}::{cr.LogicalName}::{cr.ConnectorId}";
             AddCandidate(idx, solDisplay, "connectionReference", rawId, displayName,
-                rawSet, unreadable, hasHttp: false, hasRequest: false, isAgentTool: false, isCustom, candidates, solutionUsed);
+                rawSet, unreadable, hasHttp: false, requestKinds: null, isAgentTool: false, isCustom, candidates, solutionUsed);
         }
     }
 
@@ -351,7 +355,7 @@ public static class DlpEvaluator
         HashSet<string> rawSet,
         List<string> unreadable,
         bool hasHttp,
-        bool hasRequest,
+        IReadOnlyList<string>? requestKinds,
         bool isAgentTool,
         Func<string, bool> isCustom,
         List<ResourceCandidate> candidates,
@@ -363,7 +367,7 @@ public static class DlpEvaluator
             solutionUsed.Add(c);
         }
 
-        candidates.Add(new ResourceCandidate(idx, solDisplay, kind, rawId, displayName, sorted, unreadable, hasHttp, hasRequest, isAgentTool, isCustom));
+        candidates.Add(new ResourceCandidate(idx, solDisplay, kind, rawId, displayName, sorted, unreadable, hasHttp, requestKinds, isAgentTool, isCustom));
     }
 
     private static void AddSolutionNotes(
@@ -379,7 +383,7 @@ public static class DlpEvaluator
             overallNotes.Add($"{solDisplay}: {line}");
         }
 
-        foreach (var w in s.Workflows.Where(w => w.Category != 2 && (w.Category != 5 || w.ClientData is null)))
+        foreach (var w in s.Workflows.Where(w => w.Category is not (0 or 1 or 2 or 3 or 4) && (w.Category != 5 || w.ClientData is null)))
         {
             overallNotes.Add($"{solDisplay}: workflow '{DisplayRedact(w.Name)}' (category {w.Category}) has no readable cloud-flow definition, so its connectors are not evaluated offline");
         }
@@ -454,9 +458,11 @@ public static class DlpEvaluator
             reasons.Add("flow uses HTTP or HTTP webhook actions or triggers whose classic data-policy connector id and endpoint rules are not evaluated offline");
         }
 
-        if (c.HasRequest)
+        if (c.RequestKinds is { } kinds)
         {
-            reasons.Add("flow uses a Request trigger whose classic data-policy classification is not evaluated offline");
+            reasons.Add(kinds.Count > 0
+                ? $"flow uses a Request trigger (kind: {string.Join(", ", kinds)}) whose classic data-policy classification is not evaluated offline"
+                : "flow uses a Request trigger whose classic data-policy classification is not evaluated offline");
         }
 
         foreach (var conn in c.RawConnectors)

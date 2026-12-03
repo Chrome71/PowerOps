@@ -102,13 +102,29 @@ public class FlowSimulatorTests
     }
 
     [Fact]
-    public void Initializing_two_variables_in_one_action_is_unsupported_not_half_run()
+    public void One_action_initializes_every_variable_in_its_list()
     {
-        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1},{"name":"b","type":"integer","value":2}]},"runAfter":{}}}""");
+        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1},{"name":"b","type":"String"},{"name":"c","type":"array","value":["@{add(1, 1)}"]}]},"runAfter":{}}}""");
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Succeeded", St(run, "V"));
+        Assert.Equal(1, (int?)run.Variables["a"]);
+        Assert.Equal("", (string?)run.Variables["b"]);
+        Same("""["2"]""", run.Variables["c"]);
+    }
+
+    [Theory]
+    [InlineData("""[{"name":"a","type":"integer","value":1},2]""", "not an object")]
+    [InlineData("""[{"name":"a","type":"integer","value":1},{"type":"integer"}]""", "no name")]
+    [InlineData("""[{"name":"a","type":"integer","value":1},{"name":"b","type":"date"}]""", "'date' is not supported")]
+    [InlineData("""[{"name":"a","type":"integer","value":1},{"name":"b","type":"integer","value":"x"}]""", "not a integer")]
+    public void A_bad_variable_anywhere_in_the_list_makes_the_action_unsupported(string variables, string message)
+    {
+        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":""" + variables + """},"runAfter":{}}}""");
 
         Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
         Assert.Contains("'V'", run.Message);
-        Assert.Contains("2 variables", run.Message);
+        Assert.Contains(message, run.Message);
     }
 
     [Fact]
