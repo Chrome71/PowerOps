@@ -621,7 +621,7 @@ public static class FlowSimulator
                 ready.Remove(ready.Min);
 
                 // Learn doesn't say whether a container that failed only through a timeout is Failed or TimedOut, so a handler must list both.
-                if (after[next].FirstOrDefault(p => timeoutOnly.Contains(p.Key) && p.Value.Contains("Failed") != p.Value.Contains("TimedOut")) is { Key: { } container, Value: { } statuses })
+                if (after[next].OrderBy(p => p.Key, StringComparer.Ordinal).FirstOrDefault(p => timeoutOnly.Contains(p.Key) && p.Value.Contains("Failed") != p.Value.Contains("TimedOut")) is { Key: { } container, Value: { } statuses })
                 {
                     var listed = statuses.Contains("Failed") ? "Failed" : "TimedOut";
                     throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{next}' runs after '{container}' on {listed} only, and '{container}' failed because an action in it timed out: Learn doesn't say whether '{container}' is then Failed or TimedOut. List both in its runAfter.");
@@ -637,7 +637,7 @@ public static class FlowSimulator
                 }
                 else
                 {
-                    var unmet = after[next].First(p => !p.Value.Contains(done[p.Key]));
+                    var unmet = after[next].Where(p => !p.Value.Contains(done[p.Key])).OrderBy(p => p.Key, StringComparer.Ordinal).First();
                     SkipAction(next, (JsonObject)block[next]!, RunAfterNotMet(unmet.Key, unmet.Value, done[unmet.Key]));
                     done[next] = "Skipped";
                 }

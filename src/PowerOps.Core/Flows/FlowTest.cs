@@ -375,7 +375,7 @@ public static class FlowTestRunner
         }
         catch (UnsupportedException e)
         {
-            return Stop(FlowTestOutcome.Unsupported, e.Message, workflow.Name, solution.UniqueName);
+            return new FlowTestResult(file, workflow.Name, solution.UniqueName, FlowTestOutcome.Unsupported, run.Status, e.Message, []);
         }
     }
 
@@ -460,29 +460,31 @@ public static class FlowTestRunner
         }
     }
 
-    private static void ActionNames(JsonNode? node, HashSet<string> names)
+    private static void ActionNames(JsonNode? holder, HashSet<string> names)
     {
-        switch (node)
+        if (holder is not JsonObject h || h["actions"] is not JsonObject actions)
         {
-            case JsonObject o:
-                foreach (var (key, value) in o)
+            return;
+        }
+
+        foreach (var (name, action) in actions)
+        {
+            names.Add(name);
+            if (action is not JsonObject a)
+            {
+                continue;
+            }
+
+            ActionNames(a, names);
+            ActionNames(a["else"], names);
+            ActionNames(a["default"], names);
+            if (a["cases"] is JsonObject cases)
+            {
+                foreach (var (_, c) in cases)
                 {
-                    if (key == "actions" && value is JsonObject block)
-                    {
-                        names.UnionWith(block.Select(p => p.Key));
-                    }
-
-                    ActionNames(value, names);
+                    ActionNames(c, names);
                 }
-
-                break;
-            case JsonArray a:
-                foreach (var item in a)
-                {
-                    ActionNames(item, names);
-                }
-
-                break;
+            }
         }
     }
 

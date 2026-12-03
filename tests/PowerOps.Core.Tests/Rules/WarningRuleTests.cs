@@ -124,6 +124,18 @@ public class WarningRuleTests
     }
 
     [Fact]
+    public void PO006_scans_payload_metadata_and_actions_named_metadata_while_ignoring_designer_metadata()
+    {
+        var payloadJson = """{"properties":{"definition":{"actions":{"C":{"type":"Compose","inputs":{"metadata":"https://contoso.sharepoint.com/sites/payload"},"metadata":{"note":"https://contoso.sharepoint.com/sites/designer"}}}}}}""";
+        var payloadHit = Assert.Single(Run(new PO006HardCodedEnvironmentUrl(), B.Empty() with { Workflows = [B.Flow() with { ClientData = payloadJson }] }));
+        Assert.Equal("https://contoso.sharepoint.com/sites/payload", payloadHit.Component);
+
+        var namedMetaJson = """{"properties":{"definition":{"actions":{"metadata":{"type":"Compose","inputs":"https://contoso.sharepoint.com/sites/named"}}}}}""";
+        var namedHit = Assert.Single(Run(new PO006HardCodedEnvironmentUrl(), B.Empty() with { Workflows = [B.Flow() with { ClientData = namedMetaJson }] }));
+        Assert.Equal("https://contoso.sharepoint.com/sites/named", namedHit.Component);
+    }
+
+    [Fact]
     public void PO006_quiet_for_other_urls()
     {
         var s = B.Empty() with { Workflows = [B.Flow(literals: ["https://example.com/a", "https://contoso.sharepoint.com/", "https://learn.microsoft.com/power-apps/", "https://globaldisco.crm.microsoftdynamics.us/api/discovery"])] };

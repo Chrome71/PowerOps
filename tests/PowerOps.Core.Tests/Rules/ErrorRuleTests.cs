@@ -129,6 +129,28 @@ public class ErrorRuleTests
         Assert.Empty(Run(new PO004UndefinedChildFlow(), s));
     }
 
+    [Fact]
+    public void PO004_normalizes_braced_guids_and_ignores_compose_payload_workflowReferenceName()
+    {
+        var childId = "11111111-2222-3333-4444-555555555555";
+        var absentId = "99999999-2222-3333-4444-555555555555";
+        var child = B.Flow(id: $"{{{childId}}}", name: "Child");
+        var bracedCall = B.Flow(children: [$"{{{childId.ToUpperInvariant()}}}"]);
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), B.Empty() with { Workflows = [bracedCall, child] }));
+
+        var declaredBraced = B.Empty() with { Workflows = [bracedCall], MissingDependencies = [B.Dep("29", null, childId)] };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), declaredBraced));
+
+        var composePayload = B.Empty() with
+        {
+            Workflows = [B.Flow() with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"Compose","inputs":{"workflowReferenceName":"__ID__"}}}}}}""".Replace("__ID__", absentId, StringComparison.Ordinal) }],
+        };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), composePayload));
+
+        var realMissing = B.Empty() with { Workflows = [B.Flow(children: [$"{{{absentId.ToUpperInvariant()}}}"])] };
+        Assert.Equal(absentId, Assert.Single(Run(new PO004UndefinedChildFlow(), realMissing)).Component);
+    }
+
     private const string Manifest = "solutions/Demo/solution.yml";
 
     private static Solution Yaml(string[] folders, params RootComponent[] roots) =>

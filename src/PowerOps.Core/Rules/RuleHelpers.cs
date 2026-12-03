@@ -62,10 +62,13 @@ internal static partial class RuleHelpers
     }
 
     /// <summary>True when a MissingDependency names this schema name or id as required: another solution provides it.</summary>
-    public static bool IsDeclared(Solution s, string value) =>
-        s.MissingDependencies.Any(d =>
+    public static bool IsDeclared(Solution s, string value)
+    {
+        var normalized = FlowDefinition.NormalizeChildId(value);
+        return s.MissingDependencies.Any(d =>
             string.Equals(d.Required.SchemaName, value, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(d.Required.Id, value, StringComparison.OrdinalIgnoreCase));
+            || (d.Required.Id is { } id && (string.Equals(id, value, StringComparison.OrdinalIgnoreCase) || string.Equals(FlowDefinition.NormalizeChildId(id), normalized, StringComparison.OrdinalIgnoreCase))));
+    }
 
     /// <summary>Every schema name and id that a MissingDependency names as required, built once so a rule can test many values without a scan each.</summary>
     public static HashSet<string> DeclaredNames(Solution s)

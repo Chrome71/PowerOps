@@ -1807,4 +1807,29 @@ public class FlowSimulatorTests
         var run = Run("""{"Init":{"type":"InitializeVariable","inputs":{"variables":[{"name":"n","type":"integer","value":"@2.0"}]},"runAfter":{}}}""");
         Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
     }
+
+    [Fact]
+    public void Unmet_runAfter_predecessor_skip_message_is_deterministic_across_key_order()
+    {
+        static string RunMessage(string runAfter)
+        {
+            var run = Run("""
+                {
+                  "Try":{"type":"Scope","actions":{
+                    "A":{"type":"Compose","inputs":1,"runAfter":{}},
+                    "B":{"type":"Compose","inputs":2,"runAfter":{}},
+                    "Join":{"type":"Compose","inputs":3,"runAfter":__RUNAFTER__}
+                  },"runAfter":{}},
+                  "Out":{"type":"Compose","inputs":"@result('Try')[2]['error']['message']","runAfter":{"Try":["Succeeded","Failed"]}}
+                }
+                """.Replace("__RUNAFTER__", runAfter, StringComparison.Ordinal));
+            Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+            return run.Calls["Out"].Single().Outputs!.GetValue<string>();
+        }
+
+        var ab = RunMessage("""{"A":["Failed"],"B":["Failed"]}""");
+        var ba = RunMessage("""{"B":["Failed"],"A":["Failed"]}""");
+        Assert.Equal(ab, ba);
+        Assert.Contains("'A'", ab, StringComparison.Ordinal);
+    }
 }

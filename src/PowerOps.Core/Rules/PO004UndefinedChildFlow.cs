@@ -1,3 +1,4 @@
+using PowerOps.Core.Flows;
 using PowerOps.Core.Model;
 
 namespace PowerOps.Core.Rules;
@@ -14,14 +15,15 @@ public sealed class PO004UndefinedChildFlow : IRule
 
     public IEnumerable<Finding> Evaluate(Solution solution)
     {
-        var ids = solution.Workflows.Select(w => w.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ids = solution.Workflows.Select(w => FlowDefinition.NormalizeChildId(w.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var (w, flow) in RuleHelpers.CloudFlows(solution))
         {
             foreach (var child in flow.ChildFlowIds)
             {
-                if (!ids.Contains(child) && !RuleHelpers.IsDeclared(solution, child))
+                var id = FlowDefinition.NormalizeChildId(child);
+                if (!ids.Contains(id) && !RuleHelpers.IsDeclared(solution, id))
                 {
-                    yield return new Finding(Id, Severity, $"Child flow '{child}' is not in the solution or its dependencies.", w.File, child);
+                    yield return new Finding(Id, Severity, $"Child flow '{id}' is not in the solution or its dependencies.", w.File, id);
                 }
             }
         }

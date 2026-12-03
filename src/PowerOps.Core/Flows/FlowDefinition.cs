@@ -135,7 +135,6 @@ public sealed partial record FlowDefinition(
     private const string EndpointExpression = "expression";
 
     private static readonly string[] SkippedParameters = ["$connections", "$authentication"];
-    private static readonly string[] SkippedProperties = ["metadata", "$schema", "operationMetadataId"];
 
     [GeneratedRegex(@"\(([^()\s]+)\)\s*$")]
     private static partial Regex LabelSuffix();
@@ -310,15 +309,15 @@ public sealed partial record FlowDefinition(
                     }
                 }
 
-                WalkActions(defEl, DefinitionKey, null, lines, 0, null, connections, ref actionCount, ref maxDepth, nestedLoops, dataverse, all, ref envelopeError);
-                Walk(defEl, 0, false, false, children, literals);
+                WalkActions(defEl, DefinitionKey, null, lines, 0, null, connections, ref actionCount, ref maxDepth, nestedLoops, dataverse, children, all, ref envelopeError);
+                WalkDefinitionLiterals(defEl, literals);
             }
             else
             {
                 envelopeError ??= "Flow definition JSON has no 'properties.definition' object.";
             }
 
-            return new FlowDefinition(connections, envVars, children.Distinct().ToList(), literals, triggers, actionCount, maxDepth, nestedLoops)
+            return new FlowDefinition(connections, envVars, children.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), literals, triggers, actionCount, maxDepth, nestedLoops)
             {
                 DataverseActions = dataverse,
                 EnvironmentVariableDefaults = envDefaults,
@@ -333,8 +332,11 @@ public sealed partial record FlowDefinition(
         }
     }
 
+    internal static string NormalizeChildId(string id) =>
+        Guid.TryParse(id.Trim(), out var guid) ? guid.ToString("D") : id.Trim().ToLowerInvariant();
+
     /// <summary>Counts and records the actions under <paramref name="holder"/>'s <c>actions</c> object, at <paramref name="depth"/>, and everything nested in them. Non-object <c>actions</c>, action entries, <c>else</c>, <c>default</c>, <c>cases</c>, or case entries record <paramref name="envelopeError"/> while keeping traversal non-throwing.</summary>
-    private static void WalkActions(JsonElement? holder, ulong holderKey, string? branch, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, IReadOnlyList<FlowConnectionReference> connections, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<FlowAction> all, ref string? envelopeError)
+    private static void WalkActions(JsonElement? holder, ulong holderKey, string? branch, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, IReadOnlyList<FlowConnectionReference> connections, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<string> children, List<FlowAction> all, ref string? envelopeError)
     {
         if (holder is not { ValueKind: JsonValueKind.Object } h || !h.TryGetProperty("actions", out var actionsEl))
         {
@@ -388,6 +390,12 @@ public sealed partial record FlowDefinition(
             var host = Get(inputs, "host");
             var apiId = Str(Get(host, "apiId"));
             var connectionName = ConnectionName(host);
+            if ((actionType is null || actionType.Equals("Workflow", StringComparison.OrdinalIgnoreCase))
+                && Str(Get(host, "workflowReferenceName")) is { } childRef
+                && !string.IsNullOrWhiteSpace(childRef))
+            {
+                children.Add(NormalizeChildId(childRef));
+            }
             var resolved = InventoryReport.ResolveHostConnector(actionType, apiId, connectionName, connections, out _);
             var secure = Get(Get(Get(a.Value, "runtimeConfiguration"), "secureData"), "properties");
             var index = all.Count;
@@ -432,7 +440,7 @@ public sealed partial record FlowDefinition(
 
             // Whatever the action's type, these hold the next level: its own actions, a Condition's else, a Switch's default and cases.
             var loop = isLoop ? a.Name : enclosingLoop;
-            WalkActions(a.Value, path, null, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+            WalkActions(a.Value, path, null, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, children, all, ref envelopeError);
 
             if (a.Value.ValueKind == JsonValueKind.Object)
             {
@@ -448,7 +456,7 @@ public sealed partial record FlowDefinition(
                     }
                     else
                     {
-                        WalkActions(elseEl, Key(path, "else"), "else", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+                        WalkActions(elseEl, Key(path, "else"), "else", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, children, all, ref envelopeError);
                     }
                 }
 
@@ -464,7 +472,7 @@ public sealed partial record FlowDefinition(
                     }
                     else
                     {
-                        WalkActions(defaultEl, Key(path, "default"), "default", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+                        WalkActions(defaultEl, Key(path, "default"), "default", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, children, all, ref envelopeError);
                     }
                 }
 
@@ -488,7 +496,7 @@ public sealed partial record FlowDefinition(
                             }
                             else
                             {
-                                WalkActions(c.Value, Key(path, "cases", c.Name), "case:" + c.Name, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all, ref envelopeError);
+                                WalkActions(c.Value, Key(path, "cases", c.Name), "case:" + c.Name, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, children, all, ref envelopeError);
                             }
                         }
                     }
@@ -527,31 +535,147 @@ public sealed partial record FlowDefinition(
         return ParameterReference().Replace(uri, "").Contains('@') ? EndpointExpression : EndpointVariable;
     }
 
-    private static void Walk(JsonElement e, int depth, bool inParameters, bool skipped, List<string> children, List<StringLiteral> literals)
+    private static void WalkDefinitionLiterals(JsonElement defEl, List<StringLiteral> literals)
+    {
+        foreach (var p in defEl.EnumerateObject())
+        {
+            if (p.Name == "$schema")
+            {
+                continue;
+            }
+
+            if (p.Name == "parameters" && p.Value.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var param in p.Value.EnumerateObject())
+                {
+                    if (param.Value.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var prop in param.Value.EnumerateObject())
+                        {
+                            if (prop.Name is "metadata" or "operationMetadataId")
+                            {
+                                continue;
+                            }
+
+                            WalkRawLiterals(prop.Value, inParameters: true, literals);
+                        }
+                    }
+                    else
+                    {
+                        WalkRawLiterals(param.Value, inParameters: true, literals);
+                    }
+                }
+            }
+            else if (p.Name == "triggers" && p.Value.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var t in p.Value.EnumerateObject())
+                {
+                    WalkActionOrTriggerLiterals(t.Value, isAction: false, literals);
+                }
+            }
+            else if (p.Name == "actions")
+            {
+                WalkActionBlockLiterals(p.Value, literals);
+            }
+            else
+            {
+                WalkRawLiterals(p.Value, inParameters: false, literals);
+            }
+        }
+    }
+
+    private static void WalkActionBlockLiterals(JsonElement actionsEl, List<StringLiteral> literals)
+    {
+        if (actionsEl.ValueKind != JsonValueKind.Object)
+        {
+            WalkRawLiterals(actionsEl, inParameters: false, literals);
+            return;
+        }
+
+        foreach (var a in actionsEl.EnumerateObject())
+        {
+            WalkActionOrTriggerLiterals(a.Value, isAction: true, literals);
+        }
+    }
+
+    private static void WalkActionOrTriggerLiterals(JsonElement obj, bool isAction, List<StringLiteral> literals)
+    {
+        if (obj.ValueKind != JsonValueKind.Object)
+        {
+            WalkRawLiterals(obj, inParameters: false, literals);
+            return;
+        }
+
+        foreach (var p in obj.EnumerateObject())
+        {
+            if (p.Name is "metadata" or "operationMetadataId")
+            {
+                continue;
+            }
+
+            if (isAction && p.Name == "actions")
+            {
+                WalkActionBlockLiterals(p.Value, literals);
+            }
+            else if (isAction && p.Name is "else" or "default" && p.Value.ValueKind == JsonValueKind.Object)
+            {
+                WalkBranchHolderLiterals(p.Value, literals);
+            }
+            else if (isAction && p.Name == "cases" && p.Value.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var c in p.Value.EnumerateObject())
+                {
+                    if (c.Value.ValueKind == JsonValueKind.Object)
+                    {
+                        WalkBranchHolderLiterals(c.Value, literals);
+                    }
+                    else
+                    {
+                        WalkRawLiterals(c.Value, inParameters: false, literals);
+                    }
+                }
+            }
+            else
+            {
+                WalkRawLiterals(p.Value, inParameters: false, literals);
+            }
+        }
+    }
+
+    private static void WalkBranchHolderLiterals(JsonElement holder, List<StringLiteral> literals)
+    {
+        foreach (var p in holder.EnumerateObject())
+        {
+            if (p.Name == "actions")
+            {
+                WalkActionBlockLiterals(p.Value, literals);
+            }
+            else
+            {
+                WalkRawLiterals(p.Value, inParameters: false, literals);
+            }
+        }
+    }
+
+    private static void WalkRawLiterals(JsonElement e, bool inParameters, List<StringLiteral> literals)
     {
         switch (e.ValueKind)
         {
             case JsonValueKind.Object:
                 foreach (var p in e.EnumerateObject())
                 {
-                    if (p.Name == "workflowReferenceName" && p.Value.ValueKind == JsonValueKind.String)
-                    {
-                        children.Add(p.Value.GetString()!.ToLowerInvariant());
-                    }
-
-                    // Skipped subtrees still contribute child flow ids, but no literals.
-                    Walk(p.Value, depth + 1, inParameters || (depth == 0 && p.Name == "parameters"), skipped || SkippedProperties.Contains(p.Name), children, literals);
+                    WalkRawLiterals(p.Value, inParameters, literals);
                 }
 
                 break;
             case JsonValueKind.Array:
                 foreach (var item in e.EnumerateArray())
                 {
-                    Walk(item, depth + 1, inParameters, skipped, children, literals);
+                    WalkRawLiterals(item, inParameters, literals);
                 }
 
                 break;
-            case JsonValueKind.String when !skipped:
+            case JsonValueKind.String:
                 literals.Add(new StringLiteral(inParameters, e.GetString()!));
                 break;
         }

@@ -865,5 +865,17 @@ public class FlowTestTests
 
         var unsupported = RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":1.0}]"""), extremeFlow);
         Assert.Equal(FlowTestOutcome.Unsupported, unsupported.Outcome);
+        Assert.Equal("Succeeded", unsupported.RunStatus);
+        Assert.NotNull(unsupported.Message);
+    }
+
+    [Fact]
+    public void Payload_actions_object_is_not_treated_as_an_executable_action_name()
+    {
+        var flow = Flow("F", """{"C":{"type":"Compose","inputs":{"actions":{"A":1}},"runAfter":{}}}""");
+        var result = RunOne(Test(assertions: """[{"kind":"actionStatus","action":"A","equals":"Succeeded"}]"""), flow);
+
+        Assert.Equal(FlowTestOutcome.Failed, result.Outcome);
+        Assert.Equal("action 'A' is not in the flow", Assert.Single(result.Assertions).Message);
     }
 }

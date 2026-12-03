@@ -326,8 +326,8 @@ public static partial class InventoryReport
 
             foreach (var child in f.ChildFlowIds)
             {
-                var id = child.Trim().Trim('{', '}');
-                var called = s.Workflows.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
+                var id = FlowDefinition.NormalizeChildId(child);
+                var called = s.Workflows.FirstOrDefault(x => string.Equals(FlowDefinition.NormalizeChildId(x.Id), id, StringComparison.OrdinalIgnoreCase));
                 children.Add(new InventoryChildFlow(N(w.Name), called is null ? null : N(called.Name)));
             }
         }

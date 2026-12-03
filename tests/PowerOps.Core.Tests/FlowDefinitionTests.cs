@@ -617,4 +617,58 @@ public class FlowDefinitionTests
 
         Assert.NotNull(flow.EnvelopeError);
     }
+
+    [Fact]
+    public void Child_flow_ids_ignore_non_workflow_payloads_and_normalize_braced_guids()
+    {
+        var flow = FlowDefinition.Parse(Flow(
+            "{}",
+            """
+            {"actions":{
+              "FakeCompose":{"type":"Compose","inputs":{"workflowReferenceName":"11111111-1111-1111-1111-111111111111","host":{"workflowReferenceName":"22222222-2222-2222-2222-222222222222"}}},
+              "BadWorkflowShape":{"type":"Workflow","inputs":{"workflowReferenceName":"33333333-3333-3333-3333-333333333333"}},
+              "RealNested":{"type":"Scope","actions":{
+                "Child":{"type":"Workflow","inputs":{"host":{"workflowReferenceName":"{AAAAAAAA-0000-0000-0000-000000000001}"}}},
+                "ChildDup":{"type":"Workflow","inputs":{"host":{"workflowReferenceName":"aaaaaaaa-0000-0000-0000-000000000001"}}}
+              }}
+            }}
+            """));
+
+        Assert.Equal(["aaaaaaaa-0000-0000-0000-000000000001"], flow.ChildFlowIds);
+    }
+
+    [Fact]
+    public void String_literals_collect_payload_metadata_and_actions_named_metadata_while_skipping_designer_metadata()
+    {
+        var flow = FlowDefinition.Parse(Flow(
+            "{}",
+            """
+            {"$schema":"https://org-schema.crm.dynamics.com/schema.json",
+            "parameters":{
+              "P":{"type":"String","defaultValue":"https://param.crm.dynamics.com/","metadata":{"description":"https://parammeta.crm.dynamics.com/"}}
+            },
+            "triggers":{
+              "T":{"type":"Request","inputs":{"url":"https://trig.crm.dynamics.com/"},"metadata":{"operationMetadataId":"trig-id","note":"https://trigmeta.crm.dynamics.com/"}}
+            },
+            "actions":{
+              "C":{"type":"Compose","inputs":{"metadata":{"url":"https://org1.crm.dynamics.com/api","$schema":"https://org2.crm.dynamics.com/api","operationMetadataId":"https://org3.crm.dynamics.com/api"}},"metadata":{"note":"https://skip.crm.dynamics.com/"},"operationMetadataId":"https://skip2.crm.dynamics.com/"},
+              "metadata":{"type":"Compose","inputs":{"url":"https://org4.crm.dynamics.com/api"},"metadata":{"note":"https://skip3.crm.dynamics.com/"}}
+            }}
+            """));
+
+        Assert.Equal(
+            [
+                new StringLiteral(true, "String"),
+                new StringLiteral(true, "https://param.crm.dynamics.com/"),
+                new StringLiteral(false, "Request"),
+                new StringLiteral(false, "https://trig.crm.dynamics.com/"),
+                new StringLiteral(false, "Compose"),
+                new StringLiteral(false, "https://org1.crm.dynamics.com/api"),
+                new StringLiteral(false, "https://org2.crm.dynamics.com/api"),
+                new StringLiteral(false, "https://org3.crm.dynamics.com/api"),
+                new StringLiteral(false, "Compose"),
+                new StringLiteral(false, "https://org4.crm.dynamics.com/api"),
+            ],
+            flow.StringLiterals);
+    }
 }
