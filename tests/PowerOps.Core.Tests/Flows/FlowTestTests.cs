@@ -404,6 +404,21 @@ public class FlowTestTests
     }
 
     [Fact]
+    public void Environment_variable_names_match_the_flow_and_the_solution_ignoring_case()
+    {
+        Assert.Equal("\"fromTest\"", Got(ParameterRun(ParameterFlow(), "\"environmentVariables\":{\"POPS_defaultstatus\":\"fromTest\"},", Variable("fromCurrent", null))));
+        Assert.Equal("\"fromCurrent\"", Got(ParameterRun(ParameterFlow(), "", Variable("fromCurrent", null) with { SchemaName = "POPS_DEFAULTSTATUS" })));
+    }
+
+    [Fact]
+    public void Environment_variable_keys_that_differ_only_in_case_are_rejected()
+    {
+        var ex = Assert.Throws<InvalidDataException>(() => Parse(Test("\"environmentVariables\":{\"pops_A\":1,\"POPS_a\":2},")));
+
+        Assert.StartsWith(File + ": environmentVariables: 'POPS_a' is given twice", ex.Message);
+    }
+
+    [Fact]
     public void Then_the_solutions_current_value()
     {
         Assert.Equal("\"fromCurrent\"", Got(ParameterRun(ParameterFlow(), "", Variable("fromCurrent", "fromSolutionDefault"))));
@@ -797,6 +812,17 @@ public class FlowTestTests
         var found = FlowTestFiles.Find(folder.Path).Select(f => System.IO.Path.GetRelativePath(folder.Path, f).Replace('\\', '/'));
 
         Assert.Equal(["a-b/x.flowtest.json", "a/B.flowtest.json", "a/z.flowtest.json", "b.flowtest.json", "c/d/e.flowtest.json"], found);
+    }
+
+    [Fact]
+    public void Too_many_folders_to_search_is_an_error_that_starts_with_the_path()
+    {
+        using var folder = new TempFolder();
+        folder.Write("a/b/c.flowtest.json", "{}");
+
+        Assert.Single(FlowTestFiles.Find(folder.Path, 3));
+        var ex = Assert.Throws<InvalidDataException>(() => FlowTestFiles.Find(folder.Path, 2));
+        Assert.Equal($"{folder.Path}: more than 2 folders to search; narrow the path.", ex.Message);
     }
 
     [Fact]

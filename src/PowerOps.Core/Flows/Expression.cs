@@ -103,18 +103,27 @@ public static class Expression
             }
 
             var (name, value) = obj.Single();
-            var args = (value is JsonArray arr ? arr.ToArray() : [value]).Select(arg => EvaluateArgument(arg, context)).ToArray();
+            // The arguments of and, or and not are conditions themselves, so an unknown operator there stays unsupported.
+            var logical = name.Equals("and", StringComparison.OrdinalIgnoreCase) || name.Equals("or", StringComparison.OrdinalIgnoreCase) || name.Equals("not", StringComparison.OrdinalIgnoreCase);
+            var args = (value is JsonArray arr ? arr.ToArray() : [value]).Select(arg => logical ? EvaluateCondition(arg, context) : EvaluateArgument(arg, context)).ToArray();
             return ExpressionFunctions.Invoke(name, args, context)?.DeepClone();
         }
 
         return IsString(condition) ? Evaluate(condition!.GetValue<string>(), context) : condition?.DeepClone();
     }
 
-    // An argument may also be an array or an object of several properties: both are literals whose strings and function objects are evaluated.
+    private static readonly HashSet<string> ConditionOperators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "and", "or", "not", "equals", "greater", "greaterOrEquals", "less", "lessOrEquals", "contains", "startsWith", "endsWith", "empty",
+    };
+
+    // An argument may also be an array or an object: both are literals whose strings and condition objects are evaluated.
+    // A one-property object is a nested condition only when its key is a condition operator, so {"status":"ok"} stays a literal.
     private static JsonNode? EvaluateArgument(JsonNode? argument, IExpressionContext context) => argument switch
     {
         JsonArray arr => new JsonArray(arr.Select(item => EvaluateArgument(item, context)).ToArray()),
-        JsonObject { Count: not 1 } obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, EvaluateArgument(p.Value, context)))),
+        JsonObject { Count: 1 } call when ConditionOperators.Contains(call.Single().Key) => EvaluateCondition(call, context),
+        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, EvaluateArgument(p.Value, context)))),
         _ => EvaluateCondition(argument, context),
     };
 

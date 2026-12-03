@@ -723,6 +723,12 @@ public static class FlowSimulator
                 throw new UnsupportedException("it has no variable to initialize.");
             }
 
+            // Running only the first would drop the rest silently.
+            if (list.Count != 1)
+            {
+                throw new UnsupportedException($"it initializes {list.Count} variables; one per action is supported.");
+            }
+
             var name = Str(variable["name"]) ?? throw new UnsupportedException("its variable has no name.");
             var type = Str(variable["type"])?.ToLowerInvariant();
             if (type is null || !VariableTypes.Contains(type))

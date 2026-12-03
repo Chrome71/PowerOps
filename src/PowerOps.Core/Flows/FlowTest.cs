@@ -98,10 +98,14 @@ public sealed record FlowTestFile(
                 };
             }
 
-            var variables = new Dictionary<string, JsonNode?>();
+            // Dataverse schema names are case-insensitive, so two keys that differ only in case would set one variable twice.
+            var variables = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, value) in Obj(o, "environmentVariables", "") ?? [])
             {
-                variables[name] = value?.DeepClone();
+                if (!variables.TryAdd(name, value?.DeepClone()))
+                {
+                    throw Bad("environmentVariables", $"'{name}' is given twice (names differ only in case).");
+                }
             }
 
             var utcNow = Text(o, "utcNow", "", false);
@@ -236,22 +240,31 @@ public sealed record FlowTestFile(
 public static class FlowTestFiles
 {
     /// <summary><c>*.flowtest.json</c> files under <paramref name="folder"/>, recursively, skipping <c>bin</c>, <c>obj</c>, <c>.git</c> and <c>node_modules</c> and not following links, sorted ordinally by their forward-slash path below the folder.</summary>
-    public static IReadOnlyList<string> Find(string folder)
+    /// <exception cref="InvalidDataException">More than <see cref="SolutionDiscovery.MaxFolders"/> folders to search; the message starts with <paramref name="folder"/>.</exception>
+    public static IReadOnlyList<string> Find(string folder) => Find(folder, SolutionDiscovery.MaxFolders);
+
+    internal static IReadOnlyList<string> Find(string folder, int maxFolders)
     {
         var found = new List<string>();
-        Walk(folder, found);
+        var folders = 0;
+        Walk(folder, found, folder, maxFolders, ref folders);
         found.Sort((a, b) => string.CompareOrdinal(Relative(folder, a), Relative(folder, b)));
         return found;
     }
 
     private static string Relative(string folder, string file) => Path.GetRelativePath(folder, file).Replace('\\', '/');
 
-    private static void Walk(string dir, List<string> found)
+    private static void Walk(string dir, List<string> found, string root, int maxFolders, ref int folders)
     {
+        if (++folders > maxFolders)
+        {
+            throw new InvalidDataException($"{root}: more than {maxFolders} folders to search; narrow the path.");
+        }
+
         found.AddRange(Directory.EnumerateFiles(dir, "*.flowtest.json", SolutionDiscovery.Options));
         foreach (var sub in Directory.EnumerateDirectories(dir, "*", SolutionDiscovery.Options).Where(d => !SolutionDiscovery.Skipped.Contains(Path.GetFileName(d))))
         {
-            Walk(sub, found);
+            Walk(sub, found, root, maxFolders, ref folders);
         }
     }
 }
@@ -302,7 +315,7 @@ public static class FlowTestRunner
         }
 
         var parameters = new Dictionary<string, JsonNode?>();
-        var used = new HashSet<string>();
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, node) in definition["parameters"] as JsonObject ?? new JsonObject())
         {
             var parameter = node as JsonObject;
@@ -319,7 +332,7 @@ public static class FlowTestRunner
                 continue;
             }
 
-            var variable = solution.EnvironmentVariables.FirstOrDefault(v => v.SchemaName == schema);
+            var variable = solution.EnvironmentVariables.FirstOrDefault(v => string.Equals(v.SchemaName, schema, StringComparison.OrdinalIgnoreCase));
             if ((variable?.CurrentValue ?? variable?.DefaultValue) is not { } text)
             {
                 continue;

@@ -28,7 +28,8 @@ public static class TestCommand
         {
             path, tests, format, outFile,
         };
-        command.SetAction(parse => Execute(parse.GetValue(path)!, parse.GetValue(tests), parse.GetValue(format)!, parse.GetValue(outFile), output, error));
+        // Error messages can quote flow or solution content, so GUIDs, addresses and URLs in them are replaced.
+        command.SetAction(parse => Execute(parse.GetValue(path)!, parse.GetValue(tests), parse.GetValue(format)!, parse.GetValue(outFile), output, new Redaction.Writer(error)));
         return command;
     }
 
@@ -49,16 +50,17 @@ public static class TestCommand
             return 2;
         }
 
-        var testFiles = FlowTestFiles.Find(tests);
-        if (testFiles.Count == 0)
-        {
-            error.WriteLine($"error: no *.flowtest.json files found under {TextReport.Clean(tests)}");
-            return 2;
-        }
-
+        IReadOnlyList<string> testFiles;
         IReadOnlyList<string> solutionPaths;
         try
         {
+            testFiles = FlowTestFiles.Find(tests);
+            if (testFiles.Count == 0)
+            {
+                error.WriteLine($"error: no *.flowtest.json files found under {TextReport.Clean(tests)}");
+                return 2;
+            }
+
             solutionPaths = SolutionDiscovery.Find(path);
         }
         catch (InvalidDataException ex)

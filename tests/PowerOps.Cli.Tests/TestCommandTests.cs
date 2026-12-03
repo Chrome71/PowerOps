@@ -155,6 +155,19 @@ public class TestCommandTests : IDisposable
     }
 
     [Fact]
+    public void Urls_in_error_messages_are_redacted()
+    {
+        var folder = CopyOf(Seed, "seed");
+        Write(folder, "t.flowtest.json", """{"https://contoso.example/secret":1}""");
+
+        var (code, _, err) = Run(folder);
+
+        Assert.Equal(3, code);
+        Assert.Contains("unknown property '[redacted URL]'", err);
+        Assert.DoesNotContain("contoso", err);
+    }
+
+    [Fact]
     public void A_zip_path_needs_tests_to_name_the_folder()
     {
         var zip = Path.Combine(_temp, "seed.zip");

@@ -236,10 +236,6 @@ public class ExpressionTests
         Assert.Contains("xml", ex.Message);
     }
 
-    [Fact]
-    public void Function_names_are_case_sensitive() =>
-        Assert.Throws<UnsupportedException>(() => Eval("Concat('a', 'b')"));
-
     // ---- accessors
 
     [Theory]
@@ -1642,6 +1638,23 @@ public class ExpressionTests
         AssertJson("true", Expression.EvaluateCondition(JsonNode.Parse("""{"startsWith":["abc","a"]}"""), Ctx));
         Assert.Throws<UnsupportedException>(() => Expression.EvaluateCondition(JsonNode.Parse("""{"and":[{"nope":[1]}]}"""), Ctx));
     }
+
+    [Theory]
+    [InlineData("""{"equals":[{"status":"ok"},{"status":"ok"}]}""")]
+    [InlineData("""{"equals":[{"body":"ok"},{"body":"@concat('o','k')"}]}""")]
+    [InlineData("""{"contains":[[{"items":[1,2]}],{"items":[1,2]}]}""")]
+    public void EvaluateCondition_one_property_object_arguments_that_are_not_operators_are_literals(string condition) =>
+        AssertJson("true", Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
+
+    [Fact]
+    public void EvaluateCondition_nested_operators_are_calls_in_any_argument() =>
+        AssertJson("true", Expression.EvaluateCondition(JsonNode.Parse("""{"equals":[{"not":{"equals":[1,2]}},true]}"""), Ctx));
+
+    [Theory]
+    [InlineData("formatdatetime('2026-01-02T03:04:05Z','yyyy')", "\"2026\"")]
+    [InlineData("TOLOWER('AB')", "\"ab\"")]
+    [InlineData("Concat('a', 'b')", "\"ab\"")]
+    public void Function_names_are_case_insensitive(string expression, string expected) => AssertEval(expression, expected);
 
     [Fact]
     public void EvaluateCondition_object_needs_exactly_one_function() =>

@@ -102,6 +102,16 @@ public class FlowSimulatorTests
     }
 
     [Fact]
+    public void Initializing_two_variables_in_one_action_is_unsupported_not_half_run()
+    {
+        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1},{"name":"b","type":"integer","value":2}]},"runAfter":{}}}""");
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("'V'", run.Message);
+        Assert.Contains("2 variables", run.Message);
+    }
+
+    [Fact]
     public void Appending_a_non_string_to_a_string_variable_is_unsupported()
     {
         var run = Run("{\"V\":" + Var("v", "string", "\"a\"") + ",\"A\":{\"type\":\"AppendToStringVariable\",\"inputs\":{\"name\":\"v\",\"value\":1},\"runAfter\":" + After("V") + "}}");

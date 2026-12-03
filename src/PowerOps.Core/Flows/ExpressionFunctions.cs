@@ -19,7 +19,8 @@ public static class ExpressionFunctions
 
     private delegate JsonNode? Function(JsonNode?[] args, IExpressionContext context);
 
-    private static readonly Dictionary<string, Function> Table = new()
+    // WDL function names are case-insensitive: Power Automate runs @formatdatetime(utcnow(), ...) as written.
+    private static readonly Dictionary<string, Function> Table = new(StringComparer.OrdinalIgnoreCase)
     {
         // Workflow
         ["outputs"] = (a, c) => c.Outputs(Str("outputs", Count("outputs", a, 1)[0])),
