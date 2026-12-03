@@ -244,6 +244,12 @@ public static partial class InventoryReport
         var triggers = new List<InventoryRequestTrigger>();
         var children = new List<InventoryChildFlow>();
         var desktopUnclassified = false;
+        foreach (var w in s.Workflows.Where(w => w.Category is null))
+        {
+            var label = N(string.IsNullOrEmpty(w.Name) ? (string.IsNullOrEmpty(w.Id) ? w.File : w.Id) : w.Name);
+            notRead.Add($"workflow '{label}': its Category is absent, so its connectors and drivers are not reported");
+        }
+
         foreach (var w in s.Workflows.Where(w => w.Category == 5 && w.ClientData is null))
         {
             var label = N(string.IsNullOrEmpty(w.Name) ? w.File : w.Name);

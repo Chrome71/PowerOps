@@ -429,6 +429,13 @@ public class DlpEvaluatorTests
             Workflows = [new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "Classic", 0, 1, "Other/Customizations.xml", null)],
         }));
         Assert.Equal("permitted", matchedCat0.Result);
+
+        var absentCategory = Eval(Snapshot(policies: Policy()), Loaded(missingMeta with
+        {
+            Workflows = [new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "NoCat", null, 1, "Other/Customizations.xml", null, ModernFlowType: 1)],
+        }));
+        Assert.Equal("incomplete", absentCategory.Result);
+        Assert.Contains(absentCategory.Reasons, r => r.Contains("its Category is absent", StringComparison.Ordinal));
     }
 
     [Fact]

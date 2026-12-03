@@ -539,5 +539,22 @@ public class DlpCommandTests : IDisposable
         Assert.Equal(0, c0Code);
         using var c0Doc = System.Text.Json.JsonDocument.Parse(c0Out);
         Assert.Equal("permitted", c0Doc.RootElement.GetProperty("result").GetString());
+
+        foreach (var extraXml in new[] { "", "<ModernFlowType>1</ModernFlowType>" })
+        {
+            var incompleteZip = Path.Combine(_temp, $"incomplete-row-{Guid.NewGuid():N}.zip");
+            using (var archive = System.IO.Compression.ZipFile.Open(incompleteZip, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>IncompleteRow</UniqueName><LocalizedNames><LocalizedName description=\"IncompleteRow\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+                Add(archive, "customizations.xml", $"<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"NoCatRow\">{extraXml}<StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+                Add(archive, "Workflows/Http.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Request"}},"actions":{"Call":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}""");
+            }
+
+            var (iCode, iOut, _) = Run("dlp", incompleteZip, "--policies", PermittedSnapshot, "--format", "json");
+            Assert.Equal(1, iCode);
+            using var iDoc = System.Text.Json.JsonDocument.Parse(iOut);
+            Assert.Equal("incomplete", iDoc.RootElement.GetProperty("result").GetString());
+            Assert.Contains(iDoc.RootElement.GetProperty("reasons").EnumerateArray().Select(e => e.GetString() ?? ""), r => r.Contains("its Category is absent", StringComparison.Ordinal));
+        }
     }
 }

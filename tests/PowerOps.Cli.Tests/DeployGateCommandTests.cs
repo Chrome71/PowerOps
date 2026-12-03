@@ -1086,6 +1086,15 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(echo \" #\")\" | sh", 2)]
     [InlineData("env -uSF_ORG sf -o \"$ORG\" data import tree", 0)]
     [InlineData("cat <<'E'\nsh -c 'true'\nE\ngit log --grep='plan sign-off' -- \"$FILE\"", 0)]
+    [InlineData("cat > notes.md <<EOF\nRemoved: $(pac solution delete --solution-name Old)\nEOF", 2)]
+    [InlineData("git status  # see <<design>> notes\npowerops plan sign-off docs/plans/m1", 2)]
+    [InlineData("# <<E\npac solution delete --solution-name MyProdSolution", 2)]
+    [InlineData("((1 << 2))\npowerops plan sign-off docs/plans/prod.md", 2)]
+    [InlineData("cat <<'E'\r\nhi\r\nE\r\npowerops plan sign-off docs/plans/prod.md", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E'\r\n}\r\nE\r\nsh; }", 2)]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(case x in x) echo \" #\";; esac)\" | sh", 2)]
+    [InlineData("cat <<EOF\nhello $(date)\nEOF", 0)]
+    [InlineData("# <<E\ngit status", 0)]
     public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
     {
         var test = SeedTarget();

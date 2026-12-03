@@ -945,7 +945,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     }
 
     // True when an unquoted, uncommented pipeline (`|` or `|&`, never `||` or `>|`) remains open feeding `command[..end]`.
-    private static bool HasOpenPipeFeeding(string command, int end)
+    private static bool HasOpenPipeFeeding(string command, int end) =>
+        HasOpenPipeFeedingScan(command, end, skipHeredocs: true)
+        || HasOpenPipeFeedingScan(command, end, skipHeredocs: false);
+
+    private static bool HasOpenPipeFeedingScan(string command, int end, bool skipHeredocs)
     {
         var scopes = new List<string>();
         var pendingHeredocs = new Queue<(string Delimiter, bool StripTabs)>();
@@ -1071,7 +1075,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                         i += 2;
                         MarkRhsToken();
                     }
-                    else if (TryReadHeredocDelimiter(command, i, end, out var delim, out var stripTabs, out var afterDelim))
+                    else if (skipHeredocs && TryReadHeredocDelimiter(command, i, end, out var delim, out var stripTabs, out var afterDelim))
                     {
                         pendingHeredocs.Enqueue((delim, stripTabs));
                         MarkRhsToken();
@@ -1149,7 +1153,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     }
 
                     atCommandPos = true;
-                    if (pendingHeredocs.Count > 0)
+                    if (skipHeredocs && pendingHeredocs.Count > 0)
                     {
                         i = SkipHeredocBodies(command, i, end, pendingHeredocs);
                     }
@@ -1349,6 +1353,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private static int SkipCommandSubst(string s, int start, int end)
     {
         var parenDepth = 1;
+        var caseDepth = 0;
         for (var i = start + 2; i < end; i++)
         {
             var ch = s[i];
@@ -1384,10 +1389,36 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
             else if (ch == ')')
             {
-                parenDepth--;
-                if (parenDepth == 0)
+                if (parenDepth > 1)
+                {
+                    parenDepth--;
+                }
+                else if (caseDepth == 0)
                 {
                     return i;
+                }
+            }
+            else if ((char.IsAsciiLetter(ch) || ch == '_')
+                && (i == start + 2 || s[i - 1] is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(' or '{'))
+            {
+                var wStart = i;
+                while (i + 1 < end && (char.IsAsciiLetterOrDigit(s[i + 1]) || s[i + 1] == '_'))
+                {
+                    i++;
+                }
+
+                var sepAfter = i + 1 >= end || s[i + 1] is ' ' or '\t' or '\n' or '\r' or ';' or '&' or '|' or '(' or '{' or ')';
+                if (sepAfter)
+                {
+                    var word = s[wStart..(i + 1)];
+                    if (word == "case")
+                    {
+                        caseDepth++;
+                    }
+                    else if (word == "esac" && caseDepth > 0)
+                    {
+                        caseDepth--;
+                    }
                 }
             }
         }
@@ -1422,7 +1453,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         while (p < limit)
         {
             var ch = s[p];
-            if (ch is ' ' or '\t' or '\r' or '\n' or ';' or '|' or '&' or '(' or ')' or '<' or '>')
+            if (ch is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(' or ')' or '<' or '>')
             {
                 break;
             }
@@ -1915,7 +1946,6 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var closedAll = true;
         var segments = new List<Segment>();
         var words = new List<Word>();
-        var pendingHeredocs = new Queue<(string Delimiter, bool StripTabs)>();
         var value = new StringBuilder();
         var (start, segmentStart, segmentEnd) = (-1, 0, 0);
         var (literal, redirect) = (true, false);
@@ -1969,15 +1999,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     value.Append(c);
                     literal = false;
                     break;
-                case '\n':
-                    EndSegment(i);
-                    if (pendingHeredocs.Count > 0)
-                    {
-                        i = SkipHeredocBodies(s, i, s.Length, pendingHeredocs);
-                    }
-
-                    break;
-                case ';' or '|' or '(' or ')':
+                case '\n' or ';' or '|' or '(' or ')':
                     EndSegment(i);
                     break;
                 case '&' when (start >= 0 && s[i - 1] == '>') || (i + 1 < s.Length && s[i + 1] == '>'):
@@ -1990,13 +2012,6 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     EndSegment(i);
                     break;
                 case '<' or '>':
-                    if (c == '<'
-                        && (i == 0 || s[i - 1] != '<')
-                        && TryReadHeredocDelimiter(s, i, s.Length, out var delim, out var stripTabs, out _))
-                    {
-                        pendingHeredocs.Enqueue((delim, stripTabs));
-                    }
-
                     Begin(i);
                     value.Append(c);
                     (literal, redirect) = (false, true);

@@ -223,5 +223,19 @@ public class InventoryCommandTests : IDisposable
         var (oCode, oOut, _) = Run("inventory", orphanDir, "--format", "json");
         Assert.Equal(0, oCode);
         Assert.Contains("declared in the solution manifest has no workflow metadata", oOut, StringComparison.Ordinal);
+
+        var absentCatDir = Path.Combine(_temp, "absentcat");
+        Directory.CreateDirectory(Path.Combine(absentCatDir, "Other"));
+        File.WriteAllText(Path.Combine(absentCatDir, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>AbsentCat</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher>
+            <RootComponents><RootComponent type="29" id="{AA-16}" behavior="0"/></RootComponents></SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(absentCatDir, "Other", "Customizations.xml"), "<ImportExportXml><Workflows><Workflow WorkflowId=\"{AA-16}\" Name=\"NoCatRow\"><ModernFlowType>1</ModernFlowType><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+
+        var (acCode, acOut, _) = Run("inventory", absentCatDir, "--format", "json");
+        Assert.Equal(0, acCode);
+        Assert.Contains("its Category is absent", acOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("agent-flow", acOut, StringComparison.Ordinal);
     }
 }

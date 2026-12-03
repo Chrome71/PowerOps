@@ -394,7 +394,7 @@ public static class DlpEvaluator
             overallNotes.Add($"{solDisplay}: {line}");
         }
 
-        foreach (var w in s.Workflows.Where(w => w.Category is not (0 or 1 or 2 or 3 or 4) && (w.Category != 5 || w.ClientData is null)))
+        foreach (var w in s.Workflows.Where(w => w.Category is { } cat and not (0 or 1 or 2 or 3 or 4) && (cat != 5 || w.ClientData is null)))
         {
             overallNotes.Add($"{solDisplay}: workflow '{DisplayRedact(w.Name)}' (category {w.Category}) has no readable cloud-flow definition, so its connectors are not evaluated offline");
         }

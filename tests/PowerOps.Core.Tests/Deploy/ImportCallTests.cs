@@ -1515,11 +1515,32 @@ public class ImportCallTests
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | {>/dev/null :; sh; }")]
     [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(echo \" #\")\" | sh")]
     [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"${Y:-\" #\"}\" | sh")]
+    [InlineData("# <<E\nsh -c 'pac plugin push --plugin-id 1234'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E'\r\n}\r\nE\r\nsh; }")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(case x in x) echo \" #\";; esac)\" | sh")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
         Assert.Contains(CantRead, blocked.Lines);
         Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("cat > notes.md <<EOF\nRemoved: $(pac solution delete --solution-name Old)\nEOF")]
+    [InlineData("cat > notes.md <<EOF\n`powerops plan sign-off docs/plans/m1`\nEOF")]
+    [InlineData("git status  # see <<design>> notes\npowerops plan sign-off docs/plans/m1")]
+    [InlineData("# <<E\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("# <<E\npac solution delete --solution-name MyProdSolution")]
+    [InlineData("# <<E\npowerops plan sign-off docs/plans/prod.md\nE")]
+    [InlineData("((1 << 2))\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("echo $((1 << 2))\npac solution delete --solution-name Old")]
+    [InlineData("X=${Y:-<<E}\npac solution publish")]
+    [InlineData("echo \"$(echo \"<<E\")\"\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("cat <<'E'\r\nhi\r\nE\r\npowerops plan sign-off docs/plans/prod.md")]
+    public void Heredoc_and_phantom_shift_sequences_block_following_or_inner_writes(string command)
+    {
+        var blocked = Blocked(Bash(command));
+        Assert.NotEmpty(blocked.Lines);
     }
 
     public static TheoryData<string, string, string, string> WrapperOptionShellMatrix()
@@ -1636,6 +1657,8 @@ public class ImportCallTests
     [InlineData("env -uSF_ORG sf -o \"$ORG\" data import tree")]
     [InlineData("env -C/tmp/Src sf -o \"$ORG\" data import tree")]
     [InlineData("cat <<'E'\nsh -c 'true'\nE\ngit log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("cat <<EOF\nhello $(date)\nEOF")]
+    [InlineData("# <<E\ngit status")]
     [InlineData("echo 'solution delete notes' | sh -c 'cat'")]
     [InlineData("git commit -m \"plan sign-off checklist\"")]
     [InlineData("command -v pac")]

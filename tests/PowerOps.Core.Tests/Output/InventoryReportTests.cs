@@ -1228,5 +1228,9 @@ public class InventoryReportTests
         var matchedClassic = new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "Classic", 0, 1, "Other/Customizations.xml", null);
         var clean = One(s with { Workflows = [matchedClassic] });
         Assert.Empty(clean.NotRead);
+
+        var absentCategory = One(s with { Workflows = [new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "NoCat", null, 1, "Other/Customizations.xml", null, ModernFlowType: 1)] });
+        Assert.Contains(absentCategory.NotRead, n => n.Contains("its Category is absent", StringComparison.Ordinal));
+        Assert.Empty(absentCategory.LicenceDrivers);
     }
 }

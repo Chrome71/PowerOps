@@ -292,6 +292,11 @@ public static class FlowSimulator
                         throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has no 'expression'.");
                     }
 
+                    if (action["expression"] is not JsonValue exprVal || exprVal.GetValueKind() is not (JsonValueKind.String or JsonValueKind.Number))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has 'expression' that is not a string or number.");
+                    }
+
                     if (!action.ContainsKey("cases"))
                     {
                         throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has no 'cases' object.");

@@ -333,4 +333,22 @@ public class ZipReaderTests
         var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
         Assert.Contains("ModernFlowType", e.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Empty_category_element_without_json_is_refused_and_absent_category_is_null()
+    {
+        using var tEmpty = Zip(out var emptyZip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="EmptyCat"><Category/></Workflow></Workflows>""")));
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(emptyZip));
+        Assert.Contains("Category", e.Message, StringComparison.Ordinal);
+
+        using var tAbsent = Zip(out var absentZip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="NoCat"/></Workflows>""")));
+        var wf = Assert.Single(ZipReader.Read(absentZip).Workflows);
+        Assert.Null(wf.Category);
+    }
 }
