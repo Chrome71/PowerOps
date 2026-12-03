@@ -56,12 +56,27 @@ internal static partial class RuleHelpers
             var scheme = text.Substring(schemeStart, schemeLen);
             var authStart = sep + 3;
             var authEnd = authStart;
+            var parenDepth = 0;
             while (authEnd < text.Length)
             {
                 var c = text[authEnd];
-                if (char.IsWhiteSpace(c)
-                    || c is '/' or '?' or '#' or '"' or '\'' or '<' or '>' or '(' or ')' or '[' or ']' or '{' or '}' or '\\' or '`'
-                    || (c == '@' && authEnd + 1 < text.Length && text[authEnd + 1] == '{'))
+                if (c == '(')
+                {
+                    parenDepth++;
+                }
+                else if (c == ')')
+                {
+                    if (parenDepth == 0)
+                    {
+                        break;
+                    }
+
+                    parenDepth--;
+                }
+                else if (char.IsWhiteSpace(c)
+                    || c is '/' or '?' or '#' or '"' or '\'' or '<' or '>' or '[' or ']' or '{' or '}' or '\\' or '`' or '&' or '='
+                    || (c == '@' && authEnd + 1 < text.Length && text[authEnd + 1] == '{')
+                    || (c == ':' && authEnd + 2 < text.Length && text[authEnd + 1] == '/' && text[authEnd + 2] == '/'))
                 {
                     break;
                 }
@@ -69,29 +84,41 @@ internal static partial class RuleHelpers
                 authEnd++;
             }
 
-            searchFrom = Math.Max(searchFrom, authEnd);
             if (authEnd == authStart)
             {
                 continue;
             }
 
-            var rawAuth = text[authStart..authEnd];
-            var atIdx = rawAuth.LastIndexOf('@');
-            var hostPort = atIdx >= 0 ? rawAuth[(atIdx + 1)..] : rawAuth;
+            var rawAuth = text.AsSpan(authStart, authEnd - authStart);
+            var atIdx = rawAuth.IndexOf('@');
+            var hostStartInRaw = atIdx >= 0 ? atIdx + 1 : 0;
+            var hostPortSpan = rawAuth[hostStartInRaw..];
+            var delimIdx = hostPortSpan.IndexOfAny(',', ';');
+            if (delimIdx >= 0)
+            {
+                authEnd = authStart + hostStartInRaw + delimIdx;
+                hostPortSpan = hostPortSpan[..delimIdx];
+            }
+
+            searchFrom = Math.Max(searchFrom, authEnd);
             var hasUrlContinuation = authEnd < text.Length && text[authEnd] is '/' or '?' or '#';
             if (!hasUrlContinuation)
             {
-                while (hostPort.Length > 0 && hostPort[^1] is '.' or '!' or ',' or ';')
+                var end = hostPortSpan.Length;
+                while (end > 0 && hostPortSpan[end - 1] is '.' or '!')
                 {
-                    hostPort = hostPort[..^1];
+                    end--;
                 }
+
+                hostPortSpan = hostPortSpan[..end];
             }
 
-            if (hostPort.Length == 0)
+            if (hostPortSpan.IsEmpty)
             {
                 continue;
             }
 
+            var hostPort = hostPortSpan.ToString();
             string host;
             string? port = null;
             var colonIdx = hostPort.IndexOf(':');
@@ -145,10 +172,27 @@ internal static partial class RuleHelpers
                 if (rest.StartsWith("/sites/", StringComparison.OrdinalIgnoreCase) || rest.StartsWith("/teams/", StringComparison.OrdinalIgnoreCase))
                 {
                     var siteEnd = authEnd + prefixLen;
+                    var siteParenDepth = 0;
                     while (siteEnd < text.Length)
                     {
                         var c = text[siteEnd];
-                        if (char.IsWhiteSpace(c) || c is '/' or '"' or '\'' or '?' or '#' or '<' or '>')
+                        if (c == '(')
+                        {
+                            siteParenDepth++;
+                        }
+                        else if (c == ')')
+                        {
+                            if (siteParenDepth == 0)
+                            {
+                                break;
+                            }
+
+                            siteParenDepth--;
+                        }
+                        else if (char.IsWhiteSpace(c)
+                            || c is '/' or '"' or '\'' or '?' or '#' or '<' or '>' or ',' or ';' or '&' or ']' or '{' or '}' or '\\' or '`'
+                            || (c == '@' && siteEnd + 1 < text.Length && text[siteEnd + 1] == '{')
+                            || (c == ':' && siteEnd + 2 < text.Length && text[siteEnd + 1] == '/' && text[siteEnd + 2] == '/'))
                         {
                             break;
                         }
@@ -156,10 +200,20 @@ internal static partial class RuleHelpers
                         siteEnd++;
                     }
 
-                    if (siteEnd > authEnd + prefixLen)
+                    searchFrom = Math.Max(searchFrom, siteEnd);
+                    var hasSiteContinuation = siteEnd < text.Length && text[siteEnd] is '/' or '?' or '#';
+                    var trimmedSiteEnd = siteEnd;
+                    if (!hasSiteContinuation)
                     {
-                        searchFrom = siteEnd;
-                        yield return $"{scheme}://{cleanAuthority}{text[authEnd..siteEnd]}";
+                        while (trimmedSiteEnd > authEnd + prefixLen && text[trimmedSiteEnd - 1] is '.' or '!')
+                        {
+                            trimmedSiteEnd--;
+                        }
+                    }
+
+                    if (trimmedSiteEnd > authEnd + prefixLen)
+                    {
+                        yield return $"{scheme}://{cleanAuthority}{text[authEnd..trimmedSiteEnd]}";
                     }
                 }
             }
@@ -240,10 +294,7 @@ internal static partial class RuleHelpers
         var normalized = FlowDefinition.NormalizeChildId(childId);
         return s.MissingDependencies.Any(d =>
             string.Equals(d.Required.Type, "29", StringComparison.Ordinal)
-            && (d.Required.Id is { } id
-                ? string.Equals(FlowDefinition.NormalizeChildId(id), normalized, StringComparison.OrdinalIgnoreCase)
-                : d.Required.SchemaName is { } schema
-                    && string.Equals(FlowDefinition.NormalizeChildId(schema), normalized, StringComparison.OrdinalIgnoreCase)));
+            && string.Equals(FlowDefinition.WorkflowKey(d.Required.Id, d.Required.SchemaName), normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Every schema name and id that a MissingDependency names as required, built once so a rule can test many values without a scan each.</summary>

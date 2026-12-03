@@ -173,7 +173,7 @@ public static partial class SolutionDiff
         changes.AddRange(Fields("solution", "publisher", Pub(old.Publisher), Pub(@new.Publisher)));
 
         changes.AddRange(Keyed("rootComponent", old.RootComponents, @new.RootComponents,
-            r => $"{r.Type}:{r.SchemaName ?? r.Id}", _ => null, null,
+            r => r.Type == "29" ? $"29:{Flows.FlowDefinition.WorkflowKey(r.Id, r.SchemaName)}" : $"{r.Type}:{r.SchemaName ?? r.Id}", _ => null, null,
             (a, b) => Differences(("behavior", a.Behavior?.ToString(CultureInfo.InvariantCulture), b.Behavior?.ToString(CultureInfo.InvariantCulture)))));
 
         changes.AddRange(Keyed("missingDependency", old.MissingDependencies, @new.MissingDependencies,
@@ -1004,8 +1004,12 @@ public static partial class SolutionDiff
 
     private static string Pub(Publisher p) => $"{p.UniqueName} ({p.Prefix})";
 
-    // A subcomponent carries its parent, so two tables' columns of one name are two keys.
-    private static string Node(DependencyNode n) => n.Parent is null ? $"{n.Type}:{n.SchemaName ?? n.Id}" : $"{n.Type}:{n.Parent}.{n.SchemaName ?? n.Id}";
+    // A subcomponent carries its parent, so two tables' columns of one name are two keys. For workflows (type 29), explicit Id takes precedence over SchemaName.
+    private static string Node(DependencyNode n)
+    {
+        var name = n.Type == "29" ? Flows.FlowDefinition.WorkflowKey(n.Id, n.SchemaName) : (n.SchemaName ?? n.Id);
+        return n.Parent is null ? $"{n.Type}:{name}" : $"{n.Type}:{n.Parent}.{name}";
+    }
 
     private static string State(int? code) => code switch { 1 => "on", 0 => "off", null => "unknown", _ => code.ToString()! };
 

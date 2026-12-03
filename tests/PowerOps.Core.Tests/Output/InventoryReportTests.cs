@@ -1286,4 +1286,25 @@ public class InventoryReportTests
         var realReport = One(B.Empty() with { Workflows = [realSql] });
         Assert.Equal(["shared_commondataserviceforapps", "shared_sql"], realReport.Connectors.Select(c => c.Id).Order(StringComparer.Ordinal));
     }
+
+    [Fact]
+    public void Malformed_child_wrapper_stays_unresolved_and_duplicate_orphan_type29_roots_collapse()
+    {
+        const string childId = "c2c2c2c2-2222-4333-8444-955566677788";
+        var parent = Flow("Parent", new() { ["Call"] = new { type = "Workflow", inputs = new { host = new { workflowReferenceName = $"({childId}}}" } } } });
+        var child = new Workflow(childId, "CloudChild", 5, 1, "Workflows/child.json", null);
+        var report = One(B.Empty() with
+        {
+            Workflows = [parent, child],
+            RootComponents =
+            [
+                new RootComponent("29", null, "aaaaaaaa-1111-4222-8333-444455556666"),
+                new RootComponent("29", null, "{AAAAAAAA111142228333444455556666}"),
+            ],
+        });
+
+        Assert.Equal([new InventoryChildFlow("Parent", null)], report.ChildFlows);
+        var orphanNote = Assert.Single(report.NotRead, n => n.Contains("declared in the solution manifest has no workflow metadata", StringComparison.Ordinal));
+        Assert.Contains("[id]", orphanNote, StringComparison.Ordinal);
+    }
 }

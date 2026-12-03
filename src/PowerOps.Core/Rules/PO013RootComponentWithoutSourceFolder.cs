@@ -1,3 +1,4 @@
+using PowerOps.Core.Flows;
 using PowerOps.Core.Model;
 using PowerOps.Core.Readers;
 
@@ -21,10 +22,15 @@ public sealed class PO013RootComponentWithoutSourceFolder : IRule
             yield break;
         }
 
+        var modernFlowFolders = folders
+            .Where(f => f.StartsWith("modernflows/", StringComparison.OrdinalIgnoreCase))
+            .Select(f => FlowDefinition.NormalizeChildId(f["modernflows/".Length..]))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var file = solution.ManifestFile[..solution.ManifestFile.LastIndexOf('/')] + "/rootcomponents.yml";
         foreach (var r in solution.RootComponents)
         {
-            var id = SolutionParser.NormalizeId(r.Id);
+            var id = SolutionParser.NormalizeComponentId(r.Type, r.Id);
             var (folder, name) = r.Type switch
             {
                 "1" => ("entities", r.SchemaName),
@@ -40,7 +46,10 @@ public sealed class PO013RootComponentWithoutSourceFolder : IRule
             }
 
             var expected = $"{folder}/{name}";
-            if (!folders.Contains(expected, StringComparer.OrdinalIgnoreCase))
+            var exists = r.Type == "29"
+                ? modernFlowFolders.Contains(name)
+                : folders.Contains(expected, StringComparer.OrdinalIgnoreCase);
+            if (!exists)
             {
                 yield return new Finding(Id, Severity, $"Root component '{name}' (type {r.Type}) has no source folder '{expected}'.", file, name);
             }

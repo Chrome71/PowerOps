@@ -274,6 +274,25 @@ public class WarningRuleTests
     [InlineData("https://contoso.sharepoint.com.:443/sites/ep", "https://contoso.sharepoint.com:443/sites/ep")]
     [InlineData("https://contoso.sharepoint.com:443/teams/ep/list", "https://contoso.sharepoint.com:443/teams/ep")]
     [InlineData("<a href=https://contoso.sharepoint.com/sites/HR>Label</a>", "https://contoso.sharepoint.com/sites/HR")]
+    [InlineData("AuthType=ClientSecret;Url=https://tenant.crm.dynamics.com;ClientId=00000000-0000-0000-0000-000000000000", "https://tenant.crm.dynamics.com")]
+    [InlineData("AuthType=OAuth;Url=https://tenant.crm.dynamics.com;Username=alice@example.com;AppId=123", "https://tenant.crm.dynamics.com")]
+    [InlineData("grant_type=client_credentials&resource=https://tenant.crm.dynamics.com&client_id=abc", "https://tenant.crm.dynamics.com")]
+    [InlineData("resource=https://tenant.crm.dynamics.com&username=alice@example.com", "https://tenant.crm.dynamics.com")]
+    [InlineData("prod,https://tenant.crm.dynamics.com,active", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://example.org,https://tenant.crm.dynamics.com/orders", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://example.org;https://contoso.sharepoint.com/sites/HR", "https://contoso.sharepoint.com/sites/HR")]
+    [InlineData("https://user@tenant.crm.dynamics.com,alice@example.com", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://tenant.crm.dynamics.com,alice@example.com", null)]
+    [InlineData("https://bad:https://tenant.crm.dynamics.com/orders", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://tenant.crm.dynamics.com(tag)@example.org/orders", null)]
+    [InlineData("https://editor(team)@tenant.crm.dynamics.com/orders", "https://tenant.crm.dynamics.com")]
+    [InlineData("(https://tenant.crm.dynamics.com)", "https://tenant.crm.dynamics.com")]
+    [InlineData("Launch(https://editor(team)@tenant.crm.dynamics.com)", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://tenant.crm.dynamics.com(tag)/orders", null)]
+    [InlineData("[HR](https://contoso.sharepoint.com/sites/HR)", "https://contoso.sharepoint.com/sites/HR")]
+    [InlineData("Visit https://contoso.sharepoint.com/sites/HR!", "https://contoso.sharepoint.com/sites/HR")]
+    [InlineData("https://contoso.sharepoint.com/sites/HR@{variables('sub')}", "https://contoso.sharepoint.com/sites/HR")]
+    [InlineData("https://contoso.sharepoint.com/sites/HR(2026)/Shared", "https://contoso.sharepoint.com/sites/HR(2026)")]
     public void PO006_and_PO014_require_complete_authority_and_accept_explicit_ports(string literal, string? expectedUrl)
     {
         var po006 = Run(new PO006HardCodedEnvironmentUrl(), B.Empty() with { Workflows = [B.Flow(literals: [literal])] });
@@ -288,6 +307,39 @@ public class WarningRuleTests
             Assert.Equal(expectedUrl, Assert.Single(po006).Component);
             Assert.Equal(expectedUrl, Assert.Single(po014).Component);
         }
+    }
+
+    [Theory]
+    [InlineData("https://one.crm.dynamics.com,https://two.crm.dynamics.com", "https://one.crm.dynamics.com", "https://two.crm.dynamics.com")]
+    [InlineData("https://one.crm.dynamics.com;https://two.crm.dynamics.com", "https://one.crm.dynamics.com", "https://two.crm.dynamics.com")]
+    [InlineData("https://contoso.sharepoint.com/sites/HR,https://tenant.crm.dynamics.com/orders", "https://contoso.sharepoint.com/sites/HR", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://contoso.sharepoint.com/sites/HR;https://tenant.crm.dynamics.com/orders", "https://contoso.sharepoint.com/sites/HR", "https://tenant.crm.dynamics.com")]
+    public void PO006_and_PO014_find_adjacent_delimited_urls_and_redact_them(string literal, string firstUrl, string secondUrl)
+    {
+        var po006 = Run(new PO006HardCodedEnvironmentUrl(), B.Empty() with { Workflows = [B.Flow(literals: [literal])] });
+        var po014 = Run(new PO014CanvasHardCodedUrl(), B.Empty() with { CanvasFormulas = [B.Formula($"=Launch(\"{literal}\")")] });
+        Assert.Equal([firstUrl, secondUrl], po006.Select(f => f.Component).ToArray());
+        Assert.Equal([firstUrl, secondUrl], po014.Select(f => f.Component).ToArray());
+
+        foreach (var finding in po006.Concat(po014))
+        {
+            var redacted = PowerOps.Core.Output.Redaction.Text(finding.Message);
+            Assert.Contains(PowerOps.Core.Output.Redaction.Placeholder, redacted, StringComparison.Ordinal);
+            Assert.DoesNotContain("crm.dynamics.com", redacted, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("sharepoint.com", redacted, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void FindEnvironmentUrls_trims_long_trailing_punctuation_linearly()
+    {
+        var literal = "https://tenant.crm.dynamics.com" + new string('!', 50_000);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var po006 = Run(new PO006HardCodedEnvironmentUrl(), B.Empty() with { Workflows = [B.Flow(literals: [literal])] });
+        watch.Stop();
+
+        Assert.Equal("https://tenant.crm.dynamics.com", Assert.Single(po006).Component);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
     }
 
     [Theory]

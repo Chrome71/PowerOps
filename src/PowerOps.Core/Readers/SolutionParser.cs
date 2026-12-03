@@ -1026,11 +1026,15 @@ internal static partial class SolutionParser
 
     internal static List<RootComponent> ReadRootComponents(XElement? rootComponents) =>
         (rootComponents?.Elements("RootComponent") ?? [])
-            .Select(e => new RootComponent(
-                (string?)e.Attribute("type") ?? "",
-                Opt((string?)e.Attribute("schemaName")),
-                NormalizeId((string?)e.Attribute("id")),
-                int.TryParse((string?)e.Attribute("behavior"), out var behavior) ? behavior : null))
+            .Select(e =>
+            {
+                var type = (string?)e.Attribute("type") ?? "";
+                return new RootComponent(
+                    type,
+                    Opt((string?)e.Attribute("schemaName")),
+                    NormalizeComponentId(type, (string?)e.Attribute("id")),
+                    int.TryParse((string?)e.Attribute("behavior"), out var behavior) ? behavior : null);
+            })
             .ToList();
 
     internal static List<MissingDependency> ReadMissingDependencies(XElement? missingDependencies) =>
@@ -1191,17 +1195,21 @@ internal static partial class SolutionParser
         }
     }
 
-    private static DependencyNode ReadNode(XElement e) => new(
-        (string?)e.Attribute("type") ?? "",
-        // Some nodes are keyed by `id.schemaname` / `id.connectionreferencelogicalname` instead of schemaName.
-        Opt((string?)e.Attribute("schemaName"))
-            ?? Opt(e.Attributes().FirstOrDefault(a => a.Name.LocalName.StartsWith("id.", StringComparison.Ordinal))?.Value),
-        NormalizeId((string?)e.Attribute("id")),
-        Opt((string?)e.Attribute("displayName")),
-        Opt((string?)e.Attribute("solution")))
+    private static DependencyNode ReadNode(XElement e)
     {
-        Parent = Opt((string?)e.Attribute("parentSchemaName")),
-    };
+        var type = (string?)e.Attribute("type") ?? "";
+        return new(
+            type,
+            // Some nodes are keyed by `id.schemaname` / `id.connectionreferencelogicalname` instead of schemaName.
+            Opt((string?)e.Attribute("schemaName"))
+                ?? Opt(e.Attributes().FirstOrDefault(a => a.Name.LocalName.StartsWith("id.", StringComparison.Ordinal))?.Value),
+            NormalizeComponentId(type, (string?)e.Attribute("id")),
+            Opt((string?)e.Attribute("displayName")),
+            Opt((string?)e.Attribute("solution")))
+        {
+            Parent = Opt((string?)e.Attribute("parentSchemaName")),
+        };
+    }
 
     internal const int MaxXmlDepth = 200;
 
@@ -1362,6 +1370,11 @@ internal static partial class SolutionParser
     internal static string? Opt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 
     internal static string? NormalizeId(string? id) => Opt(id?.Trim().Trim('{', '}').ToLowerInvariant());
+
+    internal static string? NormalizeComponentId(string type, string? id) =>
+        type == "29"
+            ? Opt(id) is { } raw ? Opt(Flows.FlowDefinition.NormalizeChildId(raw)) : null
+            : NormalizeId(id);
 
     // A `#` after white space starts a YAML comment, which is not part of the kind.
     [GeneratedRegex(@"^kind:(.*?)(?:\s#.*)?\r?$", RegexOptions.Multiline)]

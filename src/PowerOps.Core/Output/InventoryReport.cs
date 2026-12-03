@@ -260,13 +260,14 @@ public static partial class InventoryReport
             .Select(w => FlowDefinition.NormalizeChildId(w.Id))
             .Where(id => !string.IsNullOrEmpty(id))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var rc in s.RootComponents
+        foreach (var x in s.RootComponents
             .Where(c => c.Type == "29" && (string.IsNullOrEmpty(c.Id) || !parsedWorkflowIds.Contains(FlowDefinition.NormalizeChildId(c.Id))))
-            .DistinctBy(c => $"{c.Id ?? ""}\0{c.SchemaName ?? ""}", StringComparer.OrdinalIgnoreCase)
-            .OrderBy(c => c.Id ?? "", StringComparer.OrdinalIgnoreCase)
-            .ThenBy(c => c.SchemaName ?? "", StringComparer.OrdinalIgnoreCase))
+            .Select(c => (Root: c, CanonicalId: string.IsNullOrEmpty(c.Id) ? "" : FlowDefinition.NormalizeChildId(c.Id)))
+            .DistinctBy(x => $"{x.CanonicalId}\0{x.Root.SchemaName ?? ""}", StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x.CanonicalId, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Root.SchemaName ?? "", StringComparer.OrdinalIgnoreCase))
         {
-            var label = !string.IsNullOrEmpty(rc.Id) ? N(rc.Id) : (!string.IsNullOrEmpty(rc.SchemaName) ? N(rc.SchemaName) : "(no id)");
+            var label = !string.IsNullOrEmpty(x.CanonicalId) ? N(x.CanonicalId) : (!string.IsNullOrEmpty(x.Root.SchemaName) ? N(x.Root.SchemaName) : "(no id)");
             notRead.Add($"workflow '{label}' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported");
         }
 

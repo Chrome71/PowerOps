@@ -1495,4 +1495,48 @@ public class SolutionDiffTests
             System.Xml.Linq.XElement.Parse(appXml.Replace("__ROLE__", compactRole, StringComparison.Ordinal)), [], [], [compactRole]).Digest;
         Assert.Equal(expectedDigest, added.AfterDigest);
     }
+
+    [Fact]
+    public void Type29_dependency_and_root_keys_use_guid_equivalence_and_authoritative_id()
+    {
+        const string id1D = "aaaaaaaa-1111-4222-8333-444455556666";
+        const string id1Compact = "{AAAAAAAA111142228333444455556666}";
+        const string id2D = "bbbbbbbb-1111-4222-8333-444455556666";
+
+        // Same Required.SchemaName with changed type-29 Required.Id must emit a diff (not false-clean).
+        var depOld = B.Empty() with { MissingDependencies = [new DependencyNode("29", "demo_child", id1D, null, "Ext") is var r1 ? new(r1, new DependencyNode("29", null, "parent", null, null)) : null!] };
+        var depNew = B.Empty() with { MissingDependencies = [new(new DependencyNode("29", "demo_child", id2D, null, "Ext"), new DependencyNode("29", null, "parent", null, null))] };
+        var depDiff = SolutionDiff.Compare(depOld, depNew);
+        Assert.NotEmpty(depDiff.Changes);
+
+        // Equivalent GUID spellings in RootComponent type="29" and MissingDependency type="29" yield empty diffs in both directions.
+        const string manifestTemplate = """
+            <ImportExportXml>
+              <SolutionManifest>
+                <UniqueName>Demo</UniqueName>
+                <Version>1.0.0.0</Version>
+                <Managed>0</Managed>
+                <Publisher><UniqueName>pub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher>
+                <RootComponents><RootComponent type="29" id="__ID__" behavior="0" /></RootComponents>
+                <MissingDependencies>
+                  <MissingDependency>
+                    <Required type="29" schemaName="demo_child" id="__ID__" solution="Ext" />
+                    <Dependent type="29" id="parent" />
+                  </MissingDependency>
+                </MissingDependencies>
+              </SolutionManifest>
+            </ImportExportXml>
+            """;
+        using var dirA = new TempFolder().Write("Other/Solution.xml", manifestTemplate.Replace("__ID__", id1D, StringComparison.Ordinal));
+        using var dirB = new TempFolder().Write("Other/Solution.xml", manifestTemplate.Replace("__ID__", id1Compact, StringComparison.Ordinal));
+        using var zipDir = new TempFolder();
+        var zipAPath = Path.Combine(zipDir.Path, "a.zip");
+        var zipBPath = Path.Combine(zipDir.Path, "b.zip");
+        SolutionZip.Create(dirA.Path, zipAPath);
+        SolutionZip.Create(dirB.Path, zipBPath);
+        var solA = SolutionLoader.Load(zipAPath, new LoadContext { IncludeStructure = true });
+        var solB = SolutionLoader.Load(zipBPath, new LoadContext { IncludeStructure = true });
+        Assert.Empty(SolutionDiff.Compare(solA, solB).Changes);
+        Assert.Empty(SolutionDiff.Compare(solB, solA).Changes);
+    }
 }

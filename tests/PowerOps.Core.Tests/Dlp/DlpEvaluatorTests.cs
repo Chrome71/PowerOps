@@ -838,4 +838,22 @@ public class DlpEvaluatorTests
         var bad = Eval(snap, Loaded(B.Empty() with { Workflows = [realSplit] }));
         Assert.Equal("prohibited", bad.Result);
     }
+
+    [Fact]
+    public void Malformed_switch_cases_report_lowest_ordinal_case_regardless_of_json_order()
+    {
+        const string zFirst = """{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"Sw":{"type":"Switch","expression":"@variables('x')","cases":{"Z":{"actions":{"Ok":{"type":"Compose"}}},"A":"bad","M":{"actions":{"Ok2":{"type":"Compose"}}}},"default":{"actions":{}}}}}}}""";
+        const string aFirst = """{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"Sw":{"type":"Switch","expression":"@variables('x')","cases":{"A":"bad","M":{"actions":{"Ok2":{"type":"Compose"}}},"Z":{"actions":{"Ok":{"type":"Compose"}}}},"default":{"actions":{}}}}}}}""";
+
+        var wfZ = new Workflow("11111111-1111-1111-1111-111111111111", "SwZ", 5, 1, "Workflows/SwZ.json", zFirst);
+        var wfA = new Workflow("11111111-1111-1111-1111-111111111111", "SwA", 5, 1, "Workflows/SwA.json", aFirst);
+        // Both Switch bodies wrap A and Z in valid object vs non-object order; let's check both Z and A both malformed!
+        const string zFirstBothBad = """{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"Sw":{"type":"Switch","expression":"@variables('x')","cases":{"Z":"bad","A":"bad"},"default":{"actions":{}}}}}}}""";
+        const string aFirstBothBad = """{"properties":{"definition":{"triggers":{"m":{"type":"Recurrence"}},"actions":{"Sw":{"type":"Switch","expression":"@variables('x')","cases":{"A":"bad","Z":"bad"},"default":{"actions":{}}}}}}}""";
+
+        var ex1 = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [wfZ with { ClientData = zFirstBothBad }] })));
+        var ex2 = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [wfA with { ClientData = aFirstBothBad }] })));
+        Assert.Contains("case 'A'", ex1.Message, StringComparison.Ordinal);
+        Assert.Contains("case 'A'", ex2.Message, StringComparison.Ordinal);
+    }
 }

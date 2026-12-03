@@ -129,6 +129,28 @@ public class ErrorRuleTests
         Assert.Empty(Run(new PO004UndefinedChildFlow(), s));
     }
 
+    [Theory]
+    [InlineData("d1d1d1d1222243338444555566667777", "{d1d1d1d1222243338444555566667777}", true)]
+    [InlineData("d1d1d1d1222243338444555566667777", "(d1d1d1d1222243338444555566667777)", true)]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777", "(d1d1d1d1-2222-4333-8444-555566667777}", false)]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777", "d1d1d1d1-2222-4333-8444-555566667777)", false)]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777", "{d1d1d1d1-2222-4333-8444-555566667777", false)]
+    [InlineData("d1d1d1d1222243338444555566667777", "{{d1d1d1d1222243338444555566667777}}", false)]
+    [InlineData("d1d1d1d1222243338444555566667777", "{ {d1d1d1d1222243338444555566667777} }", false)]
+    public void PO004_accepts_matched_wrappers_and_rejects_mismatched_wrappers(string childId, string callRef, bool resolves)
+    {
+        var s = B.Empty() with { Workflows = [B.Flow(children: [callRef]), B.Flow(id: childId, name: "Child")] };
+        var findings = Run(new PO004UndefinedChildFlow(), s);
+        if (resolves)
+        {
+            Assert.Empty(findings);
+        }
+        else
+        {
+            Assert.Single(findings);
+        }
+    }
+
     [Fact]
     public void PO004_normalizes_braced_guids_and_ignores_compose_payload_workflowReferenceName()
     {
@@ -243,6 +265,30 @@ public class ErrorRuleTests
         var s = Yaml([], new RootComponent("61", "demo_web", null), new RootComponent("29", null, null), new RootComponent("1", null, null));
 
         Assert.Empty(Run(new PO013RootComponentWithoutSourceFolder(), s));
+    }
+
+    [Theory]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "aaaaaaaa-1111-4222-8333-444455556666", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "{AAAAAAAA-1111-4222-8333-444455556666}", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "(aaaaaaaa-1111-4222-8333-444455556666)", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "aaaaaaaa111142228333444455556666", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "{aaaaaaaa111142228333444455556666}", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "(aaaaaaaa111142228333444455556666)", true)]
+    [InlineData("modernflows/aaaaaaaa111142228333444455556666", "aaaaaaaa-1111-4222-8333-444455556666", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "(aaaaaaaa-1111-4222-8333-444455556666}", false)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "bbbbbbbb-1111-4222-8333-444455556666", false)]
+    public void PO013_matches_type29_folder_by_guid_equivalence_and_rejects_malformed_wrappers(string folder, string rootId, bool quiet)
+    {
+        var s = Yaml([folder], new RootComponent("29", null, rootId));
+        var findings = Run(new PO013RootComponentWithoutSourceFolder(), s);
+        if (quiet)
+        {
+            Assert.Empty(findings);
+        }
+        else
+        {
+            Assert.Single(findings);
+        }
     }
 
     [Theory]

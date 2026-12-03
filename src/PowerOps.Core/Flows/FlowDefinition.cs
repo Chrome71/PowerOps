@@ -340,10 +340,49 @@ public sealed partial record FlowDefinition(
             return guid.ToString("D");
         }
 
-        var unwrapped = trimmed.Trim('{', '}', '(', ')').Trim();
-        return Guid.TryParse(unwrapped, out guid)
-            ? guid.ToString("D")
-            : unwrapped.ToLowerInvariant();
+        if (trimmed.Length >= 2)
+        {
+            if (trimmed[0] == '{' && trimmed[^1] == '}')
+            {
+                var inner = trimmed[1..^1].Trim();
+                if (Guid.TryParseExact(inner, "N", out guid) || Guid.TryParseExact(inner, "D", out guid))
+                {
+                    return guid.ToString("D");
+                }
+
+                return inner.IndexOfAny(['{', '}', '(', ')']) < 0
+                    ? inner.ToLowerInvariant()
+                    : trimmed.ToLowerInvariant();
+            }
+
+            if (trimmed[0] == '(' && trimmed[^1] == ')')
+            {
+                var inner = trimmed[1..^1].Trim();
+                if (Guid.TryParseExact(inner, "N", out guid) || Guid.TryParseExact(inner, "D", out guid))
+                {
+                    return guid.ToString("D");
+                }
+            }
+        }
+
+        return trimmed.ToLowerInvariant();
+    }
+
+    internal static string? WorkflowKey(string? id, string? schemaName)
+    {
+        if (!string.IsNullOrWhiteSpace(id))
+        {
+            var normalized = NormalizeChildId(id);
+            return normalized.Length > 0 ? normalized : null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(schemaName))
+        {
+            var normalized = NormalizeChildId(schemaName);
+            return normalized.Length > 0 ? normalized : null;
+        }
+
+        return null;
     }
 
     /// <summary>Counts and records the actions under <paramref name="holder"/>'s <c>actions</c> object, at <paramref name="depth"/>, and everything nested in them. Non-object <c>actions</c>, action entries, <c>else</c>, <c>default</c>, <c>cases</c>, or case entries record <paramref name="envelopeError"/> while keeping traversal non-throwing.</summary>
@@ -495,21 +534,32 @@ public sealed partial record FlowDefinition(
                     }
                     else
                     {
+                        string? bestCaseName = null;
+                        string? bestCaseError = null;
                         foreach (var c in casesEl.EnumerateObject())
                         {
+                            string? caseErr = null;
                             if (c.Value.ValueKind != JsonValueKind.Object)
                             {
-                                envelopeError ??= $"Flow action '{a.Name}' has case '{c.Name}' that is not an object.";
+                                caseErr = $"Flow action '{a.Name}' has case '{c.Name}' that is not an object.";
                             }
                             else if (!c.Value.TryGetProperty("actions", out _))
                             {
-                                envelopeError ??= $"Flow action '{a.Name}' has case '{c.Name}' with no 'actions' object.";
+                                caseErr = $"Flow action '{a.Name}' has case '{c.Name}' with no 'actions' object.";
                             }
                             else
                             {
-                                WalkActions(c.Value, Key(path, "cases", c.Name), "case:" + c.Name, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, children, all, ref envelopeError);
+                                WalkActions(c.Value, Key(path, "cases", c.Name), "case:" + c.Name, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, children, all, ref caseErr);
+                            }
+
+                            if (caseErr is not null && (bestCaseName is null || string.CompareOrdinal(c.Name, bestCaseName) < 0))
+                            {
+                                bestCaseName = c.Name;
+                                bestCaseError = caseErr;
                             }
                         }
+
+                        envelopeError ??= bestCaseError;
                     }
                 }
             }
