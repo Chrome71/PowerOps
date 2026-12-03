@@ -187,8 +187,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"(?<![A-Za-z0-9_.-])env\s+-[A-Za-z0-9]*S(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EnvSplitInSubst();
 
-    [GeneratedRegex(@"\bBASH_ENV\b|(?<![A-Za-z0-9_./-])ENV\+?=|\b(?:export|declare|typeset|readonly|local)\s+(?:-[A-Za-z0-9]+\s+)*ENV\b", RegexOptions.CultureInvariant)]
-    private static partial Regex StartupEnvVar();
+    private static readonly HashSet<string> EnvMutators = new(StringComparer.Ordinal)
+    {
+        "export", "declare", "typeset", "readonly", "local", "env", "read", "printf", "mapfile", "readarray",
+        "getopts", "for", "select", "eval", "source", ".", "exec", "command", "builtin", "set", "let",
+    };
+
+    [GeneratedRegex(@"\b(?:BASH_ENV|ENV)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex StartupEnvVarName();
 
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
@@ -386,6 +392,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var applies = new List<Segment>();
         var rest = command.ToCharArray();
         var hasExpansion = command.Contains('$') || command.Contains('`');
+        var maySetStartupEnv = unclosed || MaySetStartupEnvVar(segments);
         var (candidate, wrapped, evalReadsInput) = (false, false, false);
         foreach (var segment in segments)
         {
@@ -404,7 +411,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             if (!evalReadsInput && hasExpansion
                 && RunsEvalWrapper(segment, out var evalIdx)
                 && (EvalWrapperReadsDynamicScript(segment, evalIdx)
-                    || HasOpenPipeFeeding(command, segment.Start, skipCrudeHeuristic: IsLiteralNoOpEval(command, segment, evalIdx))))
+                    || HasOpenPipeFeeding(command, segment.Start, skipCrudeHeuristic: IsLiteralNoOpEval(command, segment, evalIdx, maySetStartupEnv))))
             {
                 evalReadsInput = true;
             }
@@ -592,7 +599,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var builtWithWrite = built.Count > 0 && hasWrite;
         if (!evalReadsInput && hasExpansion)
         {
-            evalReadsInput = segments.Any(s => s.Words.Any(w => WordRunsQuotedEvalWrapper(command, s, w)));
+            evalReadsInput = segments.Any(s => s.Words.Any(w => WordRunsQuotedEvalWrapper(command, s, w, maySetStartupEnv)));
         }
 
         var evalWithWrite = evalReadsInput && hasWrite && hasExpansion;
@@ -1651,12 +1658,72 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         return sb.ToString();
     }
 
-    private static bool IsLiteralNoOpEval(string command, Segment segment, int evalIndex)
+    private static bool MentionsStartupEnvVar(Word w) =>
+        StartupEnvVarName().IsMatch(w.Raw)
+        || StartupEnvVarName().IsMatch(w.Value)
+        || StartupEnvVarName().IsMatch(Normalize(w.Raw));
+
+    private static bool IsStartupEnvAssignment(string text)
+    {
+        if (!Assignment().IsMatch(text))
+        {
+            return false;
+        }
+
+        var eq = text.IndexOf('=');
+        var name = eq > 0 && text[eq - 1] == '+' ? text[..(eq - 1)] : text[..eq];
+        return name is "ENV" or "BASH_ENV";
+    }
+
+    private static bool MaySetStartupEnvVar(IReadOnlyList<Segment> segments)
+    {
+        foreach (var seg in segments)
+        {
+            var words = seg.Words;
+            if (words.Length == 0)
+            {
+                continue;
+            }
+
+            var progIdx = UnwindToProgramIndex(words, out var unsure, out _);
+            var prefixEnd = Math.Min(progIdx, words.Length);
+            for (var k = 0; k < prefixEnd; k++)
+            {
+                var rawNoCont = words[k].Raw.Replace("\\\n", "", StringComparison.Ordinal);
+                if (IsStartupEnvAssignment(rawNoCont)
+                    || IsStartupEnvAssignment(Normalize(rawNoCont))
+                    || (!words[k].Literal && MentionsStartupEnvVar(words[k])))
+                {
+                    return true;
+                }
+            }
+
+            if (progIdx >= words.Length)
+            {
+                continue;
+            }
+
+            var progWord = words[progIdx];
+            var progName = BaseName(progWord.Raw);
+            var canMutateEnv = unsure || !progWord.Literal || EnvMutators.Contains(progName);
+            for (var k = progIdx; k < words.Length; k++)
+            {
+                if ((canMutateEnv || !words[k].Literal) && MentionsStartupEnvVar(words[k]))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsLiteralNoOpEval(string command, Segment segment, int evalIndex, bool maySetStartupEnv)
     {
         var words = segment.Words;
         if (evalIndex != 0
             || evalIndex + 2 >= words.Length
-            || StartupEnvVar().IsMatch(command)
+            || maySetStartupEnv
             || Previous(command, segment.Start) == ')'
             || Next(command, segment.End) == '('
             || !words[0].Literal)
@@ -1705,7 +1772,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
     }
 
-    private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w, int depth = 0)
+    private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w, bool maySetStartupEnv, int depth = 0)
     {
         if (w.Literal || (!w.Raw.Contains("$(", StringComparison.Ordinal) && !w.Raw.Contains('`')))
         {
@@ -1750,6 +1817,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 return true;
             }
 
+            var innerMaySetStartupEnv = maySetStartupEnv || MaySetStartupEnvVar(innerSegments);
             foreach (var innerSeg in innerSegments)
             {
                 if (RunsEvalWrapper(innerSeg, out var innerEvalIdx))
@@ -1760,7 +1828,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                         || EvalWrapperReadsDynamicScript(innerSeg, innerEvalIdx)
                         || EvalOrStdinFlag().IsMatch(Normalize(innerRaw))
                         || HasInputRedirect(innerSeg.Words, innerEvalIdx)
-                        || HasOpenPipeFeeding(inner, innerSeg.Start, skipCrudeHeuristic: IsLiteralNoOpEval(inner, innerSeg, innerEvalIdx))
+                        || HasOpenPipeFeeding(inner, innerSeg.Start, skipCrudeHeuristic: IsLiteralNoOpEval(inner, innerSeg, innerEvalIdx, innerMaySetStartupEnv))
                         || HasInputRedirect(segment.Words, 0)
                         || HasOpenPipeFeeding(command, segment.Start))
                     {
@@ -1770,7 +1838,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
                 foreach (var iw in innerSeg.Words)
                 {
-                    if (WordRunsQuotedEvalWrapper(inner, innerSeg, iw, depth + 1))
+                    if (WordRunsQuotedEvalWrapper(inner, innerSeg, iw, innerMaySetStartupEnv, depth + 1))
                     {
                         return true;
                     }

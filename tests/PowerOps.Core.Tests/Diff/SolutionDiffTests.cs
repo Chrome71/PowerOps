@@ -1401,5 +1401,17 @@ public class SolutionDiffTests
         var diffLossless = SolutionDiff.Compare(B.Empty() with { Workflows = [longPrecisionFlow] }, B.Empty() with { Workflows = [onePointZeroFlow] });
         var cLossless = Assert.Single(diffLossless.Changes);
         Assert.NotEqual(cLossless.BeforeDigest, cLossless.AfterDigest);
+
+        var zeroHugeExpFlow = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":0e99999999999999999999}}}}}""" };
+        var zeroPointZeroFlow = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":0.0}}}}}""" };
+        var diffZeroHuge = SolutionDiff.Compare(B.Empty() with { Workflows = [zeroHugeExpFlow] }, B.Empty() with { Workflows = [zeroPointZeroFlow] });
+        Assert.True(diffZeroHuge.Complete);
+        Assert.Empty(diffZeroHuge.Changes);
+
+        var hugeA = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":1.0e99999999999999999999}}}}}""" };
+        var hugeB = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":10e99999999999999999998}}}}}""" };
+        var diffHuge = SolutionDiff.Compare(B.Empty() with { Workflows = [hugeA] }, B.Empty() with { Workflows = [hugeB] });
+        Assert.True(diffHuge.Complete);
+        Assert.Empty(diffHuge.Changes);
     }
 }

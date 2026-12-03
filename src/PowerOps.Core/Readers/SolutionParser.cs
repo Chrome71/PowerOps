@@ -301,14 +301,14 @@ internal static partial class SolutionParser
             connectionReferences.Add(cr);
         }
 
-        var managedText = Text(manifest, "Managed");
+        var managedText = ScalarText(manifest, "Managed", manifestPath, "SolutionManifest");
         return new Solution(
-            UniqueName: Text(manifest, "UniqueName") ?? "",
-            Version: Text(manifest, "Version") ?? "",
+            UniqueName: ScalarText(manifest, "UniqueName", manifestPath, "SolutionManifest", required: true)!,
+            Version: ScalarText(manifest, "Version", manifestPath, "SolutionManifest") ?? "",
             Managed: managedText == "1",
             Publisher: new Publisher(
-                publisher is null ? "" : Text(publisher, "UniqueName") ?? "",
-                publisher is null ? "" : Text(publisher, "CustomizationPrefix") ?? ""),
+                publisher is null ? "" : ScalarText(publisher, "UniqueName", manifestPath, "Publisher") ?? "",
+                publisher is null ? "" : ScalarText(publisher, "CustomizationPrefix", manifestPath, "Publisher") ?? ""),
             RootComponents: ReadRootComponents(manifest.Element("RootComponents")),
             MissingDependencies: ReadMissingDependencies(manifest.Element("MissingDependencies")),
             ConnectionReferences: connectionReferences,
@@ -1026,22 +1026,23 @@ internal static partial class SolutionParser
     internal static ConnectionReference ReadConnectionReference(XElement e, string file)
     {
         var logicalName = (string?)e.Attribute("connectionreferencelogicalname") ?? "";
-        if (e.Elements("connectorid").Skip(1).Any())
-        {
-            throw new InvalidDataException($"{file}: connectionreference '{logicalName}' has multiple connectorid elements.");
-        }
-
-        return new(logicalName, Text(e, "connectorid"), file);
+        return new(logicalName, ScalarText(e, "connectorid", file, $"connectionreference '{logicalName}'"), file);
     }
 
     internal static Workflow ReadWorkflow(SolutionFiles files, Dictionary<string, string> paths, XElement e, string definedIn)
     {
         var workflowLabel = (string?)e.Attribute("Name");
-        foreach (var field in new[] { "Category", "ModernFlowType", "JsonFileName", "StateCode" })
+        foreach (var field in new[] { "Category", "ModernFlowType", "JsonFileName", "StateCode", "PrimaryEntity" })
         {
-            if (e.Elements(field).Skip(1).Any())
+            var matches = e.Elements(field).Take(2).ToList();
+            if (matches.Count > 1)
             {
                 throw new InvalidDataException($"{definedIn}: workflow '{workflowLabel}' has multiple {field} elements.");
+            }
+
+            if (matches.Count == 1 && matches[0].HasElements)
+            {
+                throw new InvalidDataException($"{definedIn}: workflow '{workflowLabel}' {field} must be a scalar value.");
             }
         }
 
@@ -1122,9 +1123,9 @@ internal static partial class SolutionParser
     {
         return new EnvironmentVariable(
             (string?)def.Attribute("schemaname") ?? "",
-            Text(def, "type"),
-            Text(def, "isrequired") is "1" or "true",
-            Text(def, "defaultvalue"),
+            ScalarText(def, "type", path, "environmentvariabledefinition"),
+            ScalarText(def, "isrequired", path, "environmentvariabledefinition") is "1" or "true",
+            ScalarText(def, "defaultvalue", path, "environmentvariabledefinition"),
             current,
             path,
             valuesPath);
@@ -1302,6 +1303,32 @@ internal static partial class SolutionParser
     }
 
     internal static string? Text(XElement e, string child) => Opt(e.Element(child)?.Value.Trim());
+
+    internal static string? ScalarText(XElement parent, string child, string file, string owner, bool required = false)
+    {
+        var matches = parent.Elements(child).Take(2).ToList();
+        if (matches.Count > 1)
+        {
+            throw new InvalidDataException($"{file}: {owner} has multiple {child} elements.");
+        }
+
+        if (matches.Count == 0)
+        {
+            return required
+                ? throw new InvalidDataException($"{file}: {owner} is missing {child}.")
+                : null;
+        }
+
+        if (matches[0].HasElements)
+        {
+            throw new InvalidDataException($"{file}: {owner} {child} must be a scalar value.");
+        }
+
+        var text = Opt(matches[0].Value.Trim());
+        return required && text is null
+            ? throw new InvalidDataException($"{file}: {owner} has an empty {child}.")
+            : text;
+    }
 
     internal static string? Opt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 

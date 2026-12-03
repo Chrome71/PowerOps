@@ -1778,6 +1778,18 @@ public class FlowSimulatorTests
     [InlineData("2.0", "\"2.0\"", true)]
     [InlineData("2.00", "\"2.0\"", true)]
     [InlineData("2.00", "\"2.00\"", false)]
+    [InlineData("[2.0]", "\"[2.0]\"", true)]
+    [InlineData("[2.00]", "\"[2.0]\"", true)]
+    [InlineData("{\"n\":2.0}", "\"{\\\"n\\\":2.0}\"", true)]
+    [InlineData("{\"n\":2.00}", "\"{\\\"n\\\":2.0}\"", true)]
+    [InlineData("{\"a\":1e2}", "\"{\\\"a\\\":100.0}\"", true)]
+    [InlineData("{\"a\":100.0}", "\"{\\\"a\\\":100.0}\"", true)]
+    [InlineData("{\"a\":1,\"b\":2}", "\"{\\\"a\\\":1,\\\"b\\\":2}\"", true)]
+    [InlineData("{\"b\":2,\"a\":1}", "\"{\\\"a\\\":1,\\\"b\\\":2}\"", true)]
+    [InlineData("\"@1.00000000000000000001\"", "\"1.00000000000000000001\"", true)]
+    [InlineData("\"@json('1.00000000000000000001')\"", "\"1.00000000000000000001\"", true)]
+    [InlineData("0e99999999999999999999", "\"0.0\"", true)]
+    [InlineData("0.0", "\"0.0\"", true)]
     public void Switch_on_string_of_numeric_compose_uses_canonical_float_representation(string composeInput, string caseLiteral, bool shouldHitCase)
     {
         var actions = """
@@ -1787,5 +1799,12 @@ public class FlowSimulatorTests
         var run = Run(actions);
         Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
         Assert.Equal(shouldHitCase ? "Succeeded" : "Skipped", St(run, "Ok"));
+    }
+
+    [Fact]
+    public void Float_literal_expression_fails_integer_variable_type_check()
+    {
+        var run = Run("""{"Init":{"type":"InitializeVariable","inputs":{"variables":[{"name":"n","type":"integer","value":"@2.0"}]},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
     }
 }

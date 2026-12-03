@@ -676,9 +676,13 @@ public class YamlReaderTests
     }
 
     [Theory]
-    [InlineData("[Demo, Changed]")]
-    [InlineData("[Changed, Demo]")]
-    public void Sequence_for_singleton_manifest_field_throws_InvalidDataException(string seq)
+    [InlineData("[Demo, Changed]", "multiple UniqueName elements")]
+    [InlineData("[Changed, Demo]", "multiple UniqueName elements")]
+    [InlineData("{first: Demo, last: Changed}", "must be a scalar value")]
+    [InlineData("{a: De, b: mo}", "must be a scalar value")]
+    [InlineData("[]", "missing UniqueName")]
+    [InlineData("\"\"", "empty UniqueName")]
+    public void Malformed_or_non_scalar_manifest_uniquename_throws_InvalidDataException(string expr, string expectedText)
     {
         using var t = new TempFolder()
             .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
@@ -686,7 +690,7 @@ public class YamlReaderTests
             .Write("solutions/Demo/solution.yml", $"""
                 ImportExportXml:
                   SolutionManifest:
-                    UniqueName: {seq}
+                    UniqueName: {expr}
                     Version: 1.2.3.4
                     Managed: 0
                     Publisher:
@@ -695,7 +699,97 @@ public class YamlReaderTests
 
         var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
         Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
-        Assert.Contains("multiple UniqueName elements", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedText, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""
+        SolutionComponents:
+        - Component:
+          - '@path': /publishers/demopub
+        - Component:
+          - '@path': /publishers/demopub
+        """)]
+    [InlineData("""
+        SolutionComponents:
+        - Component:
+          - '@path': /connectionreferences/cr_a
+        - Component:
+          - '@path': /connectionreferences/cr_b
+        """)]
+    public void Duplicate_solution_components_container_throws_InvalidDataException(string yaml)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("connectionreferences/cr_a/connectionreference.yml", "connectionreference:\n  '@connectionreferencelogicalname': cr_a\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_teams\n")
+            .Write("connectionreferences/cr_b/connectionreference.yml", "connectionreference:\n  '@connectionreferencelogicalname': cr_b\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_sharepointonline\n")
+            .Write("solutions/Demo/solutioncomponents.yml", yaml)
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("solutions/Demo/solutioncomponents.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("multiple SolutionComponents elements", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("defaultvalue: [hello, 'https://contoso.crm.dynamics.com/api']", "multiple defaultvalue elements")]
+    [InlineData("defaultvalue: ['https://contoso.crm.dynamics.com/api', hello]", "multiple defaultvalue elements")]
+    [InlineData("type: [100000000, 100000001]", "multiple type elements")]
+    [InlineData("isrequired: [0, 1]", "multiple isrequired elements")]
+    public void Duplicate_yaml_environment_variable_field_throws_InvalidDataException(string line, string expectedText)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /environmentvariabledefinitions/demo_var\n")
+            .Write("environmentvariabledefinitions/demo_var/environmentvariabledefinition.yml", $"""
+                environmentvariabledefinition:
+                  '@schemaname': demo_var
+                  {line}
+                """)
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("environmentvariabledefinition.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedText, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_yaml_environment_variable_value_throws_InvalidDataException()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /environmentvariabledefinitions/demo_var\n")
+            .Write("environmentvariabledefinitions/demo_var/environmentvariabledefinition.yml", "environmentvariabledefinition:\n  '@schemaname': demo_var\n  type: 100000000\n")
+            .Write("environmentvariabledefinitions/demo_var/environmentvariablevalues/environmentvariablevalue.yml", "environmentvariablevalue:\n  value: [a, b]\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("environmentvariablevalue.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("multiple value elements", ex.Message, StringComparison.Ordinal);
     }
 
     [Theory]

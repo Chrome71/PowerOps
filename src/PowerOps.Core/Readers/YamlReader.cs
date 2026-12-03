@@ -58,15 +58,16 @@ public static partial class YamlReader
             }
         }
 
+        var uniqueName = SolutionParser.ScalarText(manifest, "UniqueName", manifestFile, "SolutionManifest", required: true)!;
+        var version = SolutionParser.ScalarText(manifest, "Version", manifestFile, "SolutionManifest") ?? "";
+        var managed = SolutionParser.ScalarText(manifest, "Managed", manifestFile, "SolutionManifest");
+
         var manifestPub = manifest.Element("Publisher");
-        if (manifestPub?.Elements("UniqueName").Skip(1).Any() == true)
-        {
-            throw new InvalidDataException($"{manifestFile}: Publisher has multiple UniqueName elements.");
-        }
+        var publisherName = manifestPub is null ? "" : SolutionParser.ScalarText(manifestPub, "UniqueName", manifestFile, "Publisher") ?? "";
 
         var componentsFile = Find(root, dir + "/solutioncomponents.yml")
             ?? throw new InvalidDataException($"{solutionYml}: {dir}/solutioncomponents.yml not found.");
-        var entries = ReadEntries(root.LoadYaml(componentsFile));
+        var entries = ReadEntries(Required(root, componentsFile, "SolutionComponents"));
         var solutionFiles = root.Paths.Values.Where(p => Under(entries, p)).Order(StringComparer.Ordinal).ToList();
         var ownFiles = solutionFiles.ToDictionary(p => p, StringComparer.OrdinalIgnoreCase);
         if (skippedLinks is not null)
@@ -74,17 +75,11 @@ public static partial class YamlReader
             root.ReportLinks(link => Under(entries, link) || link.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase), skippedLinks);
         }
 
-        var publisherName = SolutionParser.Text(manifestPub ?? new XElement("Publisher"), "UniqueName") ?? "";
         var publisherFile = Find(root, $"publishers/{publisherName}/publisher.yml")
             ?? throw new InvalidDataException($"{solutionYml}: publishers/{publisherName}/publisher.yml not found.");
         var publisher = Required(root, publisherFile, "Publisher");
-        foreach (var pubChild in new[] { "UniqueName", "CustomizationPrefix" })
-        {
-            if (publisher.Elements(pubChild).Skip(1).Any())
-            {
-                throw new InvalidDataException($"{publisherFile}: Publisher has multiple {pubChild} elements.");
-            }
-        }
+        var pubUniqueName = SolutionParser.ScalarText(publisher, "UniqueName", publisherFile, "Publisher") ?? "";
+        var pubPrefix = SolutionParser.ScalarText(publisher, "CustomizationPrefix", publisherFile, "Publisher") ?? "";
 
         var comparedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -210,14 +205,13 @@ public static partial class YamlReader
                 uncompared);
         }
 
-        var managed = SolutionParser.Text(manifest, "Managed");
         return new Solution(
-            UniqueName: SolutionParser.Text(manifest, "UniqueName") ?? "",
-            Version: SolutionParser.Text(manifest, "Version") ?? "",
+            UniqueName: uniqueName,
+            Version: version,
             Managed: managed == "1",
             Publisher: new Publisher(
-                SolutionParser.Text(publisher, "UniqueName") ?? "",
-                SolutionParser.Text(publisher, "CustomizationPrefix") ?? ""),
+                pubUniqueName,
+                pubPrefix),
             RootComponents: rootComponents,
             MissingDependencies: SolutionParser.ReadMissingDependencies(Optional(root, dir + "/missingdependencies.yml", "MissingDependencies")),
             ConnectionReferences: connectionReferences,
@@ -283,8 +277,8 @@ public static partial class YamlReader
     }
 
     /// <summary>The `'@path'` entries, without leading slash; entries that could point outside the root are dropped.</summary>
-    private static HashSet<string> ReadEntries(XElement components) =>
-        (components.Element("SolutionComponents")?.Elements("Component") ?? [])
+    private static HashSet<string> ReadEntries(XElement solutionComponents) =>
+        solutionComponents.Elements("Component")
             .Select(c => ((string?)c.Attribute("path") ?? "").Replace('\\', '/').Trim('/'))
             .Where(e => e.Length > 0 && !Path.IsPathRooted(e) && !e.Split('/').Contains(".."))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -306,8 +300,10 @@ public static partial class YamlReader
     private static EnvironmentVariable ReadEnvironmentVariable(YamlRoot root, string path)
     {
         var valuesPath = Find(root, path[..path.LastIndexOf('/')] + "/environmentvariablevalues/environmentvariablevalue.yml");
-        var current = valuesPath is null ? null : Required(root, valuesPath, "environmentvariablevalue").Element("value")?.Value;
-        return SolutionParser.ReadEnvironmentVariable(Required(root, path, "environmentvariabledefinition"), SolutionParser.Opt(current), path, valuesPath);
+        var current = valuesPath is null
+            ? null
+            : SolutionParser.ScalarText(Required(root, valuesPath, "environmentvariablevalue"), "value", valuesPath, "environmentvariablevalue");
+        return SolutionParser.ReadEnvironmentVariable(Required(root, path, "environmentvariabledefinition"), current, path, valuesPath);
     }
 
     [GeneratedRegex(@"^solutions/[^/]+/solution\.yml$", RegexOptions.IgnoreCase)]

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -133,6 +134,8 @@ public static class Expression
         && (value is JsonArray
             || (name.Equals("not", StringComparison.OrdinalIgnoreCase) && (value is JsonObject || (IsString(value) && value!.GetValue<string>().StartsWith('@')))));
 
+    private static readonly JsonWriterOptions RelaxedWriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>The text form used by <c>@{...}</c>, <c>string()</c> and <c>concat()</c>, always in the invariant culture.</summary>
     internal static string ToText(JsonNode? value) => value switch
     {
@@ -143,10 +146,74 @@ public static class Expression
             JsonValueKind.True => "True",
             JsonValueKind.False => "False",
             JsonValueKind.Number => ExpressionFunctions.CanonicalNumber(v),
-            _ => v.ToJsonString(),
+            _ => SerializeNode(v),
         },
-        _ => value.ToJsonString(),
+        _ => SerializeNode(value),
     };
+
+    private static string SerializeNode(JsonNode node)
+    {
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms, RelaxedWriterOptions))
+        {
+            WriteCanonicalTextJson(writer, node);
+        }
+
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static void WriteCanonicalTextJson(Utf8JsonWriter writer, JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                writer.WriteNullValue();
+                break;
+            case JsonObject obj:
+                writer.WriteStartObject();
+                foreach (var prop in obj.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(prop.Key);
+                    WriteCanonicalTextJson(writer, prop.Value);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonArray arr:
+                writer.WriteStartArray();
+                foreach (var item in arr)
+                {
+                    WriteCanonicalTextJson(writer, item);
+                }
+
+                writer.WriteEndArray();
+                break;
+            case JsonValue v:
+                switch (v.GetValueKind())
+                {
+                    case JsonValueKind.Number:
+                        writer.WriteRawValue(ExpressionFunctions.CanonicalNumber(v));
+                        break;
+                    case JsonValueKind.String:
+                        writer.WriteStringValue(v.GetValue<string>());
+                        break;
+                    case JsonValueKind.True:
+                        writer.WriteBooleanValue(true);
+                        break;
+                    case JsonValueKind.False:
+                        writer.WriteBooleanValue(false);
+                        break;
+                    default:
+                        v.WriteTo(writer);
+                        break;
+                }
+
+                break;
+            default:
+                node.WriteTo(writer);
+                break;
+        }
+    }
 
     /// <summary>Reads a property (string key) or an item (integer key); <paramref name="optional"/> is the <c>?</c> operator.</summary>
     internal static JsonNode? Read(JsonNode? target, JsonNode? key, bool optional)
@@ -484,7 +551,26 @@ public static class Expression
 
             // a number past the double range is infinity, which JSON cannot write
             var d = double.Parse(number, NumberStyles.Float, CultureInfo.InvariantCulture);
-            return double.IsFinite(d) ? JsonValue.Create(d) : throw Bad("the number is too large");
+            if (!double.IsFinite(d))
+            {
+                throw Bad("the number is too large");
+            }
+
+            var rawSpan = number.AsSpan();
+            var neg = rawSpan[0] == '-';
+            var unsignedSpan = neg ? rawSpan[1..] : rawSpan;
+            var dotIdx = unsignedSpan.IndexOf('.');
+            var intSpan = dotIdx >= 0 ? unsignedSpan[..dotIdx] : unsignedSpan;
+            var trimmedInt = intSpan.TrimStart('0');
+            if (trimmedInt.IsEmpty)
+            {
+                trimmedInt = "0";
+            }
+
+            var jsonToken = dotIdx >= 0
+                ? string.Concat(neg ? "-" : "", trimmedInt, unsignedSpan[dotIdx..])
+                : string.Concat(neg ? "-" : "", trimmedInt);
+            return JsonNode.Parse(jsonToken)!;
         }
 
         private void SkipDigits()

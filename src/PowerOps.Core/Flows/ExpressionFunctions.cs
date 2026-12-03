@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -179,7 +180,10 @@ public static class ExpressionFunctions
     internal static bool TryLong(JsonNode? node, out long value)
     {
         value = 0;
-        return node is JsonValue v && v.GetValueKind() == JsonValueKind.Number && long.TryParse(v.ToJsonString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+        return node is JsonValue v
+            && v.GetValueKind() == JsonValueKind.Number
+            && !IsFloat(v)
+            && long.TryParse(v.ToJsonString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
     }
 
     private static JsonNode?[] Count(string function, JsonNode?[] args, int min, int max)
@@ -521,12 +525,6 @@ public static class ExpressionFunctions
         var eIdx = span[pos..].IndexOfAny(['e', 'E']);
         var mantissaSpan = eIdx >= 0 ? span[pos..(pos + eIdx)] : span[pos..];
         var expSpan = eIdx >= 0 ? span[(pos + eIdx + 1)..] : [];
-        long exp10 = 0;
-        if (eIdx >= 0 && !long.TryParse(expSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exp10))
-        {
-            return raw;
-        }
-
         var dotIdx = mantissaSpan.IndexOf('.');
         var digitsBuf = new StringBuilder(mantissaSpan.Length);
         var fracLen = 0L;
@@ -545,15 +543,6 @@ public static class ExpressionFunctions
             digitsBuf.Append(mantissaSpan[i]);
         }
 
-        try
-        {
-            exp10 = checked(exp10 - fracLen);
-        }
-        catch (OverflowException)
-        {
-            return raw;
-        }
-
         var full = digitsBuf.ToString();
         var firstNonZero = 0;
         while (firstNonZero < full.Length && full[firstNonZero] == '0')
@@ -566,33 +555,25 @@ public static class ExpressionFunctions
             return "0.0";
         }
 
-        var lastNonZero = full.Length - 1;
-        while (lastNonZero > firstNonZero && full[lastNonZero] == '0')
-        {
-            lastNonZero--;
-            try
-            {
-                exp10 = checked(exp10 + 1);
-            }
-            catch (OverflowException)
-            {
-                return raw;
-            }
-        }
-
-        var digits = full[firstNonZero..(lastNonZero + 1)];
-        var sign = negative ? "-" : "";
-        long decimalPointPos;
-        try
-        {
-            decimalPointPos = checked(digits.Length + exp10);
-        }
-        catch (OverflowException)
+        var exp10 = BigInteger.Zero;
+        if (eIdx >= 0 && (expSpan.Length > 10_000 || !BigInteger.TryParse(expSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exp10)))
         {
             return raw;
         }
 
-        if (decimalPointPos is >= 1 and <= 20)
+        exp10 -= fracLen;
+        var lastNonZero = full.Length - 1;
+        while (lastNonZero > firstNonZero && full[lastNonZero] == '0')
+        {
+            lastNonZero--;
+        }
+
+        exp10 += full.Length - 1 - lastNonZero;
+        var digits = full[firstNonZero..(lastNonZero + 1)];
+        var sign = negative ? "-" : "";
+        var decimalPointPos = digits.Length + exp10;
+
+        if (decimalPointPos >= 1 && decimalPointPos <= 20)
         {
             if (exp10 >= 0)
             {
@@ -603,7 +584,7 @@ public static class ExpressionFunctions
             return $"{sign}{digits[..split]}.{digits[split..]}";
         }
 
-        if (decimalPointPos is <= 0 and >= -19)
+        if (decimalPointPos <= 0 && decimalPointPos >= -19)
         {
             return $"{sign}0.{new string('0', (int)(-decimalPointPos))}{digits}";
         }

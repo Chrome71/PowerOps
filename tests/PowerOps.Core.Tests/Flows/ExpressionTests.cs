@@ -724,7 +724,16 @@ public class ExpressionTests
     [InlineData("string(2)", "\"2\"")]
     [InlineData("string(2.0)", "\"2.0\"")]
     [InlineData("string(json('2.00'))", "\"2.0\"")]
+    [InlineData("string(1.00000000000000000001)", "\"1.00000000000000000001\"")]
     [InlineData("string(json('1.00000000000000000001'))", "\"1.00000000000000000001\"")]
+    [InlineData("string(json('[2.00]'))", "\"[2.0]\"")]
+    [InlineData("string(json('{\"n\":2.00}'))", "\"{\\\"n\\\":2.0}\"")]
+    [InlineData("string(json('{\"a\":1e2}'))", "\"{\\\"a\\\":100.0}\"")]
+    [InlineData("string(json('{\"b\":2,\"a\":1}'))", "\"{\\\"a\\\":1,\\\"b\\\":2}\"")]
+    [InlineData("string(json('{\"a\":\"é\"}'))", "\"{\\\"a\\\":\\\"é\\\"}\"")]
+    [InlineData("string(json('{\"a\":\"O\\u0027Brien \\u003Cb\\u003E\\u0026\\u002B\"}'))", "\"{\\\"a\\\":\\\"O'Brien <b>&+\\\"}\"")]
+    [InlineData("string(json('0e99999999999999999999'))", "\"0.0\"")]
+    [InlineData("string(json('1.0e99999999999999999999'))", "\"1.0e+99999999999999999999\"")]
     [InlineData("string(1.5)", "\"1.5\"")]
     [InlineData("string(true)", "\"True\"")] // not on Learn; plan "Not on Learn"
     [InlineData("string(false)", "\"False\"")]
@@ -1719,6 +1728,9 @@ public class ExpressionTests
             CultureInfo.CurrentCulture = new CultureInfo("de-DE");
 
             Assert.Equal("1.5", Expression.ToText(JsonValue.Create(1.5)));
+            Assert.False(ExpressionFunctions.TryLong(JsonValue.Create(2.0d), out _));
+            Assert.Throws<UnsupportedException>(() => Eval("int(2.0)"));
+            Assert.Throws<ExpressionException>(() => Eval("take('abc', 2.0)"));
             AssertEval("concat('v=', 1.5)", "\"v=1.5\"");
             AssertEval("addDays('2018-03-15T00:00:00Z', 1)", "\"2018-03-16T00:00:00.0000000Z\"");
             AssertEval("greater(1.5, 1)", "true");

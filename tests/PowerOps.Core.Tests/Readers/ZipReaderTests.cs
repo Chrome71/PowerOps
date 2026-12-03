@@ -398,11 +398,29 @@ public class ZipReaderTests
     [InlineData("<UniqueName>A</UniqueName><UniqueName>B</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple UniqueName elements")]
     [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Version>2.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple Version elements")]
     [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Managed>1</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple Managed elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><UniqueName>q</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple UniqueName elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix><CustomizationPrefix>q</CustomizationPrefix></Publisher>", "multiple CustomizationPrefix elements")]
     public void Duplicate_manifest_scalar_elements_throw_InvalidDataException(string body, string expectedText)
     {
         using var t = Zip(out var zip, ("solution.xml", $"<ImportExportXml version=\"9.2.0.0\"><SolutionManifest>{body}<RootComponents/><MissingDependencies/></SolutionManifest></ImportExportXml>"));
 
         var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<type>100000000</type><defaultvalue>hello</defaultvalue><defaultvalue>https://contoso.crm.dynamics.com/api</defaultvalue>", "multiple defaultvalue elements")]
+    [InlineData("<type>100000000</type><defaultvalue>https://contoso.crm.dynamics.com/api</defaultvalue><defaultvalue>hello</defaultvalue>", "multiple defaultvalue elements")]
+    [InlineData("<type>100000000</type><type>100000001</type>", "multiple type elements")]
+    [InlineData("<type>100000000</type><isrequired>0</isrequired><isrequired>1</isrequired>", "multiple isrequired elements")]
+    public void Duplicate_xml_environment_variable_elements_throw_InvalidDataException(string inner, string expectedText)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("environmentvariabledefinitions/demo_var/environmentvariabledefinition.xml", $"<environmentvariabledefinition schemaname=\"demo_var\">{inner}</environmentvariabledefinition>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("environmentvariabledefinition.xml", e.Message, StringComparison.Ordinal);
         Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
     }
 
