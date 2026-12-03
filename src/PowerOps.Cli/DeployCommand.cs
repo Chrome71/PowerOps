@@ -913,13 +913,12 @@ public static class DeployCommand
     // True when the file's SHA-256 is not `expected`, or it cannot be read, or it is now over the cap the first read had.
     private static bool Changed(string path, string? expected, long maxBytes) => HashRegularFile(path, maxBytes) is not { } hash || hash != expected;
 
-    // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::"; its URLs are redacted, as a CI log may be public.
-    // shortcut: InventoryReport.Redact (ids and addresses too) is internal to Core, outside this change; use it here once it is public.
+    // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::"; its URLs, ids and addresses are redacted, as a CI log may be public.
     internal static void Forward(TextWriter error, string? text)
     {
         if (!string.IsNullOrEmpty(text))
         {
-            text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList().ForEach(l => error.WriteLine("  | " + Redaction.Text(Clean(l))));
+            text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList().ForEach(l => error.WriteLine("  | " + TextReport.CleanRedacted(l)));
         }
     }
 
