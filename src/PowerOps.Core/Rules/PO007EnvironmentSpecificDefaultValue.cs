@@ -32,6 +32,16 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         "flow.microsoft.com", "us.flow.microsoft.com", "powerusers.microsoft.com",
     };
 
+    private static readonly HashSet<string> LoginHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "login.microsoftonline.com", "login.windows.net",
+    };
+
+    private static readonly HashSet<string> MultiTenantLoginSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "common", "organizations", "consumers",
+    };
+
     // NonBacktracking: the backtracking engine took quadratic time on a long value of dots (R-3).
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.NonBacktracking)]
     private static partial Regex Email();
@@ -48,15 +58,25 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     }
 
     /// <summary>
-    /// True for an http(s) URL with no user info on a <see cref="PublicMicrosoftHosts"/> host that names no GUID and no environment (a non-empty segment after <c>/environments/</c>),
-    /// so it is valid in every environment.
+    /// True for an http(s) URL with no user info on a <see cref="PublicMicrosoftHosts"/> host that names no GUID, no `@` principal, no environment
+    /// (a non-empty segment after <c>/environments/</c>), and on Entra login hosts uses only root or <c>common</c>/<c>organizations</c>/<c>consumers</c>.
     /// </summary>
     internal static bool IsPublicMicrosoftEndpoint(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)
-            || u.UserInfo.Length > 0 || !PublicMicrosoftHosts.Contains(u.Host) || GuidAnywhere().IsMatch(u.AbsoluteUri))
+            || u.UserInfo.Length > 0 || !PublicMicrosoftHosts.Contains(u.Host) || GuidAnywhere().IsMatch(u.AbsoluteUri)
+            || Uri.UnescapeDataString(u.AbsoluteUri).Contains('@'))
         {
             return false;
+        }
+
+        if (LoginHosts.Contains(u.Host))
+        {
+            var first = u.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (first is not null && !MultiTenantLoginSegments.Contains(first))
+            {
+                return false;
+            }
         }
 
         var at = u.AbsolutePath.IndexOf("/environments/", StringComparison.OrdinalIgnoreCase);

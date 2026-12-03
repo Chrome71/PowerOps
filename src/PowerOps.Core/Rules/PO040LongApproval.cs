@@ -34,11 +34,12 @@ public sealed class PO040LongApproval : IRule, INotChecked
     private static IEnumerable<(string Flow, string File, string Action, TimeSpan? Timeout, int? Line)> Timed(Solution solution) =>
         from x in RuleHelpers.CloudFlows(solution)
         from a in x.Flow.Actions
-        where a.Timeout is not null && IsWait(a)
+        where a.Timeout is not null && IsWait(x.Flow, a)
         select (x.Workflow.Name, x.Workflow.File, a.Name, Read(a.Timeout!), a.Line);
 
-    private static bool IsWait(FlowAction a) =>
-        a.ApiId is { } api && api.EndsWith("/shared_approvals", StringComparison.OrdinalIgnoreCase) && a.OperationId is { } op && WaitOperations.Contains(op);
+    private static bool IsWait(FlowDefinition flow, FlowAction a) =>
+        string.Equals(RuleHelpers.ActionConnector(a, flow), "shared_approvals", StringComparison.OrdinalIgnoreCase)
+        && a.OperationId is { } op && WaitOperations.Contains(op);
 
     private static TimeSpan? Read(string timeout)
     {

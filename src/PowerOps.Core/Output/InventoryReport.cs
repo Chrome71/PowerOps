@@ -178,9 +178,9 @@ public static partial class InventoryReport
             }
 
             // A connector only an action's or trigger's host names still counts (C1).
-            foreach (var (step, type, apiId, connectionName) in f.Actions.Select(a => (a.Name, a.Type, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Name, t.Type, t.ApiId, t.ConnectionName))))
+            foreach (var (step, type, kind, apiId, connectionName) in f.Actions.Select(a => (a.Name, a.Type, (string?)null, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Name, t.Type, t.Kind, t.ApiId, t.ConnectionName))))
             {
-                if (ConnectorId(HostConnector(type, apiId, connectionName, f, out var unresolved)) is { } id)
+                if (ConnectorId(HostConnector(type, apiId, connectionName, f, out var unresolved, kind)) is { } id)
                 {
                     uses.Add((id, null, new InventoryUser("flow", w.Name)));
                 }
@@ -342,11 +342,11 @@ public static partial class InventoryReport
     /// the connector of the matching reference, else null with <paramref name="unresolved"/> true, rather than reading the path's last segment as a custom connector.
     /// Null, and not unresolved, for any other step with no apiId (Recurrence, Compose, Scope ...).
     /// </summary>
-    internal static string? HostConnector(string? type, string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved) =>
-        ResolveHostConnector(type, apiId, connectionName, flow.ConnectionReferences, out unresolved);
+    internal static string? HostConnector(string? type, string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved, string? kind = null) =>
+        ResolveHostConnector(type, apiId, connectionName, flow.ConnectionReferences, out unresolved, kind);
 
     /// <summary><see cref="HostConnector"/> against the flow's <paramref name="connections"/>, so the flow parser resolves each step before the <see cref="FlowDefinition"/> exists.</summary>
-    internal static string? ResolveHostConnector(string? type, string? apiId, string? connectionName, IReadOnlyList<FlowConnectionReference> connections, out bool unresolved)
+    internal static string? ResolveHostConnector(string? type, string? apiId, string? connectionName, IReadOnlyList<FlowConnectionReference> connections, out bool unresolved, string? kind = null)
     {
         unresolved = false;
         if (!string.IsNullOrEmpty(apiId) && apiId.Contains("/apis/", StringComparison.OrdinalIgnoreCase) && Segment(apiId) is { } direct)
@@ -354,15 +354,25 @@ public static partial class InventoryReport
             return direct;
         }
 
-        if (string.IsNullOrEmpty(apiId) && (type is null || !ConnectorStepTypes.Contains(type)))
+        var isRequestApi = string.Equals(type, "Request", StringComparison.OrdinalIgnoreCase) && string.Equals(kind, "ApiConnection", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(apiId) && !isRequestApi && (type is null || !ConnectorStepTypes.Contains(type)))
         {
             return null;
         }
 
-        var target = Segment(connectionName);
-        var api = string.IsNullOrEmpty(connectionName) ? null
-            : connections.Select(r => (r.Key, Api: Segment(r.ApiName)))
-                .FirstOrDefault(r => r.Api is not null && (string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase) || r.Api == target)).Api;
+        if (string.IsNullOrEmpty(connectionName))
+        {
+            unresolved = true;
+            return null;
+        }
+
+        // Prefer an exact connection reference key match over a last-segment apiId heuristic when both appear.
+        var byKey = connections.FirstOrDefault(r => string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase));
+        var api = byKey is not null
+            ? Segment(byKey.ApiName)
+            : Segment(connectionName) is { } target
+                ? connections.Select(r => Segment(r.ApiName)).FirstOrDefault(a => a == target)
+                : null;
         unresolved = api is null;
         return api;
     }

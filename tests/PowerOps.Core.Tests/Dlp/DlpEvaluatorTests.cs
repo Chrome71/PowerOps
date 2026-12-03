@@ -688,4 +688,34 @@ public class DlpEvaluatorTests
         Assert.Equal([InventoryReport.YamlNotRead], inv.NotRead);
         Assert.False(result.Inventory.ShowValues);
     }
+
+    [Fact]
+    public void Request_trigger_with_kind_ApiConnection_resolves_through_connection_reference_only()
+    {
+        var backed = CustomFlow(
+            id: "11111111-1111-1111-1111-111111111111",
+            name: "BackedReq",
+            connectionReferences: new() { ["myref"] = new { api = new { name = "shared_office365" } } },
+            triggers: new Dictionary<string, object>
+            {
+                ["When"] = new { type = "Request", kind = "ApiConnection", inputs = new { host = new { connectionName = "myref" } } },
+            });
+        var unbacked = CustomFlow(
+            id: "22222222-2222-2222-2222-222222222222",
+            name: "UnbackedReq",
+            triggers: new Dictionary<string, object>
+            {
+                ["When"] = new { type = "Request", kind = "ApiConnection", inputs = new { host = new { connectionName = "missingref" } } },
+            });
+
+        var result = Eval(Snapshot(policies: Policy(business: ["shared_office365"])), Loaded(B.Empty() with { Workflows = [backed, unbacked] }));
+
+        var b = Assert.Single(result.Resources, r => r.Name == "BackedReq");
+        Assert.Equal("permitted", b.Result);
+        Assert.Equal(["shared_office365"], b.Connectors);
+        Assert.Empty(b.Reasons);
+
+        var u = Assert.Single(result.Resources, r => r.Name == "UnbackedReq");
+        Assert.Equal("incomplete", u.Result);
+    }
 }

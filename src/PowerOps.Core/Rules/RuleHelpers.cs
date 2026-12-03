@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 
 using PowerOps.Core.Flows;
 using PowerOps.Core.Model;
+using PowerOps.Core.Output;
 
 namespace PowerOps.Core.Rules;
 
@@ -60,4 +61,10 @@ internal static partial class RuleHelpers
 
         return names;
     }
+
+    /// <summary>Resolved lower-case connector id for <paramref name="a"/>, falling back from parser-time resolution to <see cref="InventoryReport.HostConnector"/> or a leading-slash segment.</summary>
+    internal static string? ActionConnector(FlowAction a, FlowDefinition flow) =>
+        a.ResolvedConnector
+        ?? InventoryReport.HostConnector(a.Type, a.ApiId, a.ConnectionName, flow, out _)
+        ?? (a.ApiId is { } id && id.StartsWith('/') ? InventoryReport.Segment(id) : null);
 }

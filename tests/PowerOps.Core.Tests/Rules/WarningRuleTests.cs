@@ -3453,4 +3453,80 @@ public class WarningRuleTests
             Assert.DoesNotMatch(@"[0-9a-f]{8}-[0-9a-f]{4}-", t);
         });
     }
+
+    [Theory]
+    [InlineData("https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token", true)]
+    [InlineData("https://login.windows.net/contoso.com/oauth2/token", true)]
+    [InlineData("https://graph.microsoft.com/v1.0/users/alice@contoso.com", true)]
+    [InlineData("https://graph.microsoft.com/v1.0/users/alice%40contoso.com", true)]
+    [InlineData("https://login.microsoftonline.com/", false)]
+    [InlineData("https://login.microsoftonline.com/common/oauth2/v2.0/token", false)]
+    [InlineData("https://login.microsoftonline.com/organizations/v2.0", false)]
+    [InlineData("https://login.microsoftonline.com/consumers", false)]
+    [InlineData("https://graph.microsoft.com/v1.0/me", false)]
+    public void PO007_flags_tenant_specific_entra_paths_and_upn_paths_while_exempting_multitenant_endpoints(string url, bool expectsFinding)
+    {
+        var s = B.Empty() with { EnvironmentVariables = [B.Env("demo_Endpoint", def: url)] };
+        var findings = Run(new PO007EnvironmentSpecificDefaultValue(), s).ToList();
+
+        if (expectsFinding)
+        {
+            Assert.Single(findings);
+        }
+        else
+        {
+            Assert.Empty(findings);
+        }
+    }
+
+    [Fact]
+    public void PO037_PO040_and_PO042_resolve_connector_from_connection_reference_when_apiId_is_absent()
+    {
+        const string Json = """
+            {
+              "properties": {
+                "connectionReferences": {
+                  "push_ref": { "api": { "name": "shared_flowpush" } },
+                  "appr_ref": { "api": { "name": "shared_approvals" } },
+                  "kv_ref": { "api": { "name": "shared_keyvault" } },
+                  "dv_ref": { "api": { "name": "shared_commondataserviceforapps" } }
+                },
+                "definition": {
+                  "triggers": {},
+                  "actions": {
+                    "Approve": {
+                      "type": "OpenApiConnectionWebhook",
+                      "inputs": { "host": { "connectionName": "appr_ref", "operationId": "StartAndWaitForAnApproval" } },
+                      "limit": { "timeout": "P30D" },
+                      "runAfter": {}
+                    },
+                    "CatchPush": {
+                      "type": "OpenApiConnection",
+                      "inputs": { "host": { "connectionName": "push_ref", "operationId": "SendNotification" } },
+                      "runAfter": { "Approve": ["Failed"] }
+                    },
+                    "KvSecret": {
+                      "type": "OpenApiConnection",
+                      "inputs": { "host": { "connectionName": "kv_ref", "operationId": "GetSecret" } },
+                      "runAfter": {}
+                    },
+                    "DvSecret": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": { "connectionName": "dv_ref", "operationId": "PerformUnboundAction" },
+                        "parameters": { "actionName": "RetrieveEnvironmentVariableSecretValue" }
+                      },
+                      "runAfter": {}
+                    }
+                  }
+                }
+              }
+            }
+            """;
+        var s = B.Empty() with { Workflows = [B.Flow() with { ClientData = Json }] };
+
+        Assert.Single(Run(new PO037CatchTellsNoOne(), s));
+        Assert.Single(Run(new PO040LongApproval(), s));
+        Assert.Equal(2, Run(new PO042SecretWithoutSecureData(), s).Count);
+    }
 }

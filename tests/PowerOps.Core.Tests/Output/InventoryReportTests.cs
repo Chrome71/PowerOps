@@ -1063,4 +1063,67 @@ public class InventoryReportTests
         Assert.EndsWith("\n" + InventoryReport.Footer + "\n", md, StringComparison.Ordinal);
         Assert.StartsWith(full.ToString()[..md.IndexOf("\n_Report truncated", StringComparison.Ordinal)], md, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void ResolveHostConnector_prefers_exact_connection_key_over_api_segment_match_and_handles_request_apiconnection()
+    {
+        // Reversed connectionReferences order: "other" references shared_uiflow first, "shared_uiflow" references shared_office365 second.
+        var flowReversed = Flow(
+            "Reversed",
+            refs: [("other", "cr_other", "shared_uiflow"), ("shared_uiflow", "cr_o365", "shared_office365")],
+            actions: new()
+            {
+                ["Call"] = new
+                {
+                    type = "OpenApiConnection",
+                    inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "shared_uiflow" } },
+                },
+            });
+
+        var reversedReport = One(B.Empty() with { Workflows = [flowReversed] });
+        Assert.DoesNotContain(reversedReport.LicenceDrivers, d => d.Id == "desktop-flow-call");
+
+        // Exact key with null/empty ApiName stays unresolved rather than stealing another entry's matching ApiName.
+        var flowNullApi = new Workflow(
+            G1,
+            "NullKeyApi",
+            5,
+            1,
+            "Workflows/NullKeyApi.json",
+            JsonSerializer.Serialize(new
+            {
+                properties = new
+                {
+                    connectionReferences = new Dictionary<string, object>
+                    {
+                        ["other"] = new { api = new { name = "shared_uiflow" } },
+                        ["shared_uiflow"] = new { connection = new { connectionReferenceLogicalName = "cr_bad" } },
+                    },
+                    definition = new
+                    {
+                        triggers = new { },
+                        actions = new
+                        {
+                            Call = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "shared_uiflow" } } },
+                        },
+                    },
+                },
+            }));
+
+        var nullKeyReport = One(B.Empty() with { Workflows = [flowNullApi] });
+        Assert.DoesNotContain(nullKeyReport.LicenceDrivers, d => d.Id == "desktop-flow-call");
+        Assert.Contains(nullKeyReport.NotRead, n => n.Contains("has no readable connector id", StringComparison.Ordinal));
+
+        // Ref-only Request trigger with kind ApiConnection resolves through connectionName without apiId.
+        var reqTrigger = Flow(
+            "ReqTrigger",
+            refs: [("myref", "cr_teams", "shared_teams")],
+            triggers: new()
+            {
+                ["When"] = new { type = "Request", kind = "ApiConnection", inputs = new { host = new { connectionName = "myref" } } },
+            });
+        var reqReport = One(B.Empty() with { Workflows = [reqTrigger] });
+        Assert.Contains(reqReport.Connectors, c => c.Id == "shared_teams");
+        Assert.Empty(reqReport.NotRead);
+    }
 }

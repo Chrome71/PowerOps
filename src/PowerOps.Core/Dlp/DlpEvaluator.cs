@@ -208,9 +208,9 @@ public static class DlpEvaluator
                 }
             }
 
-            foreach (var (type, apiId, connectionName) in f.Actions.Select(a => (a.Type, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Type, t.ApiId, t.ConnectionName))))
+            foreach (var (type, kind, apiId, connectionName) in f.Actions.Select(a => (a.Type, (string?)null, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Type, t.Kind, t.ApiId, t.ConnectionName))))
             {
-                if (InventoryReport.HostConnector(type, apiId, connectionName, f, out var unresolved) is { } hostSeg)
+                if (InventoryReport.HostConnector(type, apiId, connectionName, f, out var unresolved, kind) is { } hostSeg)
                 {
                     rawSet.Add(hostSeg);
                 }
@@ -226,7 +226,7 @@ public static class DlpEvaluator
             var requests = f.Triggers.Where(t => string.Equals(t.Type, "Request", StringComparison.OrdinalIgnoreCase)).ToList();
             // A Request trigger of kind ApiConnection whose connector resolves is judged by that connector, already in rawSet; an unresolved one stays a gap.
             requests.RemoveAll(t => string.Equals(t.Kind, "ApiConnection", StringComparison.OrdinalIgnoreCase)
-                && InventoryReport.HostConnector(t.Type, t.ApiId, t.ConnectionName, f, out _) is not null);
+                && InventoryReport.HostConnector(t.Type, t.ApiId, t.ConnectionName, f, out _, t.Kind) is not null);
             IReadOnlyList<string>? requestKinds = requests.Count == 0 ? null
                 : [.. requests.Where(t => !string.IsNullOrEmpty(t.Kind)).Select(t => DisplayRedact(t.Kind)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 

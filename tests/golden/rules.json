@@ -256,7 +256,7 @@
     {
       "id": "PO037",
       "severity": "warning",
-      "title": "Flow catches a failure, tells no one and ends as succeeded",
+      "title": "Flow catches a failure, tells no one and may end as succeeded",
       "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
     },

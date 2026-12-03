@@ -94,6 +94,9 @@ public sealed record FlowAction(string Name, string? Type, string? ApiId, string
 
     /// <summary>The branch of its container the action sits in: null for <c>actions</c>, <c>else</c>, <c>default</c>, or <c>case:</c> and the case's name; <c>runAfter</c> names a sibling in the same branch.</summary>
     internal string? Branch { get; init; }
+
+    /// <summary>Resolved lower-case connector id from <c>apiId</c> or matching flow <c>connectionReferences</c>, null when unresolved or non-connector step.</summary>
+    internal string? ResolvedConnector { get; init; }
 }
 
 /// <summary>The string <c>defaultValue</c> of a flow parameter bound to the environment variable <paramref name="SchemaName"/>, as written in the flow.</summary>
@@ -293,13 +296,16 @@ public sealed partial record FlowDefinition(
 
             var inputs = Get(a.Value, "inputs");
             var host = Get(inputs, "host");
+            var apiId = Str(Get(host, "apiId"));
+            var connectionName = ConnectionName(host);
+            var resolved = InventoryReport.ResolveHostConnector(actionType, apiId, connectionName, connections, out _);
             var secure = Get(Get(Get(a.Value, "runtimeConfiguration"), "secureData"), "properties");
             var index = all.Count;
             var endpoint = EndpointKind(actionType, inputs, out var endpointHost);
             all.Add(new FlowAction(
                 a.Name,
                 actionType,
-                Str(Get(host, "apiId")),
+                apiId,
                 Str(Get(host, "operationId")),
                 RunAfter(Get(a.Value, "runAfter")),
                 string.Equals(actionType, "Terminate", StringComparison.OrdinalIgnoreCase) ? Str(Get(inputs, "runStatus")) : null,
@@ -314,13 +320,14 @@ public sealed partial record FlowDefinition(
                 UnboundAction = Literal(Get(Get(inputs, "parameters"), "actionName")),
                 Endpoint = endpoint,
                 Host = endpointHost,
-                ConnectionName = ConnectionName(host),
+                ConnectionName = connectionName,
                 Line = lines.TryGetValue(path, out var line) ? line : null,
                 Branch = branch,
+                ResolvedConnector = resolved,
             });
 
             var added = all[index];
-            if (InventoryReport.ResolveHostConnector(added.Type, added.ApiId, added.ConnectionName, connections, out _) == DataverseConnector)
+            if (resolved == DataverseConnector)
             {
                 var parameters = Get(inputs, "parameters");
                 dataverse.Add(new DataverseAction(

@@ -106,7 +106,7 @@ PO035 warning Flow names a navigation property in the wrong case
 PO036 warning Canvas app repeats the same formula in three or more places
   fix: Define the formula once as a named formula or user-defined function in App.Formulas, or in a component, and use that name in each place.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO036.md
-PO037 warning Flow catches a failure, tells no one and ends as succeeded
+PO037 warning Flow catches a failure, tells no one and may end as succeeded
   fix: End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md
 PO038 warning Flow action has its static result turned on

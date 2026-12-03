@@ -14,7 +14,7 @@ public sealed class PO037CatchTellsNoOne : IRule
 
     public Severity Severity => Severity.Warning;
 
-    public string Title => "Flow catches a failure, tells no one and ends as succeeded";
+    public string Title => "Flow catches a failure, tells no one and may end as succeeded";
 
     public string Fix => "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.";
 
@@ -22,7 +22,7 @@ public sealed class PO037CatchTellsNoOne : IRule
     {
         foreach (var (w, flow) in RuleHelpers.CloudFlows(solution))
         {
-            foreach (var handler in SilentHandlers(flow.Actions))
+            foreach (var handler in SilentHandlers(flow))
             {
                 yield return new Finding(Id, Severity, $"Flow '{w.Name}' has a failure handler '{handler.Name}' that tells no one, so the run may end as succeeded.", w.File, w.Name) { Line = handler.Line };
             }
@@ -36,8 +36,9 @@ public sealed class PO037CatchTellsNoOne : IRule
     /// nor any action inside them is outward or a Terminate with a failed or cancelled status. A Response anywhere in the flow leaves every handler alone: the flow answers a caller,
     /// and the rule doesn't judge what the caller is told.
     /// </summary>
-    private static IEnumerable<FlowAction> SilentHandlers(IReadOnlyList<FlowAction> actions)
+    private static IEnumerable<FlowAction> SilentHandlers(FlowDefinition flow)
     {
+        var actions = flow.Actions;
         var handlers = Enumerable.Range(0, actions.Count).Where(i => actions[i].RunAfter.Any(r => Has(r, "Failed") || Has(r, "TimedOut"))).ToList();
         if (handlers.Count == 0 || actions.Any(a => string.Equals(a.Type, "Response", StringComparison.OrdinalIgnoreCase)))
         {
@@ -61,7 +62,7 @@ public sealed class PO037CatchTellsNoOne : IRule
                 open.Push(i);
             }
 
-            tells[i + 1] = tells[i] + (Tells(actions[i]) ? 1 : 0);
+            tells[i + 1] = tells[i] + (Tells(actions[i], flow) ? 1 : 0);
         }
 
         // runAfter names a sibling, so an edge is keyed on the container, the branch and the name: the same name in another container or branch is another action.
@@ -125,8 +126,8 @@ public sealed class PO037CatchTellsNoOne : IRule
     }
 
     /// <summary>An outward action, except a Notifications connector call (deprecated, its mobile notification no longer delivered: ECO-0027), or a Terminate that ends the run as failed or cancelled.</summary>
-    private static bool Tells(FlowAction a) =>
-        (a.Type is { } t && OutwardTypes.Contains(t) && a.ApiId?.EndsWith("/shared_flowpush", StringComparison.OrdinalIgnoreCase) != true)
+    private static bool Tells(FlowAction a, FlowDefinition flow) =>
+        (a.Type is { } t && OutwardTypes.Contains(t) && !string.Equals(RuleHelpers.ActionConnector(a, flow), "shared_flowpush", StringComparison.OrdinalIgnoreCase))
         || (string.Equals(a.Type, "Terminate", StringComparison.OrdinalIgnoreCase)
             && (string.Equals(a.RunStatus, "Failed", StringComparison.OrdinalIgnoreCase) || string.Equals(a.RunStatus, "Cancelled", StringComparison.OrdinalIgnoreCase)));
 }
