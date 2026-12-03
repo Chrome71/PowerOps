@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -985,7 +986,17 @@ internal static partial class SolutionParser
     {
         var jsonName = Opt(Text(e, "JsonFileName")?.Replace('\\', '/').TrimStart('/'));
         var jsonPath = jsonName is not null && paths.TryGetValue(jsonName, out var actual) ? actual : null;
-        var category = int.TryParse(Text(e, "Category"), out var c) ? c : 0;
+        var categoryText = Opt(Text(e, "Category"));
+        int category;
+        if (categoryText is null)
+        {
+            category = 0;
+        }
+        else if (!int.TryParse(categoryText, NumberStyles.Integer, CultureInfo.InvariantCulture, out category))
+        {
+            throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer Category '{categoryText}'.");
+        }
+
         if (category == 5 && jsonName is not null && jsonPath is null)
         {
             throw new InvalidDataException($"{definedIn}: cloud flow '{(string?)e.Attribute("Name")}' declares {jsonName}, which is missing.");

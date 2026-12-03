@@ -1494,6 +1494,15 @@ public class ImportCallTests
     [InlineData("docker -t -$Y plugin push x")]
     [InlineData("docker --entrypoint=\"$P\" plugin push x")]
     [InlineData("P=pac; A=\"solution delete -sn x\"; $P -$X solution delete")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; sh -c 'sh' x<<<\"$X\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; bash -c 'source /dev/stdin' 2>/dev/null<<<\"$X\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; bash -c 'sh' < /dev/null<<<\"$X\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" {# | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" ${Y/ #/} | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | A=${B:-;} sh")]
+    [InlineData("env --split='eval \"$X\"' solution delete -sn x")]
+    [InlineData("env -S'eval \"$X\"' solution delete -sn x")]
+    [InlineData("bash -O extglob -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1517,7 +1526,7 @@ public class ImportCallTests
             "env -S 'sh -c' --",
         ];
         string[] shells = ["sh", "bash"];
-        string[] payloads = ["-c 'eval \"$X\"'", "-c 'true' <<< \"$X\""];
+        string[] payloads = ["-c 'eval \"$X\"'", "-c 'true' <<< \"$X\"", "-c 'sh' x<<<\"$X\"", "-c 'sh' 2>/dev/null<<<\"$X\""];
         foreach (var w in wrappers)
         {
             if (w.StartsWith("env -S", StringComparison.Ordinal))
@@ -1601,6 +1610,10 @@ public class ImportCallTests
     [InlineData("{ git log | head; }; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
     [InlineData("if true; then git log | head; fi; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
     [InlineData("sh -c 'true' 2>/dev/null \"$FILE\"; git log --grep='plan sign-off'")]
+    [InlineData("sh -c 'true' </dev/null; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("bash -c 'make' < /dev/null; docker plugin push \"$TAG\"")]
+    [InlineData("stdbuf -oL sf data import tree -f \"$F\"")]
+    [InlineData("xargs -n1 docker plugin push < tags.txt")]
     [InlineData("docker --context=\"$CTX\" plugin push x")]
     [InlineData("docker --context \"$CTX\" plugin push \"$TAG\"")]
     [InlineData("timeout 60 docker plugin push \"$TAG\"")]

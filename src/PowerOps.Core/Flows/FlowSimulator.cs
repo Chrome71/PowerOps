@@ -242,9 +242,10 @@ public static class FlowSimulator
                 return false;
             }
 
-            // Matches Expression.Evaluate: leading `@` (except escaped `@@`) or embedded `@{` interpolation is dynamic.
-            return (s.StartsWith('@') && !s.StartsWith("@@", StringComparison.Ordinal))
-                || s.Contains("@{", StringComparison.Ordinal);
+            // Matches Expression.Evaluate: a leading `@@` escapes the first `@`; only unescaped `@` or `@{` after it is dynamic.
+            var start = s.StartsWith("@@", StringComparison.Ordinal) ? 2 : 0;
+            return (start == 0 && s.StartsWith('@'))
+                || s.IndexOf("@{", start, StringComparison.Ordinal) >= 0;
         }
 
         private static JsonNode? NormalizeStaticCase(JsonNode? node) =>
@@ -345,7 +346,17 @@ public static class FlowSimulator
 
         private bool TriggerSkipsRun()
         {
-            if (definition["triggers"] is not JsonObject { Count: > 0 } triggers)
+            if (!definition.TryGetPropertyValue("triggers", out var triggersNode) || triggersNode is null)
+            {
+                return false;
+            }
+
+            if (triggersNode is not JsonObject triggers)
+            {
+                throw new RunStop(FlowRunOutcome.Unsupported, "Flow definition has 'triggers' that is not an object.");
+            }
+
+            if (triggers.Count == 0)
             {
                 return false;
             }
@@ -355,9 +366,15 @@ public static class FlowSimulator
                 throw new RunStop(FlowRunOutcome.Unsupported, "The flow has more than one trigger.");
             }
 
-            if (triggers.Single().Value is not JsonObject trigger)
+            var (triggerName, triggerNode) = triggers.Single();
+            if (triggerNode is not JsonObject trigger)
             {
-                return false;
+                throw new RunStop(FlowRunOutcome.Unsupported, $"Flow trigger '{triggerName}' is not an object.");
+            }
+
+            if (string.IsNullOrWhiteSpace(Str(trigger["type"])))
+            {
+                throw new RunStop(FlowRunOutcome.Unsupported, $"Flow trigger '{triggerName}' has no 'type' string.");
             }
 
             if (trigger.ContainsKey("splitOn"))

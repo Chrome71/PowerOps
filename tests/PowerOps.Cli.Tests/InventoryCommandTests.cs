@@ -158,4 +158,40 @@ public class InventoryCommandTests : IDisposable
         Assert.Equal("", output);
         Assert.StartsWith($"error: {_temp}: Workflows/BadEnv.json:", err, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Nonnumeric_category_exits_3_and_cat5_without_body_reports_not_read()
+    {
+        var badDir = Path.Combine(_temp, "badcat");
+        Directory.CreateDirectory(Path.Combine(badDir, "Other"));
+        Directory.CreateDirectory(Path.Combine(badDir, "Workflows"));
+        File.WriteAllText(Path.Combine(badDir, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>BadCat</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(badDir, "Other", "Customizations.xml"), """
+            <ImportExportXml><Workflows><Workflow WorkflowId="{AA-12}" Name="HttpBadCat"><JsonFileName>/Workflows/Http.json</JsonFileName><Category>bad</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(badDir, "Workflows", "Http.json"), """{"properties":{"definition":{"triggers":{"m":{"type":"Request"}},"actions":{"H":{"type":"Http"}}}}}""");
+
+        var (badCode, badOut, badErr) = Run("inventory", badDir);
+        Assert.Equal(3, badCode);
+        Assert.Equal("", badOut);
+        Assert.Contains("Category", badErr, StringComparison.Ordinal);
+
+        var noBodyDir = Path.Combine(_temp, "nobody");
+        Directory.CreateDirectory(Path.Combine(noBodyDir, "Other"));
+        File.WriteAllText(Path.Combine(noBodyDir, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>NoBody</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(noBodyDir, "Other", "Customizations.xml"), """
+            <ImportExportXml><Workflows><Workflow WorkflowId="{AA-13}" Name="MissingDefFlow"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>
+            """);
+
+        var (nbCode, nbOut, _) = Run("inventory", noBodyDir, "--format", "json");
+        Assert.Equal(0, nbCode);
+        Assert.Contains("MissingDefFlow", nbOut, StringComparison.Ordinal);
+        Assert.Contains("\"notRead\":", nbOut, StringComparison.Ordinal);
+    }
 }

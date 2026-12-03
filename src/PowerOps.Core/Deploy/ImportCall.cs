@@ -373,9 +373,9 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 evalReadsInput = true;
             }
 
-            // A command word the shell builds ($CMD, ${P}c, or after shell prefixes `if`/`while`/`until`/`then`/`do`/`!`/`builtin`/`setsid`/`command`/`{`/wrappers) can be pac or powerops. Bare `[`, `[[` and `{` are shell syntax tokens, not dynamic words.
+            // A command word the shell builds ($CMD, ${P}c, `}` split out of `${...}`, or after shell prefixes `if`/`while`/`until`/`then`/`do`/`!`/`builtin`/`setsid`/`command`/`{`/wrappers) can be pac or powerops. Bare `[`, `[[` and `{` are shell syntax tokens, not dynamic words.
             var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
-            if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')'))
+            if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')' || (shellWords.Length > 1 && shellWords[0].Raw.StartsWith('}') && !shellWords[1].Redirect)))
                 || (progIdx < words.Length && !words[progIdx].Literal && !IsBracketTest(words[progIdx]))
                 || (progUnsure && wrapperStart >= 0 && words.Skip(wrapperStart + 1).Any(w => !w.Literal && !IsBracketTest(w))))
             {
@@ -610,8 +610,49 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private static bool IsAssignment(Word w) => Assignment().IsMatch(w.Raw.Replace("\\\n", ""));
 
-    private static bool IsInputRedirect(Word w) =>
-        w.Redirect && w.Raw.TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9').StartsWith('<');
+    private static bool IsEnvSplitStringOption(string opt)
+    {
+        if (opt.StartsWith("-S", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var eq = opt.IndexOf('=');
+        var name = eq >= 0 ? opt[..eq] : opt;
+        return name.Length >= 3 && "--split-string".StartsWith(name, StringComparison.Ordinal);
+    }
+
+    private static bool HasInputRedirect(Word[] words, int scriptIndex)
+    {
+        for (var k = 0; k < words.Length; k++)
+        {
+            if (k == scriptIndex)
+            {
+                continue;
+            }
+
+            var w = words[k];
+            if (!w.Redirect || !w.Raw.Contains('<'))
+            {
+                continue;
+            }
+
+            var trimmed = w.Raw.TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+            if (trimmed == "</dev/null")
+            {
+                continue;
+            }
+
+            if (trimmed == "<" && k + 1 < words.Length && words[k + 1].Literal && !words[k + 1].Redirect && words[k + 1].Value == "/dev/null")
+            {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
 
     // Advances past leading assignments, shell CommandPrefixes, and non-eval Wrappers (with their options) to the index of the launched command word. Unknown wrapper options set unsure=true so callers fail closed.
     private static int UnwindToProgramIndex(Word[] words, out bool unsure, out int wrapperStart)
@@ -703,7 +744,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     break;
                 }
 
-                if (baseName == "env" && (opt is "-S" or "--split-string" || opt.StartsWith("--split-string=", StringComparison.Ordinal)))
+                if (baseName == "env" && IsEnvSplitStringOption(opt))
                 {
                     unsure = true;
                     return i;
@@ -755,6 +796,25 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 };
                 if (!knownBool)
                 {
+                    var attachedValue = opt.Length > 2 && opt[0] == '-' && opt[1] != '-' && (baseName switch
+                    {
+                        "env" => opt[1] is 'u' or 'C' or 'a',
+                        "sudo" => opt[1] is 'C' or 'D' or 'g' or 'h' or 'p' or 'R' or 'r' or 'T' or 't' or 'U' or 'u',
+                        "doas" => opt[1] is 'a' or 'C' or 'u',
+                        "xargs" => opt[1] is 'a' or 'd' or 'E' or 'I' or 'L' or 'l' or 'n' or 'P' or 's',
+                        "nice" => opt[1] == 'n',
+                        "timeout" => opt[1] is 'k' or 's',
+                        "time" => opt[1] is 'f' or 'o',
+                        "stdbuf" => opt[1] is 'i' or 'o' or 'e',
+                        "exec" => opt[1] == 'a',
+                        _ => false,
+                    });
+                    if (attachedValue)
+                    {
+                        i++;
+                        continue;
+                    }
+
                     unsure = true;
                     return i;
                 }
@@ -792,7 +852,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
 
             if (BaseName(segment.Words[wrapperStart].Raw) == "env"
-                && segment.Words.Skip(wrapperStart + 1).Any(w => w.Value is "-S" or "--split-string" || w.Value.StartsWith("--split-string=", StringComparison.Ordinal)))
+                && segment.Words.Skip(wrapperStart + 1).Any(w => IsEnvSplitStringOption(w.Value)))
             {
                 evalIndex = wrapperStart;
                 return true;
@@ -830,7 +890,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     break;
                 }
 
-                if (opt is "-o" or "+o" or "--rcfile" or "--init-file")
+                if (opt is "-o" or "+o" or "-O" or "+O" or "--rcfile" or "--init-file")
                 {
                     if (j < words.Length)
                     {
@@ -857,7 +917,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     || !words[j].Literal
                     || words[j].Value.Contains('$')
                     || words[j].Value.Contains('`')
-                    || words.Where((_, idx) => idx != j).Any(IsInputRedirect);
+                    || HasInputRedirect(words, j);
             }
 
             return words.Skip(evalIndex + 1).Any(w => !w.Literal);
@@ -945,7 +1005,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     }
 
                     break;
-                case '#' when i == 0 || command[i - 1] is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(' or '{':
+                case '#' when i == 0 || command[i - 1] is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(':
                     var nl = command.IndexOf('\n', i + 1);
                     i = nl >= 0 && nl < end ? nl - 1 : end;
                     break;
@@ -1055,6 +1115,54 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     atCommandPos = true;
                     break;
                 default:
+                    if (c is '$' && i + 1 < end && command[i + 1] == '{')
+                    {
+                        MarkRhsToken();
+                        atCommandPos = false;
+                        var braceDepth = 1;
+                        for (i += 2; i < end && braceDepth > 0; i++)
+                        {
+                            var ch = command[i];
+                            if (ch == '\\' && i + 1 < end)
+                            {
+                                i++;
+                            }
+                            else if (ch == '\'')
+                            {
+                                var q = command.IndexOf('\'', i + 1);
+                                i = q >= 0 && q < end ? q : end;
+                            }
+                            else if (ch == '"')
+                            {
+                                for (i++; i < end; i++)
+                                {
+                                    if (command[i] == '\\' && i + 1 < end)
+                                    {
+                                        i++;
+                                    }
+                                    else if (command[i] == '"')
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            else if (ch == '{')
+                            {
+                                braceDepth++;
+                            }
+                            else if (ch == '}')
+                            {
+                                braceDepth--;
+                                if (braceDepth == 0)
+                                {
+                                    break;
+                                }
+                            }
+                        }
+
+                        break;
+                    }
+
                     if (c is '$' && i + 1 < end && command[i + 1] == '(')
                     {
                         MarkRhsToken();

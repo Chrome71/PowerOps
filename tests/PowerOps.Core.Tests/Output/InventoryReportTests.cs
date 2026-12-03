@@ -1198,4 +1198,15 @@ public class InventoryReportTests
         var ex = Assert.Throws<InvalidDataException>(() => One(B.Empty() with { Workflows = [bad] }));
         Assert.StartsWith("demo: Workflows/BadEnv.json:", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Category_5_workflow_without_client_data_adds_not_read_note()
+    {
+        var missingBody = new Workflow(G1, "NoBodyFlow", 5, 1, "Other/Customizations.xml", null);
+
+        var report = One(B.Empty() with { Workflows = [missingBody] });
+
+        Assert.Empty(report.LicenceDrivers);
+        Assert.Contains(report.NotRead, n => n.Contains("NoBodyFlow", StringComparison.Ordinal));
+    }
 }

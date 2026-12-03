@@ -478,4 +478,26 @@ public class DlpCommandTests : IDisposable
         Assert.Contains(Redaction.Placeholder, stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("https://secret.example", stderr, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Nonnumeric_workflow_category_exits_3_in_dlp()
+    {
+        var zipPath = Path.Combine(_temp, $"bad-cat-{Guid.NewGuid():N}.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            static void Add(System.IO.Compression.ZipArchive z, string name, string text)
+            {
+                using var w = new StreamWriter(z.CreateEntry(name).Open());
+                w.Write(text);
+            }
+
+            Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>BadCat</UniqueName><LocalizedNames><LocalizedName description=\"BadCat\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents/><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            Add(archive, "customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"HttpBadCat\"><JsonFileName>/Workflows/Http.json</JsonFileName><Category>not-a-number</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            Add(archive, "Workflows/Http.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Request"}},"actions":{"Call":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}""");
+        }
+
+        var (code, _, stderr) = Run("dlp", zipPath, "--policies", PermittedSnapshot, "--format", "json");
+        Assert.Equal(3, code);
+        Assert.Contains("Category", stderr, StringComparison.Ordinal);
+    }
 }

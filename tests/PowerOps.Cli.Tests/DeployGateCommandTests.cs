@@ -1066,6 +1066,16 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("echo \"$P\" | (true; sh); git commit -m \"plan sign-off\"", 2)]
     [InlineData("git --no-pager -c\"alias.z=!$PO\" z \"plan sign-off\"", 2)]
     [InlineData("docker -t -$Y plugin push x", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; sh -c 'sh' x<<<\"$X\"", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; bash -c 'source /dev/stdin' 2>/dev/null<<<\"$X\"", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" {# | sh", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" ${Y/ #/} | sh", 2)]
+    [InlineData("env --split='eval \"$X\"' solution delete -sn x", 2)]
+    [InlineData("bash -O extglob -c 'eval \"$X\"'; git commit -m \"plan sign-off\"", 2)]
+    [InlineData("sh -c 'true' </dev/null; git log --grep='plan sign-off' -- \"$FILE\"", 0)]
+    [InlineData("bash -c 'make' < /dev/null; docker plugin push \"$TAG\"", 0)]
+    [InlineData("stdbuf -oL sf data import tree -f \"$F\"", 0)]
+    [InlineData("xargs -n1 docker plugin push < tags.txt", 0)]
     public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
     {
         var test = SeedTarget();

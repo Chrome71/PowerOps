@@ -1655,4 +1655,33 @@ public class FlowSimulatorTests
             Assert.Equal("Succeeded", St(run, "Def"));
         }
     }
+
+    [Theory]
+    [InlineData("""{"T":{}}""")]
+    [InlineData("""{"T":{"type":null}}""")]
+    [InlineData("""{"T":{"type":"  "}}""")]
+    public void Trigger_without_valid_type_string_is_unsupported(string triggersJson)
+    {
+        var run = Run("""{"A":{"type":"Compose","inputs":1,"runAfter":{}}}""", triggers: triggersJson);
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("type", run.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Switch_case_with_escaped_at_brace_literal_matches_unescaped_expression()
+    {
+        var run = Run("""
+            {"S":{"type":"Switch","expression":"@@{literal}","cases":{"Esc":{"case":"@@{literal}","actions":{"Ok":{"type":"Compose","inputs":1}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":2}}},"runAfter":{}}}
+            """);
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Succeeded", St(run, "Ok"));
+        Assert.Equal("Skipped", St(run, "Def"));
+
+        var dyn = Run("""
+            {"S":{"type":"Switch","expression":"x","cases":{"Dyn":{"case":"@@{literal}@{1}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}
+            """);
+        Assert.Equal(FlowRunOutcome.Unsupported, dyn.Outcome);
+    }
 }

@@ -121,6 +121,11 @@ public static partial class InventoryReport
             notRead.Add(YamlNotRead);
         }
 
+        foreach (var w in s.Workflows.Where(w => w.Category == 5 && w.ClientData is null))
+        {
+            notRead.Add($"cloud flow '{N(string.IsNullOrEmpty(w.Name) ? w.File : w.Name)}': its definition is not present, so its connectors and drivers are not reported");
+        }
+
         var apps = new List<CanvasAppMeta>();
         foreach (var app in s.CanvasApps)
         {

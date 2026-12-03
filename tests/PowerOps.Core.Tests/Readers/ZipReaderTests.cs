@@ -276,4 +276,30 @@ public class ZipReaderTests
         Assert.Equal([zip], SolutionDiscovery.Find(t.Path));
         Assert.Equal("Demo", SolutionLoader.Load(zip).UniqueName);
     }
+
+    [Fact]
+    public void Nonnumeric_workflow_category_is_refused_with_source_member_and_field()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="BadCat"><Category>invalid</Category><JsonFileName>/Workflows/Bad.json</JsonFileName></Workflow></Workflows>""")),
+            ("Workflows/Bad.json", "{}"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("customizations.xml", e.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Category", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Category_zero_workflow_continues_to_load_normally()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="ClassicProcess"><Category>0</Category></Workflow></Workflows>""")));
+
+        var wf = Assert.Single(ZipReader.Read(zip).Workflows);
+        Assert.Equal(0, wf.Category);
+    }
 }
