@@ -226,8 +226,32 @@ public static class ExpressionFunctions
         : node is JsonValue f && f.GetValueKind() == JsonValueKind.False ? 0
         : double.Parse(node.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
 
-    private static int CompareNumbers(JsonNode x, JsonNode y) =>
-        TryLong(x, out var lx) && TryLong(y, out var ly) ? lx.CompareTo(ly) : Double(x).CompareTo(Double(y));
+    private static int CompareNumbers(JsonNode x, JsonNode y)
+    {
+        if (TryLong(x, out var lx) && TryLong(y, out var ly))
+        {
+            return lx.CompareTo(ly);
+        }
+
+        if (TryParseExactDecimal(x.ToJsonString(), out var sx, out var dx, out var px)
+            && TryParseExactDecimal(y.ToJsonString(), out var sy, out var dy, out var py))
+        {
+            if (sx != sy)
+            {
+                return sx.CompareTo(sy);
+            }
+
+            if (sx == 0)
+            {
+                return 0;
+            }
+
+            var mag = px != py ? px.CompareTo(py) : string.CompareOrdinal(dx, dy);
+            return sx > 0 ? mag : -mag;
+        }
+
+        throw new UnsupportedException("Comparing numbers with exponents exceeding 10,000 significant digits is not supported.");
+    }
 
     /// <summary>The capture run (M06, M07, M08): null equals only null, a boolean only a boolean, numbers by value; strings are compared ordinally (not on Learn, plan "Not on Learn").</summary>
     private static bool Equal(JsonNode? x, JsonNode? y)
@@ -252,7 +276,12 @@ public static class ExpressionFunctions
             return x.GetValueKind() == y.GetValueKind();
         }
 
-        return (x is JsonObject && y is JsonObject || x is JsonArray && y is JsonArray) && JsonNode.DeepEquals(x, y);
+        if (x is JsonObject xo && y is JsonObject yo)
+        {
+            return xo.Count == yo.Count && xo.All(kv => yo.TryGetPropertyValue(kv.Key, out var yv) && Equal(kv.Value, yv));
+        }
+
+        return x is JsonArray xa && y is JsonArray ya && xa.Count == ya.Count && xa.Zip(ya, Equal).All(eq => eq);
     }
 
     private static int Compare(string function, JsonNode?[] args)
@@ -509,6 +538,47 @@ public static class ExpressionFunctions
             return raw == "-0" ? "0" : raw;
         }
 
+        if (!TryParseExactDecimal(raw, out var numericSign, out var digits, out var decimalPointPos))
+        {
+            return raw;
+        }
+
+        if (numericSign == 0)
+        {
+            return "0.0";
+        }
+
+        var sign = numericSign < 0 ? "-" : "";
+        var exp10 = decimalPointPos - digits.Length;
+
+        if (decimalPointPos >= 1 && decimalPointPos <= 20)
+        {
+            if (exp10 >= 0)
+            {
+                return $"{sign}{digits}{new string('0', (int)exp10)}.0";
+            }
+
+            var split = (int)decimalPointPos;
+            return $"{sign}{digits[..split]}.{digits[split..]}";
+        }
+
+        if (decimalPointPos <= 0 && decimalPointPos >= -19)
+        {
+            return $"{sign}0.{new string('0', (int)(-decimalPointPos))}{digits}";
+        }
+
+        var sciExp = decimalPointPos - 1;
+        var mantissa = digits.Length == 1 ? $"{digits}.0" : $"{digits[0]}.{digits[1..]}";
+        var sciSign = sciExp >= 0 ? "+" : "";
+        return $"{sign}{mantissa}e{sciSign}{sciExp.ToString(CultureInfo.InvariantCulture)}";
+    }
+
+    private static bool TryParseExactDecimal(string raw, out int sign, out string digits, out BigInteger msdPos)
+    {
+        sign = 0;
+        digits = "0";
+        msdPos = BigInteger.Zero;
+
         var span = raw.AsSpan();
         var pos = 0;
         var negative = false;
@@ -540,10 +610,20 @@ public static class ExpressionFunctions
                 fracLen++;
             }
 
+            if (!char.IsAsciiDigit(mantissaSpan[i]))
+            {
+                return false;
+            }
+
             digitsBuf.Append(mantissaSpan[i]);
         }
 
         var full = digitsBuf.ToString();
+        if (full.Length == 0)
+        {
+            return false;
+        }
+
         var firstNonZero = 0;
         while (firstNonZero < full.Length && full[firstNonZero] == '0')
         {
@@ -552,13 +632,52 @@ public static class ExpressionFunctions
 
         if (firstNonZero == full.Length)
         {
-            return "0.0";
+            return true;
         }
 
         var exp10 = BigInteger.Zero;
-        if (eIdx >= 0 && (expSpan.Length > 10_000 || !BigInteger.TryParse(expSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exp10)))
+        if (eIdx >= 0)
         {
-            return raw;
+            var expNeg = false;
+            var ePos = 0;
+            if (ePos < expSpan.Length && expSpan[ePos] == '-')
+            {
+                expNeg = true;
+                ePos++;
+            }
+            else if (ePos < expSpan.Length && expSpan[ePos] == '+')
+            {
+                ePos++;
+            }
+
+            var expDigits = expSpan[ePos..];
+            if (expDigits.IsEmpty)
+            {
+                return false;
+            }
+
+            foreach (var ch in expDigits)
+            {
+                if (!char.IsAsciiDigit(ch))
+                {
+                    return false;
+                }
+            }
+
+            var trimmedExp = expDigits.TrimStart('0');
+            if (trimmedExp.Length > 10_000)
+            {
+                return false;
+            }
+
+            if (!trimmedExp.IsEmpty)
+            {
+                exp10 = BigInteger.Parse(trimmedExp, CultureInfo.InvariantCulture);
+                if (expNeg)
+                {
+                    exp10 = -exp10;
+                }
+            }
         }
 
         exp10 -= fracLen;
@@ -569,30 +688,10 @@ public static class ExpressionFunctions
         }
 
         exp10 += full.Length - 1 - lastNonZero;
-        var digits = full[firstNonZero..(lastNonZero + 1)];
-        var sign = negative ? "-" : "";
-        var decimalPointPos = digits.Length + exp10;
-
-        if (decimalPointPos >= 1 && decimalPointPos <= 20)
-        {
-            if (exp10 >= 0)
-            {
-                return $"{sign}{digits}{new string('0', (int)exp10)}.0";
-            }
-
-            var split = (int)decimalPointPos;
-            return $"{sign}{digits[..split]}.{digits[split..]}";
-        }
-
-        if (decimalPointPos <= 0 && decimalPointPos >= -19)
-        {
-            return $"{sign}0.{new string('0', (int)(-decimalPointPos))}{digits}";
-        }
-
-        var sciExp = decimalPointPos - 1;
-        var mantissa = digits.Length == 1 ? $"{digits}.0" : $"{digits[0]}.{digits[1..]}";
-        var sciSign = sciExp >= 0 ? "+" : "";
-        return $"{sign}{mantissa}e{sciSign}{sciExp.ToString(CultureInfo.InvariantCulture)}";
+        digits = full[firstNonZero..(lastNonZero + 1)];
+        sign = negative ? -1 : 1;
+        msdPos = digits.Length + exp10;
+        return true;
     }
 
     // Learn: integers give an integer (div: 11 / 5 is 2), and div with a float gives a float; the rest is left open

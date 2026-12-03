@@ -6,8 +6,8 @@
   "type": "object",
   "required": ["schemaVersion", "canonicalizerVersion", "old", "new", "changes", "notCompared", "summary", "complete", "unread", "uncompared"],
   "properties": {
-    "schemaVersion": { "const": 7, "description": "Version of this output format." },
-    "canonicalizerVersion": { "type": "integer", "const": 4, "description": "Version of the canonicalizer used to compute beforeDigest and afterDigest values." },
+    "schemaVersion": { "const": 8, "description": "Version of this output format." },
+    "canonicalizerVersion": { "type": "integer", "const": 5, "description": "Version of the canonicalizer used to compute beforeDigest and afterDigest values." },
     "old": { "$ref": "#/$defs/solution" },
     "new": { "$ref": "#/$defs/solution" },
     "changes": {
@@ -36,12 +36,12 @@
           "beforeDigest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
-            "description": "64-hex SHA-256 of the old canonical or raw-text artifact on removed and changed items when mode is canonical-structured or raw-text; omitted when semantic."
+            "description": "64-hex SHA-256 of the old canonical or raw-text artifact on removed and changed items when mode is canonical-structured or raw-text; omitted when semantic. For workflow, digests hash (StateCode, ModernFlowType, ClientData) and intentionally exclude display Name and Category (just as canvasApp digests exclude AppVersion)."
           },
           "afterDigest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
-            "description": "64-hex SHA-256 of the new canonical or raw-text artifact on added and changed items when mode is canonical-structured or raw-text; omitted when semantic."
+            "description": "64-hex SHA-256 of the new canonical or raw-text artifact on added and changed items when mode is canonical-structured or raw-text; omitted when semantic. For workflow, digests hash (StateCode, ModernFlowType, ClientData) and intentionally exclude display Name and Category (just as canvasApp digests exclude AppVersion)."
           }
         }
       }

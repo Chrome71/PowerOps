@@ -117,9 +117,10 @@ internal static partial class SolutionParser
         {
             comparedPaths.Add(p);
             var wf = ReadWorkflow(files, paths, LoadXml(files, p), p);
-            if (wf.Id.Length > 0 && !seenWorkflowIds.Add(wf.Id))
+            var wfKey = wf.Id.Length > 0 ? wf.Id : wf.Name;
+            if (!seenWorkflowIds.Add(wfKey))
             {
-                throw new InvalidDataException($"{p}: duplicate WorkflowId '{wf.Id}'.");
+                throw new InvalidDataException($"{p}: duplicate WorkflowId '{wfKey}'.");
             }
 
             if (paths.TryGetValue(wf.File, out var actualJson))
@@ -133,9 +134,10 @@ internal static partial class SolutionParser
         foreach (var w in customizations?.Element("Workflows")?.Elements("Workflow") ?? [])
         {
             var wf = ReadWorkflow(files, paths, w, customizationsPath!);
-            if (wf.Id.Length > 0 && !seenWorkflowIds.Add(wf.Id))
+            var wfKey = wf.Id.Length > 0 ? wf.Id : wf.Name;
+            if (!seenWorkflowIds.Add(wfKey))
             {
-                throw new InvalidDataException($"{customizationsPath}: duplicate WorkflowId '{wf.Id}'.");
+                throw new InvalidDataException($"{customizationsPath}: duplicate WorkflowId '{wfKey}'.");
             }
 
             if (paths.TryGetValue(wf.File, out var actualJson))
@@ -224,10 +226,16 @@ internal static partial class SolutionParser
         }
 
         var environmentVariables = new List<EnvironmentVariable>();
+        var seenEnvVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in paths.Values.Where(p => EnvVarDefinitionPath().IsMatch(p)))
         {
             comparedPaths.Add(p);
             var env = ReadEnvironmentVariable(files, paths, p);
+            if (!seenEnvVars.Add(env.SchemaName))
+            {
+                throw new InvalidDataException($"{p}: duplicate environmentvariabledefinition '{env.SchemaName}'.");
+            }
+
             if (env.ValuesFile is not null)
             {
                 comparedPaths.Add(env.ValuesFile);
@@ -293,7 +301,7 @@ internal static partial class SolutionParser
         foreach (var e in customizations?.Element("connectionreferences")?.Elements("connectionreference") ?? [])
         {
             var cr = ReadConnectionReference(e, customizationsPath!);
-            if (cr.LogicalName.Length > 0 && !seenConnRefs.Add(cr.LogicalName))
+            if (!seenConnRefs.Add(cr.LogicalName))
             {
                 throw new InvalidDataException($"{cr.File}: duplicate connectionreference '{cr.LogicalName}'.");
             }
@@ -804,13 +812,16 @@ internal static partial class SolutionParser
 
     private static CanvasAppMeta? ReadCanvasApp(XElement app, string file)
     {
-        if (Text(app, "Name") is not { } name)
+        if (ScalarText(app, "Name", file, "CanvasApp") is not { } name)
         {
             return null;
         }
 
-        var (tables, connectors, otherTypes) = ReadDependencies(Text(app, "CdsDependencies"));
-        return new CanvasAppMeta(name, int.TryParse(Text(app, "CanvasAppType"), out var type) ? type : null, ReadConnections(Text(app, "ConnectionReferences")), file, tables, connectors, otherTypes);
+        var canvasType = ScalarText(app, "CanvasAppType", file, "CanvasApp");
+        var connRefs = ScalarText(app, "ConnectionReferences", file, "CanvasApp");
+        var cdsDeps = ScalarText(app, "CdsDependencies", file, "CanvasApp");
+        var (tables, connectors, otherTypes) = ReadDependencies(cdsDeps);
+        return new CanvasAppMeta(name, int.TryParse(canvasType, out var type) ? type : null, ReadConnections(connRefs), file, tables, connectors, otherTypes);
     }
 
     // All three lists are null when the text is not in the observed shape (M47 plan, Data row 2): a check that sees part of an app says nothing. Nothing is refused, as for ReadConnections.
@@ -844,7 +855,7 @@ internal static partial class SolutionParser
     // Type 1 is a table, 372 a connector and 29 a workflow, which is skipped; any other type is listed in otherTypes and its entry not read further.
     private static bool ReadCdsDependencies(string text, List<string> tables, List<string> connectors, List<int> otherTypes)
     {
-        using var doc = JsonDocument.Parse(text);
+        using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { AllowDuplicateProperties = false });
         if (doc.RootElement.ValueKind != JsonValueKind.Object
             || !doc.RootElement.TryGetProperty("cdsdependencies", out var entries)
             || entries.ValueKind != JsonValueKind.Array)
@@ -893,17 +904,23 @@ internal static partial class SolutionParser
 
         try
         {
-            using var doc = JsonDocument.Parse(text);
+            using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { AllowDuplicateProperties = false });
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return null;
             }
 
+            var exactKeys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in doc.RootElement.EnumerateObject())
             {
                 var key = entry.Name.Trim();
                 if (key.Length > 0)
                 {
+                    if (!exactKeys.Add(key))
+                    {
+                        return null;
+                    }
+
                     var id = entry.Value.ValueKind == JsonValueKind.Object && entry.Value.TryGetProperty("id", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
                     connections.TryAdd(key, id);
                 }
@@ -1025,7 +1042,7 @@ internal static partial class SolutionParser
 
     internal static ConnectionReference ReadConnectionReference(XElement e, string file)
     {
-        var logicalName = (string?)e.Attribute("connectionreferencelogicalname") ?? "";
+        var logicalName = ((string?)e.Attribute("connectionreferencelogicalname") ?? "").Trim();
         return new(logicalName, ScalarText(e, "connectorid", file, $"connectionreference '{logicalName}'"), file);
     }
 
@@ -1135,7 +1152,7 @@ internal static partial class SolutionParser
     {
         try
         {
-            using var doc = JsonDocument.Parse(json);
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
             if (doc.RootElement.ValueKind == JsonValueKind.Object
                 && doc.RootElement.TryGetProperty("environmentvariablevalues", out var values)
                 && values.ValueKind == JsonValueKind.Object
@@ -1143,7 +1160,19 @@ internal static partial class SolutionParser
             {
                 if (value.ValueKind == JsonValueKind.Array)
                 {
-                    value = value.EnumerateArray().FirstOrDefault();
+                    using var items = value.EnumerateArray();
+                    if (!items.MoveNext())
+                    {
+                        return null;
+                    }
+
+                    var first = items.Current;
+                    if (items.MoveNext())
+                    {
+                        throw new InvalidDataException($"{path}: environmentvariablevalue array has multiple entries.");
+                    }
+
+                    value = first;
                 }
 
                 if (value.ValueKind == JsonValueKind.Object

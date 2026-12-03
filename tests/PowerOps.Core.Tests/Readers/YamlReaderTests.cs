@@ -804,4 +804,72 @@ public class YamlReaderTests
         var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(solPath));
         Assert.StartsWith(solPath, ex.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("- path: /publishers/demopub\n")]
+    [InlineData("- /publishers/demopub\n")]
+    [InlineData("- '@path': \"\"\n")]
+    public void Component_row_missing_path_attribute_throws_InvalidDataException(string compRows)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", $"SolutionComponents:\n  Component:\n  {compRows}")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("solutioncomponents.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("missing required '@path' attribute", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_empty_yaml_connection_references_throw_InvalidDataException()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /connectionreferences/cr_a\n  - '@path': /connectionreferences/cr_b\n")
+            .Write("connectionreferences/cr_a/connectionreference.yml", "connectionreference:\n  '@connectionreferencelogicalname': \"\"\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_teams\n")
+            .Write("connectionreferences/cr_b/connectionreference.yml", "connectionreference:\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_sharepointonline\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("duplicate connectionreference ''", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_yaml_environment_variable_schemaname_throws_InvalidDataException()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /environmentvariabledefinitions/ev_a\n  - '@path': /environmentvariabledefinitions/ev_b\n")
+            .Write("environmentvariabledefinitions/ev_a/environmentvariabledefinition.yml", "environmentvariabledefinition:\n  '@schemaname': demo_same\n  type: 100000000\n")
+            .Write("environmentvariabledefinitions/ev_b/environmentvariabledefinition.yml", "environmentvariabledefinition:\n  '@schemaname': DEMO_SAME\n  type: 100000000\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("duplicate environmentvariabledefinition", ex.Message, StringComparison.Ordinal);
+    }
 }

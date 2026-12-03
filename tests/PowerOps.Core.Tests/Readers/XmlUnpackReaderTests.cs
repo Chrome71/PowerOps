@@ -498,4 +498,18 @@ public class XmlUnpackReaderTests
         Assert.Equal("environmentvariabledefinitions/cat_DependentEnvironmentUrl/environmentvariablevalues.json", v.ValuesFile);
         Assert.Equal("cat", s.Publisher.Prefix);
     }
+
+    [Theory]
+    [InlineData("""{"environmentvariablevalues":{"environmentvariablevalue":{"value":"x","value":""}}}""")]
+    [InlineData("""{"environmentvariablevalues":{"environmentvariablevalue":[{"value":"x"},{"value":""}]}}""")]
+    public void Ambiguous_environment_values_json_throws_InvalidDataException(string json)
+    {
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("environmentvariabledefinitions/demo_A/environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"demo_A\" />")
+            .Write("environmentvariabledefinitions/demo_A/environmentvariablevalues.json", json);
+
+        var ex = Assert.Throws<InvalidDataException>(() => Read(t));
+        Assert.StartsWith("environmentvariabledefinitions/demo_A/environmentvariablevalues.json: ", ex.Message, StringComparison.Ordinal);
+    }
 }

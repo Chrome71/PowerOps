@@ -718,7 +718,7 @@ public static partial class SolutionDiff
                 break;
             case JsonObject obj:
                 writer.WriteStartObject();
-                foreach (var prop in obj.OrderBy(p => p.Key, StringComparer.Ordinal))
+                foreach (var prop in Flows.Expression.CanonicalProperties(obj))
                 {
                     writer.WritePropertyName(prop.Key);
                     WriteCanonicalJson(writer, prop.Value);
@@ -1138,7 +1138,9 @@ public static partial class SolutionDiff
         return (left, right) switch
         {
             (JsonObject lo, JsonObject ro) => lo.Count == ro.Count
-                && lo.All(kv => ro.TryGetPropertyValue(kv.Key, out var rv) && JsonNodesEqual(kv.Value, rv)),
+                && Flows.Expression.CanonicalProperties(lo)
+                    .Zip(Flows.Expression.CanonicalProperties(ro), (l, r) => string.Equals(l.Key, r.Key, StringComparison.Ordinal) && JsonNodesEqual(l.Value, r.Value))
+                    .All(eq => eq),
             (JsonArray la, JsonArray ra) => la.Count == ra.Count
                 && la.Zip(ra, JsonNodesEqual).All(eq => eq),
             (JsonValue lv, JsonValue rv) => lv.GetValueKind() == JsonValueKind.Number && rv.GetValueKind() == JsonValueKind.Number

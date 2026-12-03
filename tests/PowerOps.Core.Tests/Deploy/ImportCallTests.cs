@@ -1560,6 +1560,10 @@ public class ImportCallTests
     [InlineData("for ENV in /dev/stdin; do X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'; done")]
     [InlineData("export 'EN''V'=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'")]
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'; git log \"${ENV:=/dev/stdin}\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }; trap 'export BASH_ENV=/dev/stdin' DEBUG")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; if true; then function f { export BASH_ENV=/dev/stdin; }; f; fi; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; A=BA; B=SH_ENV; export \"$A$B=/dev/stdin\"; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; eval 'eval \"$X\"'")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1717,6 +1721,9 @@ public class ImportCallTests
     [InlineData("git log --grep='ENV' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
     [InlineData("git log --grep='ENV=' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
     [InlineData("git log --grep='export ENV' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep=\"${ENV}\" | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep=\"ENV=$VERSION\" | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep=\"TAG=$VERSION\" | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
     [InlineData("git log --grep='ENVIRONMENT' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
     [InlineData("git log | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- docs/ENV")]
     [InlineData("V=\"$(bash --version)\"; git commit -m \"docs: plan sign-off\"")]

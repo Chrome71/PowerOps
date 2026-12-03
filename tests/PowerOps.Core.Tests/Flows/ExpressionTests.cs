@@ -557,6 +557,10 @@ public class ExpressionTests
     [InlineData("equals('abc', 'abc')", "true")]
     [InlineData("equals('abc', 'ABC')", "false")] // not on Learn; plan "Not on Learn" (ordinal)
     [InlineData("equals(1, 1.0)", "true")] // numbers by value
+    [InlineData("equals(9223372036854775808, 9223372036854775809)", "false")]
+    [InlineData("equals(1.00000000000000000001, 1.0)", "false")]
+    [InlineData("equals(json('1e999'), json('1e1000'))", "false")]
+    [InlineData("equals(createArray(1.00000000000000000001), json('[1.0]'))", "false")]
     [InlineData("equals(1, 2)", "false")]
     [InlineData("equals(false, 0)", "false")]
     [InlineData("equals(true, 'true')", "false")]
@@ -584,6 +588,9 @@ public class ExpressionTests
     [InlineData("greater('b', 'a')", "true")]
     [InlineData("greater('B', 'a')", "false")] // not on Learn; plan "Not on Learn" (ordinal: 'B' < 'a')
     [InlineData("greater(1.5, 1)", "true")]
+    [InlineData("greater(9223372036854775809, 9223372036854775808)", "true")]
+    [InlineData("greater(1.00000000000000000001, 1.0)", "true")]
+    [InlineData("greater(json('1e1000'), json('1e999'))", "true")]
     [InlineData("greater(5, 5)", "false")]
     public void Greater(string expression, string expectedJson) => AssertEval(expression, expectedJson);
 
@@ -734,6 +741,10 @@ public class ExpressionTests
     [InlineData("string(json('{\"a\":\"O\\u0027Brien \\u003Cb\\u003E\\u0026\\u002B\"}'))", "\"{\\\"a\\\":\\\"O'Brien <b>&+\\\"}\"")]
     [InlineData("string(json('0e99999999999999999999'))", "\"0.0\"")]
     [InlineData("string(json('1.0e99999999999999999999'))", "\"1.0e+99999999999999999999\"")]
+    [InlineData("string(json('{\"a\":\"😀\",\"b\":\"\\u00a0\"}'))", "\"{\\\"a\\\":\\\"😀\\\",\\\"b\\\":\\\"\\u00a0\\\"}\"")]
+    [InlineData("contains(string(json('{\"a\":\"😀\"}')), '😀')", "true")]
+    [InlineData("string(json('{\"ab\":1,\"AB\":2}'))", "\"{\\\"ab\\\":1,\\\"AB\\\":2}\"")]
+    [InlineData("string(json('{\"AB\":2,\"ab\":1}'))", "\"{\\\"AB\\\":2,\\\"ab\\\":1}\"")]
     [InlineData("string(1.5)", "\"1.5\"")]
     [InlineData("string(true)", "\"True\"")] // not on Learn; plan "Not on Learn"
     [InlineData("string(false)", "\"False\"")]
@@ -741,6 +752,10 @@ public class ExpressionTests
     [InlineData("string('abc')", "\"abc\"")]
     [InlineData("string(createArray(1, 'a'))", "\"[1,\\\"a\\\"]\"")]
     public void String(string expression, string expectedJson) => AssertEval(expression, expectedJson);
+
+    [Fact]
+    public void Padded_zero_exponent_normalizes_losslessly() =>
+        AssertEval($"string(json('1e{new string('0', 10_001)}'))", "\"1.0\"");
 
     [Fact]
     public void String_of_an_object_is_compact_json()

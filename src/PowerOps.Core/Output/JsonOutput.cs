@@ -5,8 +5,8 @@ public static class JsonOutput
 {
     public const int SchemaVersion = 1;
 
-    /// <summary><c>diff</c> is at 7: canonicalizer 4 (canonical lossless float representation in workflow digests); 6 added canonicalizer 3 (<c>ModernFlowType</c> digests); 5 added canonicalizer 2 and <c>componentFamily</c>; 4 gained structural components, canonicalizer version, <c>complete</c>, closed-enum <c>unread</c>/<c>uncompared</c>, <c>mode</c>, and digests.</summary>
-    public const int DiffSchemaVersion = 7;
+    /// <summary><c>diff</c> is at 8: canonicalizer 5 (case-colliding JSON key order, all-zero mantissa and leading-zero exponent normalization; workflow digests cover StateCode, ModernFlowType and ClientData); 7 added canonicalizer 4; 6 added canonicalizer 3; 5 added canonicalizer 2 and <c>componentFamily</c>; 4 gained structural components, canonicalizer version, <c>complete</c>, closed-enum <c>unread</c>/<c>uncompared</c>, <c>mode</c>, and digests.</summary>
+    public const int DiffSchemaVersion = 8;
 
     /// <summary><c>deploy plan</c> is at 3: its <c>kind</c> enum gained <c>agent</c> (M73, 2) and <c>stays</c> (M106, 3), and <c>deploy apply</c> reads only plan files of this version.</summary>
     public const int DeployPlanSchemaVersion = 3;

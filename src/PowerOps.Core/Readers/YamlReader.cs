@@ -67,7 +67,7 @@ public static partial class YamlReader
 
         var componentsFile = Find(root, dir + "/solutioncomponents.yml")
             ?? throw new InvalidDataException($"{solutionYml}: {dir}/solutioncomponents.yml not found.");
-        var entries = ReadEntries(Required(root, componentsFile, "SolutionComponents"));
+        var entries = ReadEntries(Required(root, componentsFile, "SolutionComponents"), componentsFile);
         var solutionFiles = root.Paths.Values.Where(p => Under(entries, p)).Order(StringComparer.Ordinal).ToList();
         var ownFiles = solutionFiles.ToDictionary(p => p, StringComparer.OrdinalIgnoreCase);
         if (skippedLinks is not null)
@@ -89,7 +89,7 @@ public static partial class YamlReader
         {
             comparedPaths.Add(p);
             var cr = SolutionParser.ReadConnectionReference(Required(root, p, "connectionreference"), p);
-            if (cr.LogicalName.Length > 0 && !seenConnRefs.Add(cr.LogicalName))
+            if (!seenConnRefs.Add(cr.LogicalName))
             {
                 throw new InvalidDataException($"{p}: duplicate connectionreference '{cr.LogicalName}'.");
             }
@@ -98,10 +98,16 @@ public static partial class YamlReader
         }
 
         var environmentVariables = new List<EnvironmentVariable>();
+        var seenEnvVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in Matching(solutionFiles, EnvVarDefinitionPath()))
         {
             comparedPaths.Add(p);
             var env = ReadEnvironmentVariable(root, p);
+            if (!seenEnvVars.Add(env.SchemaName))
+            {
+                throw new InvalidDataException($"{p}: duplicate environmentvariabledefinition '{env.SchemaName}'.");
+            }
+
             if (env.ValuesFile is not null)
             {
                 comparedPaths.Add(env.ValuesFile);
@@ -117,9 +123,10 @@ public static partial class YamlReader
         {
             comparedPaths.Add(p);
             var wf = SolutionParser.ReadWorkflow(files, ownFiles, Required(root, p, "Workflow"), p);
-            if (wf.Id.Length > 0 && !seenWorkflowIds.Add(wf.Id))
+            var wfKey = wf.Id.Length > 0 ? wf.Id : wf.Name;
+            if (!seenWorkflowIds.Add(wfKey))
             {
-                throw new InvalidDataException($"{p}: duplicate WorkflowId '{wf.Id}'.");
+                throw new InvalidDataException($"{p}: duplicate WorkflowId '{wfKey}'.");
             }
 
             if (ownFiles.TryGetValue(wf.File, out var actualJson))
@@ -277,11 +284,26 @@ public static partial class YamlReader
     }
 
     /// <summary>The `'@path'` entries, without leading slash; entries that could point outside the root are dropped.</summary>
-    private static HashSet<string> ReadEntries(XElement solutionComponents) =>
-        solutionComponents.Elements("Component")
-            .Select(c => ((string?)c.Attribute("path") ?? "").Replace('\\', '/').Trim('/'))
-            .Where(e => e.Length > 0 && !Path.IsPathRooted(e) && !e.Split('/').Contains(".."))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static HashSet<string> ReadEntries(XElement solutionComponents, string file)
+    {
+        var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in solutionComponents.Elements("Component"))
+        {
+            var rawPath = (string?)c.Attribute("path");
+            if (string.IsNullOrWhiteSpace(rawPath) || c.HasElements)
+            {
+                throw new InvalidDataException($"{file}: SolutionComponents Component is missing required '@path' attribute.");
+            }
+
+            var entry = rawPath.Replace('\\', '/').Trim('/');
+            if (entry.Length > 0 && !Path.IsPathRooted(entry) && !entry.Split('/').Contains(".."))
+            {
+                entries.Add(entry);
+            }
+        }
+
+        return entries;
+    }
 
     /// <summary>True when <paramref name="path"/> or one of its parent folders is a listed entry.</summary>
     private static bool Under(HashSet<string> entries, string path)

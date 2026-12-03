@@ -1413,5 +1413,18 @@ public class SolutionDiffTests
         var diffHuge = SolutionDiff.Compare(B.Empty() with { Workflows = [hugeA] }, B.Empty() with { Workflows = [hugeB] });
         Assert.True(diffHuge.Complete);
         Assert.Empty(diffHuge.Changes);
+
+        var padExpA = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":1e__Z__}}}}}""".Replace("__Z__", new string('0', 10_001), StringComparison.Ordinal) };
+        var padExpB = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":1.0}}}}}""" };
+        var diffPadExp = SolutionDiff.Compare(B.Empty() with { Workflows = [padExpA] }, B.Empty() with { Workflows = [padExpB] });
+        Assert.True(diffPadExp.Complete);
+        Assert.Empty(diffPadExp.Changes);
+
+        var colA = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":{"ab":1,"AB":2}}}}}}""" };
+        var colB = intFlow with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"N":{"type":"Compose","inputs":{"AB":2,"ab":1}}}}}}""" };
+        var diffCollision = SolutionDiff.Compare(B.Empty() with { Workflows = [colA] }, B.Empty() with { Workflows = [colB] });
+        var cCollision = Assert.Single(diffCollision.Changes);
+        Assert.Equal("definition changed", cCollision.Detail);
+        Assert.NotEqual(cCollision.BeforeDigest, cCollision.AfterDigest);
     }
 }

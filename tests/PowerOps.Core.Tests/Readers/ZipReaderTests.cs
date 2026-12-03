@@ -432,6 +432,10 @@ public class ZipReaderTests
     [InlineData(
         "<connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>",
         "multiple connectorid elements")]
+    [InlineData(
+        "<connectionreference connectionreferencelogicalname=\"\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid></connectionreference>"
+        + "<connectionreference connectionreferencelogicalname=\"\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>",
+        "duplicate connectionreference ''")]
     public void Duplicate_connection_references_or_connector_ids_throw_InvalidDataException(string connRefsXml, string expectedText)
     {
         using var t = Zip(out var zip,
@@ -440,5 +444,40 @@ public class ZipReaderTests
 
         var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
         Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_canvas_app_connection_references_element_throws_InvalidDataException()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("CanvasApps/demo_app.meta.xml", """<CanvasApp><Name>demo_app</Name><CanvasAppType>0</CanvasAppType><ConnectionReferences>{"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_teams"}}</ConnectionReferences><ConnectionReferences>{"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_sharepointonline"}}</ConnectionReferences></CanvasApp>"""));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("multiple ConnectionReferences elements", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_canvas_app_connection_reference_json_key_marks_connections_unread()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("CanvasApps/demo_app.meta.xml", """<CanvasApp><Name>demo_app</Name><CanvasAppType>0</CanvasAppType><ConnectionReferences>{"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_teams"},"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_sharepointonline"}}</ConnectionReferences></CanvasApp>"""));
+
+        var s = ZipReader.Read(zip);
+        var app = Assert.Single(s.CanvasApps);
+        Assert.Null(app.Connections);
+    }
+
+    [Fact]
+    public void Duplicate_xml_environment_variable_schemaname_throws_InvalidDataException()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("environmentvariabledefinitions/ev_a/environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"demo_same\"><type>100000000</type></environmentvariabledefinition>"),
+            ("environmentvariabledefinitions/ev_b/environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"DEMO_SAME\"><type>100000000</type></environmentvariabledefinition>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("duplicate environmentvariabledefinition", e.Message, StringComparison.Ordinal);
     }
 }

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -134,7 +133,11 @@ public static class Expression
         && (value is JsonArray
             || (name.Equals("not", StringComparison.OrdinalIgnoreCase) && (value is JsonObject || (IsString(value) && value!.GetValue<string>().StartsWith('@')))));
 
-    private static readonly JsonWriterOptions RelaxedWriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    /// <summary>Orders properties by case-insensitive key group while preserving relative document order within each collision group.</summary>
+    internal static IEnumerable<KeyValuePair<string, JsonNode?>> CanonicalProperties(JsonObject obj) =>
+        obj.GroupBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Select(p => p.Key).Min(StringComparer.Ordinal)!, StringComparer.Ordinal)
+            .SelectMany(g => g);
 
     /// <summary>The text form used by <c>@{...}</c>, <c>string()</c> and <c>concat()</c>, always in the invariant culture.</summary>
     internal static string ToText(JsonNode? value) => value switch
@@ -153,66 +156,137 @@ public static class Expression
 
     private static string SerializeNode(JsonNode node)
     {
-        using var ms = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(ms, RelaxedWriterOptions))
-        {
-            WriteCanonicalTextJson(writer, node);
-        }
-
-        return Encoding.UTF8.GetString(ms.ToArray());
+        var sb = new StringBuilder();
+        AppendCanonicalTextJson(sb, node);
+        return sb.ToString();
     }
 
-    private static void WriteCanonicalTextJson(Utf8JsonWriter writer, JsonNode? node)
+    private static void AppendCanonicalTextJson(StringBuilder sb, JsonNode? node)
     {
         switch (node)
         {
             case null:
-                writer.WriteNullValue();
+                sb.Append("null");
                 break;
             case JsonObject obj:
-                writer.WriteStartObject();
-                foreach (var prop in obj.OrderBy(p => p.Key, StringComparer.Ordinal))
+                sb.Append('{');
+                var firstProp = true;
+                foreach (var prop in CanonicalProperties(obj))
                 {
-                    writer.WritePropertyName(prop.Key);
-                    WriteCanonicalTextJson(writer, prop.Value);
+                    if (!firstProp)
+                    {
+                        sb.Append(',');
+                    }
+
+                    firstProp = false;
+                    AppendJsonString(sb, prop.Key);
+                    sb.Append(':');
+                    AppendCanonicalTextJson(sb, prop.Value);
                 }
 
-                writer.WriteEndObject();
+                sb.Append('}');
                 break;
             case JsonArray arr:
-                writer.WriteStartArray();
-                foreach (var item in arr)
+                sb.Append('[');
+                for (var i = 0; i < arr.Count; i++)
                 {
-                    WriteCanonicalTextJson(writer, item);
+                    if (i > 0)
+                    {
+                        sb.Append(',');
+                    }
+
+                    AppendCanonicalTextJson(sb, arr[i]);
                 }
 
-                writer.WriteEndArray();
+                sb.Append(']');
                 break;
             case JsonValue v:
                 switch (v.GetValueKind())
                 {
                     case JsonValueKind.Number:
-                        writer.WriteRawValue(ExpressionFunctions.CanonicalNumber(v));
+                        sb.Append(ExpressionFunctions.CanonicalNumber(v));
                         break;
                     case JsonValueKind.String:
-                        writer.WriteStringValue(v.GetValue<string>());
+                        AppendJsonString(sb, v.GetValue<string>());
                         break;
                     case JsonValueKind.True:
-                        writer.WriteBooleanValue(true);
+                        sb.Append("true");
                         break;
                     case JsonValueKind.False:
-                        writer.WriteBooleanValue(false);
+                        sb.Append("false");
                         break;
                     default:
-                        v.WriteTo(writer);
+                        sb.Append(v.ToJsonString());
                         break;
                 }
 
                 break;
             default:
-                node.WriteTo(writer);
+                sb.Append(node.ToJsonString());
                 break;
         }
+    }
+
+    private static void AppendJsonString(StringBuilder sb, string s)
+    {
+        sb.Append('"');
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            switch (c)
+            {
+                case '"':
+                    sb.Append("\\\"");
+                    break;
+                case '\\':
+                    sb.Append("\\\\");
+                    break;
+                case '\b':
+                    sb.Append("\\b");
+                    break;
+                case '\f':
+                    sb.Append("\\f");
+                    break;
+                case '\n':
+                    sb.Append("\\n");
+                    break;
+                case '\r':
+                    sb.Append("\\r");
+                    break;
+                case '\t':
+                    sb.Append("\\t");
+                    break;
+                default:
+                    if (c < 0x20)
+                    {
+                        sb.Append($"\\u{(int)c:x4}");
+                    }
+                    else if (char.IsHighSurrogate(c))
+                    {
+                        if (i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                        {
+                            sb.Append(c);
+                            sb.Append(s[++i]);
+                        }
+                        else
+                        {
+                            sb.Append($"\\u{(int)c:x4}");
+                        }
+                    }
+                    else if (char.IsLowSurrogate(c))
+                    {
+                        sb.Append($"\\u{(int)c:x4}");
+                    }
+                    else
+                    {
+                        sb.Append(c);
+                    }
+
+                    break;
+            }
+        }
+
+        sb.Append('"');
     }
 
     /// <summary>Reads a property (string key) or an item (integer key); <paramref name="optional"/> is the <c>?</c> operator.</summary>

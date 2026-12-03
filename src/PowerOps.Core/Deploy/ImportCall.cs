@@ -190,11 +190,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private static readonly HashSet<string> EnvMutators = new(StringComparer.Ordinal)
     {
         "export", "declare", "typeset", "readonly", "local", "env", "read", "printf", "mapfile", "readarray",
-        "getopts", "for", "select", "eval", "source", ".", "exec", "command", "builtin", "set", "let",
+        "getopts", "for", "select", "eval", "source", ".", "exec", "command", "builtin", "set", "let", "trap", "function",
     };
 
     [GeneratedRegex(@"\b(?:BASH_ENV|ENV)\b", RegexOptions.CultureInvariant)]
     private static partial Regex StartupEnvVarName();
+
+    [GeneratedRegex(@"\$\{(?:BASH_ENV|ENV):?=", RegexOptions.CultureInvariant)]
+    private static partial Regex StartupEnvParamAssign();
 
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
@@ -589,7 +592,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         // A write word pairs with pac or powerops across the command when a segment defines an alias/function or invokes a dynamically built command word, else only within its own segment.
-        static Word[] ShellWords(Segment s) => [.. s.Words.SkipWhile(w => Assignment().IsMatch(w.Raw.Replace("\\\n", "")))];
+        static Word[] ShellWords(Segment s) => [.. s.Words.Skip(UnwindToProgramIndex(s.Words, out _, out _))];
         var defines = FunctionDefinition().IsMatch(command) || segments.Any(s => ShellWords(s) is [{ Value: "alias" or "function" }, ..]);
         var left = new string(rest);
         var joined = Normalize(PowerShellJoiners().Replace(command, ""));
@@ -969,6 +972,10 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 {
                     hasC = true;
                 }
+                else if (wrapper == "fish" && (opt is "-C" or "--command" || opt.StartsWith("--command=", StringComparison.Ordinal)))
+                {
+                    hasC = true;
+                }
             }
 
             if (hasC)
@@ -981,6 +988,12 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
 
             return words.Skip(evalIndex + 1).Any(w => !w.Literal);
+        }
+
+        if (wrapper is "eval" or "watch" or "pwsh" or "powershell")
+        {
+            return words.Take(evalIndex + 1).Any(w => !w.Literal)
+                || words.Skip(evalIndex + 1).Any(w => !w.Literal || w.Value.Contains('$') || w.Value.Contains('`'));
         }
 
         if (wrapper == "env")
@@ -1675,6 +1688,34 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         return name is "ENV" or "BASH_ENV";
     }
 
+    private static bool HasDynamicVarNameTarget(string progName, int argOffset, Word w)
+    {
+        if (w.Literal)
+        {
+            return false;
+        }
+
+        if (progName is "export" or "declare" or "typeset" or "readonly" or "local")
+        {
+            if (w.Value.StartsWith('-') || w.Value.StartsWith('+'))
+            {
+                return false;
+            }
+
+            var raw = w.Raw;
+            var eq = raw.IndexOf('=');
+            var target = eq >= 0 ? raw[..eq] : raw;
+            return target.IndexOfAny(['$', '`', '{']) >= 0;
+        }
+
+        if (progName == "for")
+        {
+            return argOffset == 1;
+        }
+
+        return false;
+    }
+
     private static bool MaySetStartupEnvVar(IReadOnlyList<Segment> segments)
     {
         foreach (var seg in segments)
@@ -1708,7 +1749,19 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             var canMutateEnv = unsure || !progWord.Literal || EnvMutators.Contains(progName);
             for (var k = progIdx; k < words.Length; k++)
             {
-                if ((canMutateEnv || !words[k].Literal) && MentionsStartupEnvVar(words[k]))
+                var w = words[k];
+                if (canMutateEnv)
+                {
+                    if (MentionsStartupEnvVar(w)
+                        || (k > progIdx && HasDynamicVarNameTarget(progName, k - progIdx, w))
+                        || (!w.Literal && w.Raw.IndexOf('=') is int eq && eq >= 0 && w.Raw[..eq].IndexOfAny(['$', '`', '{']) >= 0))
+                    {
+                        return true;
+                    }
+                }
+                else if (!w.Literal
+                    && (StartupEnvParamAssign().IsMatch(w.Raw)
+                        || ((w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`')) && MentionsStartupEnvVar(w))))
                 {
                     return true;
                 }
