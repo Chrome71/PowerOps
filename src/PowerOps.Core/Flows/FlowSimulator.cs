@@ -235,6 +235,18 @@ public static class FlowSimulator
         private static bool StaticResultOn(JsonObject action) =>
             action["runtimeConfiguration"] is JsonObject rc && rc["staticResult"] is JsonObject sr && Str(sr["staticResultOptions"]) == "Enabled";
 
+        private static bool IsDynamicCaseValue(JsonNode? node)
+        {
+            if (node is not JsonValue v || !v.TryGetValue(out string? s))
+            {
+                return false;
+            }
+
+            // Matches Expression.Evaluate: leading `@` (except escaped `@@`) or embedded `@{` interpolation is dynamic.
+            return (s.StartsWith('@') && !s.StartsWith("@@", StringComparison.Ordinal))
+                || s.Contains("@{", StringComparison.Ordinal);
+        }
+
         private static bool TakesMock(ActionInfo action) => MockedTypes.Contains(action.Type) || StaticResultOn(action.Definition);
 
         private void Index(JsonObject? block, IReadOnlyList<string> loops, int depth = 0)
@@ -251,6 +263,11 @@ public static class FlowSimulator
                 {
                     // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: global/top level only.
                     throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}': InitializeVariable is only allowed at the top level of a flow.");
+                }
+
+                if (string.Equals(type, "Scope", StringComparison.OrdinalIgnoreCase) && !action.ContainsKey("actions"))
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Scope) has no 'actions' object.");
                 }
 
                 if (!_actions.TryAdd(name, new ActionInfo(name, type, action, loops)))
@@ -272,6 +289,11 @@ public static class FlowSimulator
                         if (!caseObj.TryGetPropertyValue("case", out var caseValue))
                         {
                             throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' with no 'case' value.");
+                        }
+
+                        if (IsDynamicCaseValue(caseValue))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has dynamic Switch case value on '{caseName}'; Switch cases must be static constants.");
                         }
 
                         if (seenCaseValues.Any(prev => JsonNode.DeepEquals(prev, caseValue)))

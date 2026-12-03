@@ -42,9 +42,13 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         "common", "organizations", "consumers",
     };
 
-    // Matches @<host> tokens anywhere in URLs/queries so UPNs and `@contoso.com` filters are caught while Graph/OData annotations (`@odata.*`, `@microsoft.graph.*`) are filtered out below.
+    // Matches @<host> tokens anywhere in URLs/queries so UPNs and `@contoso.com` filters are caught; exemption below applies only in `$select`/`$expand` query values using single-identifier Graph/OData annotation syntax.
     [GeneratedRegex(@"@([a-z0-9-]+(?:\.[a-z0-9-]+)+)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex EmbeddedAtDomain();
+
+    // Matches OData/Graph annotation names (`@microsoft.graph.downloadUrl`, `members@odata.count`) without matching multi-label domain names (`@odata.example.com`).
+    [GeneratedRegex(@"^(?:[a-z0-9_]+)?@(?:odata|microsoft\.graph)\.[a-z0-9_]+$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex GraphAnnotationToken();
 
     // Matches tenant-specific SharePoint or Dataverse hosts embedded in a Graph/portal path or query (e.g. /sites/contoso.sharepoint.com:).
     [GeneratedRegex(@"\b[a-z0-9-]+\.(?:sharepoint\.(?:com|us|cn)|(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn))\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
@@ -81,14 +85,40 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
             return false;
         }
 
-        var unescaped = Uri.UnescapeDataString(u.AbsoluteUri);
-        foreach (Match atMatch in EmbeddedAtDomain().Matches(unescaped))
+        var unescapedPath = Uri.UnescapeDataString(u.AbsolutePath);
+        var unescapedFragment = Uri.UnescapeDataString(u.Fragment);
+        if (EmbeddedAtDomain().IsMatch(unescapedPath) || EmbeddedAtDomain().IsMatch(unescapedFragment))
         {
-            var host = atMatch.Groups[1].Value;
-            if (!host.StartsWith("odata.", StringComparison.OrdinalIgnoreCase)
-                && !host.StartsWith("microsoft.graph.", StringComparison.OrdinalIgnoreCase))
+            return false;
+        }
+
+        var isGraph = string.Equals(u.Host, "graph.microsoft.com", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(u.Query))
+        {
+            foreach (var part in u.Query[1..].Split('&', StringSplitOptions.RemoveEmptyEntries))
             {
-                return false;
+                var eq = part.IndexOf('=');
+                var key = Uri.UnescapeDataString(eq < 0 ? part : part[..eq]);
+                var val = eq < 0 ? "" : Uri.UnescapeDataString(part[(eq + 1)..]);
+                if (EmbeddedAtDomain().IsMatch(key))
+                {
+                    return false;
+                }
+
+                if (isGraph && (key.Equals("$select", StringComparison.OrdinalIgnoreCase) || key.Equals("$expand", StringComparison.OrdinalIgnoreCase)))
+                {
+                    foreach (var token in val.Split([',', '(', ')', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (EmbeddedAtDomain().IsMatch(token) && !GraphAnnotationToken().IsMatch(token))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                else if (EmbeddedAtDomain().IsMatch(val))
+                {
+                    return false;
+                }
             }
         }
 
@@ -97,8 +127,7 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
             return false;
         }
 
-        if (string.Equals(u.Host, "graph.microsoft.com", StringComparison.OrdinalIgnoreCase)
-            && GraphDomainPath().IsMatch(Uri.UnescapeDataString(u.AbsolutePath)))
+        if (isGraph && GraphDomainPath().IsMatch(unescapedPath))
         {
             return false;
         }

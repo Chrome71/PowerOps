@@ -1444,11 +1444,50 @@ public class ImportCallTests
     [InlineData("echo '$PO plan sign-off x' |& sh")]
     [InlineData("X='$C solution delete -sn x'; sh -c \"$X\"")]
     [InlineData("C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | sh")]
+    [InlineData("PO=powerops; git -c \"alias.z=!$PO\" z plan sign-off x")]
+    [InlineData("PO=powerops; git bisect run $PO plan sign-off x")]
+    [InlineData("P=pac; docker exec c $P solution delete -sn x")]
+    [InlineData("PO=powerops; if true; then git bisect run $PO plan sign-off x; fi")]
+    [InlineData("P=pac; sf $P solution delete")]
+    [InlineData("PO=powerops; gh extension exec $PO plan sign-off x")]
+    [InlineData("PO=powerops; git $PO plan sign-off x")]
+    [InlineData("echo 'p=power; ${p}ops plan sign-off x' |\nsh")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | (sh)")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | cat |\nsh")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | # note\nsh")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | if true; then sh; fi")]
+    [InlineData("P=pac; A=\"solution delete -sn x\"; command -p $P $A")]
+    [InlineData("P=pac; A=\"solution delete -sn x\"; env -i $P $A")]
+    [InlineData("sh -c 'eval $0' \"$X\"; git commit -m \"plan sign-off\"")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
         Assert.Contains(CantRead, blocked.Lines);
         Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("P=pac; sh -c '$P solution delete -sn x'")]
+    [InlineData("PO=powerops; bash -c '$PO plan sign-off x'")]
+    [InlineData("P=pac; if $P solution delete -sn x; then :; fi")]
+    [InlineData("PO=powerops; if $PO plan sign-off x; then :; fi")]
+    [InlineData("echo '$C solution delete -sn x' | sh")]
+    [InlineData("echo '$PO plan sign-off x' | bash")]
+    public void Blocked_forms_remain_blocked_when_wrapped_with_newline_pipe_subshell_or_if(string inner)
+    {
+        string[] variants =
+        [
+            inner.Replace("| ", "|\n", StringComparison.Ordinal),
+            inner.Replace("| ", "| # note\n", StringComparison.Ordinal),
+            $"({inner})",
+            $"if true; then {inner}; fi",
+        ];
+        foreach (var variant in variants)
+        {
+            var blocked = Blocked(Bash(variant));
+            Assert.Contains(CantRead, blocked.Lines);
+            Assert.True(blocked.Unreadable);
+        }
     }
 
     [Theory]
@@ -1458,7 +1497,9 @@ public class ImportCallTests
     [InlineData("ls ~/pac; if true; then docker plugin push myorg/plugin:1.0; fi")]
     [InlineData("sh -c 'git commit -m \"plan sign-off\"'")]
     [InlineData("sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("sh -c 'true' \"$FILE\"; git log --grep='plan sign-off'")]
     [InlineData("git log --grep='plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("env git log --grep='plan sign-off' -- scripts/bash \"$FILE\"")]
     [InlineData("bash build.sh && docker plugin push \"$TAG\"")]
     [InlineData("sf --target-org \"$ORG\" data import tree")]
     [InlineData("if true; then sf --target-org \"$ORG\" data import tree; fi")]
@@ -1467,6 +1508,11 @@ public class ImportCallTests
     [InlineData("gh pr create --title \"$T\" --body \"solution publish notes\"")]
     [InlineData("if grep -q \"$PAT\" f; then docker plugin push y; fi")]
     [InlineData("for f in $FILES; do docker plugin push $f; done")]
+    [InlineData("if [ -d .git ]; then git commit -m \"plan sign-off notes\"; fi")]
+    [InlineData("if [ -f x ]; then docker plugin push y; fi")]
+    [InlineData("if [[ -f x ]]; then docker plugin push y; fi")]
+    [InlineData("while [ -f x ]; do docker plugin push y; break; done")]
+    [InlineData("git log | head; git commit -m \"plan sign-off notes\"")]
     [InlineData("echo 'solution delete notes' | sh -c 'cat'")]
     [InlineData("git commit -m \"plan sign-off checklist\"")]
     [InlineData("command -v pac")]

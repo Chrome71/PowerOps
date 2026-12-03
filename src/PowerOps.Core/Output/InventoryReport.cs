@@ -111,7 +111,8 @@ public static partial class InventoryReport
         {
             if (f.EnvelopeError is { } envelopeError)
             {
-                throw new InvalidDataException($"{w.File}: {envelopeError}");
+                throw new InvalidDataException(
+                    string.IsNullOrEmpty(loaded.Path) ? $"{w.File}: {envelopeError}" : $"{loaded.Path}: {w.File}: {envelopeError}");
             }
         }
         var notRead = new List<string>();

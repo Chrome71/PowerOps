@@ -730,7 +730,7 @@ public class DlpEvaluatorTests
         var bad = new Workflow("11111111-1111-1111-1111-111111111111", "BadEnvelope", 5, 1, "Workflows/BadEnvelope.json", clientData);
 
         var ex = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [bad] })));
-        Assert.StartsWith("Workflows/BadEnvelope.json:", ex.Message, StringComparison.Ordinal);
+        Assert.StartsWith("sol: Workflows/BadEnvelope.json:", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -754,11 +754,14 @@ public class DlpEvaluatorTests
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":[]}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{},"default":[]}}}}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":{"Bad":null}}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Empty":{}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
     public void Nested_malformed_cloud_flow_envelope_throws_InvalidDataException(string clientData)
     {
         var bad = new Workflow("11111111-1111-1111-1111-111111111111", "BadNested", 5, 1, "Workflows/BadNested.json", clientData);
 
         var ex = Assert.Throws<InvalidDataException>(() => Eval(Snapshot(policies: Policy()), Loaded(B.Empty() with { Workflows = [bad] })));
-        Assert.StartsWith("Workflows/BadNested.json:", ex.Message, StringComparison.Ordinal);
+        Assert.StartsWith("sol: Workflows/BadNested.json:", ex.Message, StringComparison.Ordinal);
     }
 }

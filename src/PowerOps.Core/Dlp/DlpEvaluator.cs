@@ -156,7 +156,7 @@ public static class DlpEvaluator
         var solutionUsed = new HashSet<string>(StringComparer.Ordinal);
         var solCandidates = new List<ResourceCandidate>();
 
-        CollectFlows(idx, solDisplay, s, IsCustom, solCandidates, solutionUsed);
+        CollectFlows(idx, loaded.Path, solDisplay, s, IsCustom, solCandidates, solutionUsed);
         CollectApps(idx, solDisplay, readableApps, IsCustom, solCandidates, solutionUsed);
         CollectAgentTools(idx, solDisplay, s, IsCustom, solCandidates, solutionUsed);
         CollectConnectionReferences(idx, solDisplay, s, IsCustom, solCandidates, solutionUsed);
@@ -178,6 +178,7 @@ public static class DlpEvaluator
 
     private static void CollectFlows(
         int idx,
+        string loadedPath,
         string solDisplay,
         Solution s,
         Func<string, bool> isCustom,
@@ -188,7 +189,8 @@ public static class DlpEvaluator
         {
             if (f.EnvelopeError is { } envelopeError)
             {
-                throw new InvalidDataException($"{w.File}: {envelopeError}");
+                throw new InvalidDataException(
+                    string.IsNullOrEmpty(loadedPath) ? $"{w.File}: {envelopeError}" : $"{loadedPath}: {w.File}: {envelopeError}");
             }
 
             var rawSet = new HashSet<string>(StringComparer.Ordinal);

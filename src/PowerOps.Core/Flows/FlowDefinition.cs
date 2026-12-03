@@ -353,6 +353,17 @@ public sealed partial record FlowDefinition(
             }
 
             var actionType = Str(Get(a.Value, "type"));
+            if (a.Value.ValueKind == JsonValueKind.Object)
+            {
+                if (string.IsNullOrWhiteSpace(actionType))
+                {
+                    envelopeError ??= $"Flow action '{a.Name}' has no 'type' string.";
+                }
+                else if (actionType.Equals("Scope", StringComparison.OrdinalIgnoreCase) && !a.Value.TryGetProperty("actions", out _))
+                {
+                    envelopeError ??= $"Flow Scope action '{a.Name}' has no 'actions' object.";
+                }
+            }
             var isLoop = actionType is { } type
                 && (type.Equals("Foreach", StringComparison.OrdinalIgnoreCase) || type.Equals("Until", StringComparison.OrdinalIgnoreCase));
             if (isLoop && enclosingLoop is not null)

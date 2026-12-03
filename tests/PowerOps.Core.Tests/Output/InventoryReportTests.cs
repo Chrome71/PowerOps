@@ -1182,11 +1182,14 @@ public class InventoryReportTests
     [InlineData("""{"properties":null}""")]
     [InlineData("""{"properties":{"definition":null}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Empty":{}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
     public void Malformed_cloud_flow_envelope_throws_InvalidDataException(string clientData)
     {
         var bad = new Workflow(G1, "BadEnv", 5, 1, "Workflows/BadEnv.json", clientData);
 
         var ex = Assert.Throws<InvalidDataException>(() => One(B.Empty() with { Workflows = [bad] }));
-        Assert.Contains("Workflows/BadEnv.json:", ex.Message, StringComparison.Ordinal);
+        Assert.StartsWith("demo: Workflows/BadEnv.json:", ex.Message, StringComparison.Ordinal);
     }
 }

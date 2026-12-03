@@ -132,6 +132,9 @@ public class InventoryCommandTests : IDisposable
     [InlineData("{}")]
     [InlineData("""{"properties":{"definition":null}}""")]
     [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true,"actions":{},"else":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Empty":{}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
     public void Malformed_cloud_flow_envelope_exits_3_and_names_workflow_file(string clientData)
     {
         Directory.CreateDirectory(Path.Combine(_temp, "Other"));
@@ -149,6 +152,6 @@ public class InventoryCommandTests : IDisposable
 
         Assert.Equal(3, code);
         Assert.Equal("", output);
-        Assert.Contains("Workflows/BadEnv.json:", err, StringComparison.Ordinal);
+        Assert.StartsWith($"error: {_temp}: Workflows/BadEnv.json:", err, StringComparison.Ordinal);
     }
 }

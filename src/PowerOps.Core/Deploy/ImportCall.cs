@@ -367,15 +367,16 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             var shellWords = words[assigned..];
             var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
             wrapped |= Wrappers.Contains(baseRun);
-            if (RunsEvalWrapper(segment) && (words.Any(w => !w.Literal) || FollowsPipe(command, segment.Start)))
+            if (RunsEvalWrapper(segment, out var evalIdx)
+                && (EvalWrapperReadsDynamicScript(segment, evalIdx) || HasLonePipeBefore(command, segment.Start)))
             {
                 evalReadsInput = true;
             }
 
-            // A command word the shell builds ($CMD, ${P}c, or after shell prefixes `then`/`do`/`!`/`builtin`/`setsid`/`command`/`wrappers`) can be pac or powerops.
-            var execWords = shellWords.SkipWhile(w => CommandPrefixes.Contains(w.Value) || Wrappers.Contains(BaseName(w.Raw))).ToArray();
-            if ((shellWords.Length > 0 && (!shellWords[0].Literal || Previous(command, segment.Start) == ')'))
-                || (execWords.Length > 0 && !execWords[0].Literal))
+            // A command word the shell builds ($CMD, ${P}c, or after shell prefixes `if`/`while`/`until`/`then`/`do`/`!`/`builtin`/`setsid`/`command`/wrappers) can be pac or powerops. Bare `[` and `[[` are shell test builtins, not dynamic words.
+            var progIdx = UnwindToProgramIndex(words);
+            if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')'))
+                || (progIdx < words.Length && !words[progIdx].Literal && !IsBracketTest(words[progIdx])))
             {
                 built.Add(segment);
             }
@@ -604,54 +605,193 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         return name.EndsWith(".exe", StringComparison.Ordinal) ? name[..^4] : name;
     }
 
-    // True when the command/wrapper chain of the segment invokes an eval wrapper (never matching later pathspecs/arguments of a non-wrapper program like `git log -- scripts/bash`).
-    private static bool RunsEvalWrapper(Segment segment)
+    private static bool IsBracketTest(Word w) => w.Raw is "[" or "[[";
+
+    private static bool IsAssignment(Word w) => Assignment().IsMatch(w.Raw.Replace("\\\n", ""));
+
+    // Advances past leading assignments, shell CommandPrefixes, and non-eval Wrappers (with their options) to the index of the launched command word.
+    private static int UnwindToProgramIndex(Word[] words)
     {
-        var words = segment.Words;
-        var i = words.TakeWhile(w => Assignment().IsMatch(w.Raw.Replace("\\\n", ""))).Count();
+        var i = 0;
         while (i < words.Length)
         {
-            var baseName = BaseName(words[i].Raw);
-            if (EvalWrappers.Contains(baseName))
+            while (i < words.Length && IsAssignment(words[i]))
             {
-                return true;
+                i++;
+            }
+
+            if (i >= words.Length)
+            {
+                return i;
             }
 
             if (words[i].Literal && CommandPrefixes.Contains(words[i].Value))
             {
+                var prefix = words[i].Value;
                 i++;
-                while (i < words.Length && Assignment().IsMatch(words[i].Raw.Replace("\\\n", "")))
+                if (prefix is "command" or "builtin" or "setsid")
                 {
-                    i++;
+                    while (i < words.Length && words[i].Literal && words[i].Value.StartsWith('-'))
+                    {
+                        var opt = words[i].Value;
+                        i++;
+                        if (opt == "--")
+                        {
+                            break;
+                        }
+                    }
                 }
 
                 continue;
             }
 
-            return Wrappers.Contains(baseName)
-                && words.Skip(i + 1).Any(w => EvalWrappers.Contains(BaseName(w.Raw)));
+            var baseName = BaseName(words[i].Raw);
+            if (!Wrappers.Contains(baseName) || EvalWrappers.Contains(baseName))
+            {
+                return i;
+            }
+
+            i++;
+            while (i < words.Length && words[i].Value.StartsWith('-'))
+            {
+                var opt = words[i].Value;
+                if (!words[i].Literal)
+                {
+                    return i;
+                }
+
+                i++;
+                if (opt == "--")
+                {
+                    break;
+                }
+
+                var consumesNext = baseName switch
+                {
+                    "env" => opt is "-u" or "-C" or "-S" or "--unset" or "--chdir" or "--split-string",
+                    "sudo" or "doas" => opt is "-u" or "-g" or "-C" or "-h" or "-p" or "-r" or "-t" or "-U",
+                    "xargs" => opt is "-I" or "-L" or "-n" or "-P" or "-d" or "-E" or "-a" or "-s",
+                    "nice" => opt == "-n",
+                    "timeout" => opt is "-k" or "-s",
+                    "stdbuf" => opt is "-i" or "-o" or "-e",
+                    "exec" => opt == "-a",
+                    _ => false,
+                };
+                if (consumesNext && i < words.Length)
+                {
+                    i++;
+                }
+            }
+
+            if (baseName == "timeout" && i < words.Length && !words[i].Value.StartsWith('-'))
+            {
+                i++;
+            }
         }
 
-        return false;
+        return i;
     }
 
-    // True when a single pipe (`|` or `|&`, not `||`) immediately precedes the segment.
-    private static bool FollowsPipe(string command, int at)
+    // True when the launched command word of the segment is an eval wrapper (never matching later pathspecs/arguments of a non-wrapper program like `git log -- scripts/bash` or `env git log -- scripts/bash`).
+    private static bool RunsEvalWrapper(Segment segment, out int evalIndex)
     {
-        var i = at - 1;
-        while (i >= 0 && (command[i] is ' ' or '\t' || (command[i] == '\n' && i > 0 && command[i - 1] == '\\')))
+        evalIndex = UnwindToProgramIndex(segment.Words);
+        return evalIndex < segment.Words.Length && EvalWrappers.Contains(BaseName(segment.Words[evalIndex].Raw));
+    }
+
+    // True when an eval wrapper executes a non-literal script operand or embeds `$`/backticks in `-c` script text; literal positional args (`sh -c 'true' "$FILE"`) return false.
+    private static bool EvalWrapperReadsDynamicScript(Segment segment, int evalIndex)
+    {
+        var words = segment.Words;
+        if (words.Take(evalIndex + 1).Any(w => !w.Literal))
         {
-            i -= command[i] == '\n' ? 2 : 1;
+            return true;
         }
 
-        if (i >= 0 && command[i] == '|')
+        var wrapper = BaseName(words[evalIndex].Raw);
+        if (wrapper is "sh" or "bash" or "zsh" or "dash" or "ksh" or "fish")
         {
-            return !(i > 0 && command[i - 1] == '|');
+            var j = evalIndex + 1;
+            var hasC = false;
+            while (j < words.Length && words[j].Value.StartsWith('-'))
+            {
+                if (!words[j].Literal)
+                {
+                    return true;
+                }
+
+                var opt = words[j].Value;
+                j++;
+                if (opt == "--")
+                {
+                    break;
+                }
+
+                if (!opt.StartsWith("--", StringComparison.Ordinal) && opt.Contains('c', StringComparison.Ordinal))
+                {
+                    hasC = true;
+                }
+            }
+
+            if (hasC)
+            {
+                return j >= words.Length || !words[j].Literal || words[j].Value.Contains('$') || words[j].Value.Contains('`');
+            }
+
+            return words.Skip(evalIndex + 1).Any(w => !w.Literal);
         }
 
-        if (i >= 1 && command[i] == '&' && command[i - 1] == '|')
+        return words.Any(w => !w.Literal);
+    }
+
+    // True when a lone unquoted, uncommented pipe (`|` or `|&`, never `||` or `>|`) appears anywhere before `end` in the command.
+    private static bool HasLonePipeBefore(string command, int end)
+    {
+        for (var i = 0; i < end; i++)
         {
-            return !(i > 1 && command[i - 2] == '|');
+            var c = command[i];
+            switch (c)
+            {
+                case '\'':
+                    var sq = command.IndexOf('\'', i + 1);
+                    i = sq >= 0 ? sq : end;
+                    break;
+                case '"':
+                    for (i++; i < end; i++)
+                    {
+                        if (command[i] == '\\' && i + 1 < end)
+                        {
+                            i++;
+                        }
+                        else if (command[i] == '"')
+                        {
+                            break;
+                        }
+                    }
+
+                    break;
+                case '\\':
+                    i++;
+                    break;
+                case '#' when i == 0 || command[i - 1] is ' ' or '\t' or '\n' or ';' or '|' or '&' or '(' or '{':
+                    var nl = command.IndexOf('\n', i + 1);
+                    i = nl >= 0 ? nl : end;
+                    break;
+                case '|':
+                    var prev = i > 0 ? command[i - 1] : '\0';
+                    var next = i + 1 < end ? command[i + 1] : '\0';
+                    if (prev is not ('|' or '>') && next != '|')
+                    {
+                        return true;
+                    }
+
+                    if (next == '|')
+                    {
+                        i++;
+                    }
+
+                    break;
+            }
         }
 
         return false;
@@ -663,30 +803,31 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var (text, raw) = (Join(segment), command[segment.Start..segment.End]);
         string[] texts = [text, Normalize(text), raw, Normalize(raw)];
         bool Has(Regex regex) => texts.Any(regex.IsMatch);
-        var evalInSegment = RunsEvalWrapper(segment) && (raw.Contains('$') || raw.Contains('`'));
+        var evalInSegment = RunsEvalWrapper(segment, out _) && (raw.Contains('$') || raw.Contains('`'));
         return Markers().IsMatch(texts[0]) || Markers().IsMatch(texts[1])
             || (Has(PacWrites()) && (built || evalInSegment || Has(PacWord()) || HasDynamicPrefix(segment, text, PacWrites())))
             || (Has(SignOff()) && (built || evalInSegment || Has(PowerOpsWord()) || HasDynamicPrefix(segment, text, SignOff())));
     }
 
-    // True when a matched write subcommand can be controlled by a non-literal word or command substitution. The four safe non-Power-Platform CLIs (`sf`, `docker`, `git`, `gh`) allow plain flag values (`sf --target-org "$ORG" data import tree`), while all other commands (and unlisted launchers like `strace`/`flock`) block any non-literal word before/in the write phrase.
+    // True when a matched write subcommand can be controlled by a non-literal word or command substitution. The four safe CLIs (`sf`, `docker`, `git`, `gh`) allow plain `$VAR` option values immediately after a literal `-flag` (excluding `git -c`), and `git`/`gh` also require the write phrase to stay inside one word (such as commit/PR text).
     private static bool HasDynamicPrefix(Segment segment, string text, Regex writeRegex)
     {
-        var assigned = segment.Words.TakeWhile(w => Assignment().IsMatch(w.Raw.Replace("\\\n", ""))).Count();
+        var assigned = segment.Words.TakeWhile(IsAssignment).Count();
         var cmdIdx = assigned;
         while (cmdIdx < segment.Words.Length && segment.Words[cmdIdx].Literal && CommandPrefixes.Contains(segment.Words[cmdIdx].Value))
         {
             cmdIdx++;
-            while (cmdIdx < segment.Words.Length && Assignment().IsMatch(segment.Words[cmdIdx].Raw.Replace("\\\n", "")))
+            while (cmdIdx < segment.Words.Length && IsAssignment(segment.Words[cmdIdx]))
             {
                 cmdIdx++;
             }
         }
 
         var first = cmdIdx < segment.Words.Length ? segment.Words[cmdIdx] : null;
+        var cli = first is not null ? BaseName(first.Raw) : "";
         var safeCli = first is not null
             && first.Literal
-            && SafeWriteClis.Contains(BaseName(first.Raw))
+            && SafeWriteClis.Contains(cli)
             && segment.Words.Take(cmdIdx).All(w => w.Literal);
 
         var matches = writeRegex.Matches(text);
@@ -729,17 +870,37 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 continue;
             }
 
-            if (!safeCli)
+            if (!safeCli || (cli is "git" or "gh" && startWord != endWord))
             {
                 if (segment.Words.Take(endWord + 1).Any(w => !w.Literal))
                 {
                     return true;
                 }
             }
-            else if (segment.Words.Skip(startWord).Take(endWord - startWord + 1).Any(w => !w.Literal)
-                || segment.Words.Take(endWord + 1).Any(w => w.Raw.Contains('`') || w.Raw.Contains("$(")))
+            else
             {
-                return true;
+                for (var i = 0; i <= endWord; i++)
+                {
+                    var w = segment.Words[i];
+                    if (w.Raw.Contains('`') || w.Raw.Contains("$("))
+                    {
+                        return true;
+                    }
+
+                    if (!w.Literal)
+                    {
+                        if (i >= startWord || i <= cmdIdx + 1)
+                        {
+                            return true;
+                        }
+
+                        var prev = segment.Words[i - 1];
+                        if (!prev.Literal || !prev.Value.StartsWith('-') || prev.Value == "--" || (cli == "git" && prev.Value == "-c"))
+                        {
+                            return true;
+                        }
+                    }
+                }
             }
         }
 

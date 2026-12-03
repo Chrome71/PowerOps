@@ -1616,11 +1616,27 @@ public class FlowSimulatorTests
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"actions":{}},"c2":{"case":1,"actions":{"Fail":{"type":"Compose","inputs":"@variables('missing')"}}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
     [InlineData("""{"S":{"type":"Switch","expression":"a","cases":{"c1":{"case":"a","actions":{}},"c2":{"case":"a","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
     [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "no 'case' value")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"Dyn":{"case":"@add(0,1)","actions":{"Fail":{"type":"Compose","inputs":"@variables('missing')"}}}},"default":{"actions":{"Ok":{"type":"Compose","inputs":1}}},"runAfter":{}}}""", "dynamic Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":"x","cases":{"Dyn":{"case":"@{variables('missing')}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "dynamic Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":"p-1","cases":{"Dyn":{"case":"p-@{1}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "dynamic Switch case value")]
+    [InlineData("""{"Sc":{"type":"Scope","runAfter":{}}}""", "no 'actions' object")]
     public void Malformed_branch_containers_are_unsupported(string actions, string expectedToken)
     {
         var run = Run(actions);
 
         Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
         Assert.Contains(expectedToken, run.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Switch_case_with_escaped_leading_double_at_stays_static_literal()
+    {
+        var run = Run("""
+            {"S":{"type":"Switch","expression":"@{concat('@', '@literal')}","cases":{"Esc":{"case":"@@literal","actions":{"Ok":{"type":"Compose","inputs":1}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":2}}},"runAfter":{}}}
+            """);
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Succeeded", run.Status);
+        Assert.Equal("Succeeded", St(run, "Ok"));
     }
 }
