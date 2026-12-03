@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
@@ -12,10 +13,145 @@ internal static partial class RuleHelpers
     /// <summary>The Fix sentence shared by PO006 and PO014.</summary>
     public const string HardCodedUrlFix = "Remove the URL where the platform can use the current environment, otherwise read it from an environment variable whose value is set per environment at deployment.";
 
-    // An org's Dataverse host (its Web API host `.api.` included) in the public cloud (`.dynamics.com`) and the sovereign ones (`.microsoftdynamics.us`, `.appsplatform.us`, `.dynamics.cn`),
-    // or a SharePoint site (`.sharepoint.com`, `.us`, `.cn`); the SharePoint alternative keeps the site, so two sites on one tenant are two findings.
-    [GeneratedRegex(@"https?://(?!globaldisco\.)[a-z0-9-]+\.(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn)(?::\d+)?(?![a-z0-9_:@-]|\.[a-z0-9-])|https?://[a-z0-9-]+\.sharepoint\.(?:com|us|cn)(?::\d+)?/(?:sites|teams)/[^/""'\s?#]+", RegexOptions.IgnoreCase)]
-    public static partial Regex EnvironmentUrl();
+    // Complete Dataverse and SharePoint host patterns anchored end-to-end; authority extraction is structural in FindEnvironmentUrls.
+    [GeneratedRegex(@"^[a-z0-9-]+\.(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn)$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex DataverseHost();
+
+    [GeneratedRegex(@"^[a-z0-9-]+\.sharepoint\.(?:com|us|cn)$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex SharePointHost();
+
+    /// <summary>Finds Dataverse environment URLs and SharePoint site/team URLs in <paramref name="text"/> using RFC 3986 + WDL-aware authority boundaries.</summary>
+    internal static IEnumerable<string> FindEnvironmentUrls(string text)
+    {
+        var searchFrom = 0;
+        while (searchFrom < text.Length)
+        {
+            var sep = text.IndexOf("://", searchFrom, StringComparison.Ordinal);
+            if (sep < 0)
+            {
+                yield break;
+            }
+
+            var schemeLen = sep >= 5 && text.AsSpan(sep - 5, 5).Equals("https", StringComparison.OrdinalIgnoreCase)
+                ? 5
+                : sep >= 4 && text.AsSpan(sep - 4, 4).Equals("http", StringComparison.OrdinalIgnoreCase)
+                    ? 4
+                    : 0;
+            searchFrom = sep + 3;
+            if (schemeLen == 0)
+            {
+                continue;
+            }
+
+            var schemeStart = sep - schemeLen;
+            if (schemeStart > 0)
+            {
+                var prev = text[schemeStart - 1];
+                if (char.IsLetterOrDigit(prev) || prev is '+' or '-' or '.')
+                {
+                    continue;
+                }
+            }
+
+            var scheme = text.Substring(schemeStart, schemeLen);
+            var authStart = sep + 3;
+            var authEnd = authStart;
+            while (authEnd < text.Length)
+            {
+                var c = text[authEnd];
+                if (char.IsWhiteSpace(c)
+                    || c is '/' or '?' or '#' or '"' or '\'' or '<' or '>' or '(' or ')' or '[' or ']' or '{' or '}' or ',' or ';' or '\\' or '`'
+                    || (c == '@' && authEnd + 1 < text.Length && text[authEnd + 1] == '{'))
+                {
+                    break;
+                }
+
+                authEnd++;
+            }
+
+            searchFrom = Math.Max(searchFrom, authEnd);
+            if (authEnd == authStart)
+            {
+                continue;
+            }
+
+            var rawAuth = text[authStart..authEnd];
+            var atIdx = rawAuth.LastIndexOf('@');
+            var hostPort = atIdx >= 0 ? rawAuth[(atIdx + 1)..] : rawAuth;
+            if (hostPort.EndsWith('.'))
+            {
+                hostPort = hostPort[..^1];
+            }
+
+            if (hostPort.Length == 0)
+            {
+                continue;
+            }
+
+            string host;
+            var colonIdx = hostPort.IndexOf(':');
+            if (colonIdx >= 0)
+            {
+                host = hostPort[..colonIdx];
+                var portSpan = hostPort.AsSpan(colonIdx + 1);
+                if (portSpan.IsEmpty)
+                {
+                    continue;
+                }
+
+                var digits = true;
+                foreach (var ch in portSpan)
+                {
+                    if (!char.IsAsciiDigit(ch))
+                    {
+                        digits = false;
+                        break;
+                    }
+                }
+
+                if (!digits || !int.TryParse(portSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var portNum) || portNum is < 1 or > 65535)
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                host = hostPort;
+            }
+
+            if (!host.StartsWith("globaldisco.", StringComparison.OrdinalIgnoreCase) && DataverseHost().IsMatch(host))
+            {
+                yield return $"{scheme}://{hostPort}";
+                continue;
+            }
+
+            if (SharePointHost().IsMatch(host) && authEnd < text.Length && text[authEnd] == '/')
+            {
+                var rest = text.AsSpan(authEnd);
+                const int prefixLen = 7; // "/sites/" or "/teams/"
+                if (rest.StartsWith("/sites/", StringComparison.OrdinalIgnoreCase) || rest.StartsWith("/teams/", StringComparison.OrdinalIgnoreCase))
+                {
+                    var siteEnd = authEnd + prefixLen;
+                    while (siteEnd < text.Length)
+                    {
+                        var c = text[siteEnd];
+                        if (char.IsWhiteSpace(c) || c is '/' or '"' or '\'' or '?' or '#')
+                        {
+                            break;
+                        }
+
+                        siteEnd++;
+                    }
+
+                    if (siteEnd > authEnd + prefixLen)
+                    {
+                        searchFrom = siteEnd;
+                        yield return $"{scheme}://{hostPort}{text[authEnd..siteEnd]}";
+                    }
+                }
+            }
+        }
+    }
 
     private static readonly ConditionalWeakTable<Solution, List<(Workflow Workflow, FlowDefinition Flow)>> Parsed = new();
 
@@ -77,18 +213,24 @@ internal static partial class RuleHelpers
     }
 
     /// <summary>True when a MissingDependency names this schema name or id as required: another solution provides it.</summary>
-    public static bool IsDeclared(Solution s, string value) => IsDeclaredMatch(s, null, value);
-
-    /// <summary>True when a MissingDependency of <paramref name="requiredType"/> names this schema name or id as required.</summary>
-    public static bool IsDeclaredOfType(Solution s, string requiredType, string value) => IsDeclaredMatch(s, requiredType, value);
-
-    private static bool IsDeclaredMatch(Solution s, string? requiredType, string value)
+    public static bool IsDeclared(Solution s, string value)
     {
         var normalized = FlowDefinition.NormalizeChildId(value);
         return s.MissingDependencies.Any(d =>
-            (requiredType is null || string.Equals(d.Required.Type, requiredType, StringComparison.Ordinal))
-            && (string.Equals(d.Required.SchemaName, value, StringComparison.OrdinalIgnoreCase)
-                || (d.Required.Id is { } id && (string.Equals(id, value, StringComparison.OrdinalIgnoreCase) || string.Equals(FlowDefinition.NormalizeChildId(id), normalized, StringComparison.OrdinalIgnoreCase)))));
+            string.Equals(d.Required.SchemaName, value, StringComparison.OrdinalIgnoreCase)
+            || (d.Required.Id is { } id && (string.Equals(id, value, StringComparison.OrdinalIgnoreCase) || string.Equals(FlowDefinition.NormalizeChildId(id), normalized, StringComparison.OrdinalIgnoreCase))));
+    }
+
+    /// <summary>True when a MissingDependency of workflow type (<c>29</c>) declares <paramref name="childId"/>; when <c>Required.Id</c> is present, it is authoritative over <c>SchemaName</c>.</summary>
+    public static bool IsDeclaredWorkflow(Solution s, string childId)
+    {
+        var normalized = FlowDefinition.NormalizeChildId(childId);
+        return s.MissingDependencies.Any(d =>
+            string.Equals(d.Required.Type, "29", StringComparison.Ordinal)
+            && (d.Required.Id is { } id
+                ? string.Equals(FlowDefinition.NormalizeChildId(id), normalized, StringComparison.OrdinalIgnoreCase)
+                : d.Required.SchemaName is { } schema
+                    && string.Equals(FlowDefinition.NormalizeChildId(schema), normalized, StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>Every schema name and id that a MissingDependency names as required, built once so a rule can test many values without a scan each.</summary>

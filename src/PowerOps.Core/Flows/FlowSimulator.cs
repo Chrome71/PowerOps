@@ -314,7 +314,7 @@ public static class FlowSimulator
 
                     var cases = Field<JsonObject>(action, "cases", $"Action '{name}'")!;
                     var seenCaseValues = new List<JsonNode?>();
-                    foreach (var (caseName, caseNode) in cases)
+                    foreach (var (caseName, caseNode) in cases.OrderBy(p => p.Key, StringComparer.Ordinal))
                     {
                         if (caseNode is not JsonObject caseObj)
                         {

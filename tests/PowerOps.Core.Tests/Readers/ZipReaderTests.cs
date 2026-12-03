@@ -388,6 +388,18 @@ public class ZipReaderTests
         var e2 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupIds));
         Assert.Contains("duplicate WorkflowId", e2.Message, StringComparison.Ordinal);
 
+        const string hyphenated = "11111111-1111-1111-1111-111111111111";
+        const string compact = "11111111111111111111111111111111";
+        foreach (var (first, second) in new[] { (hyphenated, compact), (compact, hyphenated) })
+        {
+            using var tDupVariant = Zip(out var zipDupVariant,
+                ("solution.xml", SolutionXml.Manifest()),
+                ("customizations.xml", SolutionXml.Customizations(
+                    $"<Workflows><Workflow WorkflowId=\"{first}\" Name=\"W0\"><Category>5</Category></Workflow><Workflow WorkflowId=\"{second}\" Name=\"W1\"><Category>5</Category></Workflow></Workflows>")));
+            var eVariant = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupVariant));
+            Assert.Contains("duplicate WorkflowId", eVariant.Message, StringComparison.Ordinal);
+        }
+
         using var tDupRoot = Zip(out var zipDupRoot,
             ("solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>DupRoot</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents/><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>"));
         var e3 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupRoot));

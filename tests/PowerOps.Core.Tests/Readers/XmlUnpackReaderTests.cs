@@ -275,6 +275,22 @@ public class XmlUnpackReaderTests
             .Write("Other/Customizations.xml", "<ImportExportXml><Workflows><Workflow WorkflowId=\"{EE-55}\" Name=\"Two\"><Category>0</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
         var e3 = Assert.Throws<InvalidDataException>(() => Read(dupIds));
         Assert.Contains("duplicate WorkflowId", e3.Message, StringComparison.Ordinal);
+
+        const string hyphenated = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const string compact = "aaaaaaaabbbb4ccc8dddeeeeeeeeeeee";
+        foreach (var (first, second) in new[] { (hyphenated, compact), (compact, hyphenated) })
+        {
+            using var compactVsHyphen = new TempFolder()
+                .Write("Other/Solution.xml", SolutionXml.Manifest())
+                .Write("Other/Customizations.xml", $"<ImportExportXml><Workflows><Workflow WorkflowId=\"{first}\" Name=\"One\"><Category>5</Category><StateCode>1</StateCode></Workflow><Workflow WorkflowId=\"{second}\" Name=\"Two\"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            var e4 = Assert.Throws<InvalidDataException>(() => Read(compactVsHyphen));
+            Assert.Contains("duplicate WorkflowId", e4.Message, StringComparison.Ordinal);
+        }
+
+        using var singleCompact = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Other/Customizations.xml", $"<ImportExportXml><Workflows><Workflow WorkflowId=\"{compact}\" Name=\"One\"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+        Assert.Equal(hyphenated, Assert.Single(Read(singleCompact).Workflows).Id);
     }
 
     [Fact]

@@ -901,7 +901,9 @@ public class FlowTestTests
 
         Assert.Contains("\"runStatus\": \"Succeeded\"", json.ToString(), StringComparison.Ordinal);
         Assert.Contains("\"index\": 0", json.ToString(), StringComparison.Ordinal);
+        Assert.Contains("run status: Succeeded", text.ToString(), StringComparison.Ordinal);
         Assert.Contains("assertion 0,", text.ToString(), StringComparison.Ordinal);
+        Assert.Contains("run status: Succeeded", markdown.ToString(), StringComparison.Ordinal);
         Assert.Contains("assertion 0,", markdown.ToString(), StringComparison.Ordinal);
     }
 }

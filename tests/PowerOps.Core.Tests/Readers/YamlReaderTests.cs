@@ -624,6 +624,37 @@ public class YamlReaderTests
         Assert.Contains("duplicate WorkflowId", ex.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Duplicate_workflow_ids_across_compact_and_hyphenated_spellings_in_yaml_throw_InvalidDataException()
+    {
+        using var t = Layout(components: false)
+            .Write("solutions/Demo/solutioncomponents.yml", """
+                SolutionComponents:
+                  Component:
+                  - '@path': /publishers/demopub
+                  - '@path': /modernflows/f1/workflow.yml
+                  - '@path': /modernflows/f2/workflow.yml
+                """)
+            .Write("modernflows/f1/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '11111111111111111111111111111111'
+                  '@Name': First
+                  Category: 5
+                  StateCode: 1
+                """)
+            .Write("modernflows/f2/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '{11111111-1111-1111-1111-111111111111}'
+                  '@Name': Second
+                  Category: 5
+                  StateCode: 0
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate WorkflowId", ex.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("Demo", "Changed")]
     [InlineData("Changed", "Demo")]

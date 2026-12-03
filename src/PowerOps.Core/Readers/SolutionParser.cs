@@ -1361,7 +1361,18 @@ internal static partial class SolutionParser
 
     internal static string? Opt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 
-    internal static string? NormalizeId(string? id) => Opt(id?.Trim().Trim('{', '}').ToLowerInvariant());
+    internal static string? NormalizeId(string? id)
+    {
+        var trimmed = Opt(id?.Trim());
+        if (trimmed is null)
+        {
+            return null;
+        }
+
+        return Guid.TryParse(trimmed, out var guid)
+            ? guid.ToString("D")
+            : Opt(trimmed.Trim('{', '}').ToLowerInvariant());
+    }
 
     // A `#` after white space starts a YAML comment, which is not part of the kind.
     [GeneratedRegex(@"^kind:(.*?)(?:\s#.*)?\r?$", RegexOptions.Multiline)]

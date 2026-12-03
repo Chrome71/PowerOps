@@ -28,6 +28,11 @@ public static class TestReport
         foreach (var r in Sorted(results))
         {
             writer.Write($"{Label(r.Outcome)} {TextReport.Clean(r.File)}: {TextReport.Clean(r.Flow)}\n");
+            if (r.Outcome == FlowTestOutcome.Unsupported && r.RunStatus is not null)
+            {
+                writer.Write($"  run status: {TextReport.Clean(r.RunStatus)}\n");
+            }
+
             if (r.Message is not null)
             {
                 writer.Write($"  {TextReport.Clean(r.Message)}\n");
@@ -70,7 +75,9 @@ public static class TestReport
 
         foreach (var r in Sorted(results))
         {
-            var detail = (r.Message is null ? [] : new[] { r.Message })
+            var statusPrefix = r.Outcome == FlowTestOutcome.Unsupported && r.RunStatus is not null ? new[] { $"run status: {r.RunStatus}" } : [];
+            var detail = statusPrefix
+                .Concat(r.Message is null ? [] : new[] { r.Message })
                 .Concat(r.Assertions.Where(a => !a.Passed).Select(a => $"assertion {a.Index}, {a.Description}: {Detail(a)}"));
             text.Append($"| {Word(r.Outcome)} | {Escape(r.File)} | {Escape(r.Flow)} | {string.Join("<br>", detail.Select(Escape))} |\n");
         }

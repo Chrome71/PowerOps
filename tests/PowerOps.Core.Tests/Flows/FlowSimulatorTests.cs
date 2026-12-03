@@ -1839,8 +1839,7 @@ public class FlowSimulatorTests
         const string template = """
             {
               "Try":{"type":"Scope","actions":{
-                "C":{"type":"Compose","inputs":__INPUTS__,"runAfter":{}},
-                "IfCond":{"type":"If","expression":{"equals":[{"a":"@1","b":"@2"},{"b":"@2","a":"@1"}]},"actions":{"Ok":{"type":"Compose","inputs":true,"runAfter":{}}},"runAfter":{"C":["Succeeded"]}}
+                "C":{"type":"Compose","inputs":__INPUTS__,"runAfter":{}}
               },"runAfter":{}},
               "Out":{"type":"Compose","inputs":"@result('Try')[0]['error']['message']","runAfter":{"Try":["Succeeded","Failed"]}}
             }
@@ -1867,6 +1866,59 @@ public class FlowSimulatorTests
         var diff = PowerOps.Core.Diff.SolutionDiff.Compare(left, right);
         Assert.True(diff.Complete);
         Assert.Empty(diff.Changes);
+    }
+
+    [Fact]
+    public void Reordering_if_condition_literal_object_keys_evaluates_in_canonical_order()
+    {
+        const string template = """
+            {
+              "Try":{"type":"Scope","actions":{
+                "IfCond":{"type":"If","expression":{"equals":[__OBJ__,1]},"actions":{"Ok":{"type":"Compose","inputs":true,"runAfter":{}}},"runAfter":{}}
+              },"runAfter":{}},
+              "Out":{"type":"Compose","inputs":"@result('Try')[0]['error']['message']","runAfter":{"Try":["Succeeded","Failed"]}}
+            }
+            """;
+        var abActions = template.Replace("__OBJ__", """{"a":"@int('bad')","b":"@substring('x',3,1)"}""", StringComparison.Ordinal);
+        var baActions = template.Replace("__OBJ__", """{"b":"@substring('x',3,1)","a":"@int('bad')"}""", StringComparison.Ordinal);
+
+        var runAb = Run(abActions);
+        var runBa = Run(baActions);
+        Assert.Equal(FlowRunOutcome.Finished, runAb.Outcome);
+        Assert.Equal(FlowRunOutcome.Finished, runBa.Outcome);
+        var msgAb = runAb.Calls["Out"].Single().Outputs!.GetValue<string>();
+        var msgBa = runBa.Calls["Out"].Single().Outputs!.GetValue<string>();
+        Assert.Equal(msgAb, msgBa);
+        Assert.Contains("int", msgAb, StringComparison.OrdinalIgnoreCase);
+
+        static string Wrap(string actions) => "{\"properties\":{\"definition\":{\"triggers\":{},\"actions\":" + actions + "}}}";
+        var left = new PowerOps.Core.Model.Solution("Demo", "1.0.0.0", false, new PowerOps.Core.Model.Publisher("pub", "demo"), [], [], [], [],
+            [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(abActions))], []);
+        var right = left with
+        {
+            Workflows = [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(baActions))],
+        };
+        var diff = PowerOps.Core.Diff.SolutionDiff.Compare(left, right);
+        Assert.True(diff.Complete);
+        Assert.Empty(diff.Changes);
+    }
+
+    [Fact]
+    public void Invalid_or_duplicate_switch_cases_report_in_ordinal_order()
+    {
+        var runZa = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"Z":1,"A":2},"runAfter":{}}}""");
+        var runAz = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"A":2,"Z":1},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, runZa.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, runAz.Outcome);
+        Assert.Equal(runAz.Message, runZa.Message);
+        Assert.Contains("'A'", runAz.Message, StringComparison.Ordinal);
+
+        var dupBa = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"B":{"case":1,"actions":{}},"A":{"case":1,"actions":{}}},"runAfter":{}}}""");
+        var dupAb = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"A":{"case":1,"actions":{}},"B":{"case":1,"actions":{}}},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, dupBa.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, dupAb.Outcome);
+        Assert.Equal(dupAb.Message, dupBa.Message);
+        Assert.Contains("'B'", dupAb.Message, StringComparison.Ordinal);
     }
 
     [Fact]

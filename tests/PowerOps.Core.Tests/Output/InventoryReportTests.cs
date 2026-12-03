@@ -1268,7 +1268,15 @@ public class InventoryReportTests
 
         var report = One(B.Empty() with { Workflows = [flow] });
         Assert.Equal(["shared_commondataserviceforapps"], report.Connectors.Select(c => c.Id));
-        Assert.DoesNotContain(report.LicenceDrivers, d => d.Id == "ai-builder");
+        Assert.Empty(report.LicenceDrivers);
+        Assert.DoesNotContain(report.LicenceDrivers, d => d.Id == "ai-builder-action");
+
+        var realAi = Flow("RealAi", new()
+        {
+            ["DataverseStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps", operationId = "aibuilderpredict_test" } } },
+        });
+        var aiReport = One(B.Empty() with { Workflows = [realAi] });
+        Assert.Contains(aiReport.LicenceDrivers, d => d.Id == "ai-builder-action");
 
         var realSql = Flow("RealSql", new()
         {

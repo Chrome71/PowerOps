@@ -246,12 +246,20 @@ public class WarningRuleTests
 
     [Theory]
     [InlineData("https://tenant.crm.dynamics.com.example.org/orders", null)]
+    [InlineData("https://tenant.crm.dynamics.com.école.example.org/orders", null)]
+    [InlineData("https://tenant.crm.dynamics.com.xn--cole-9oa.example.org/orders", null)]
+    [InlineData("https://tenant.crm.dynamics.com+tag@example.org/orders", null)]
     [InlineData("https://tenant.crm.dynamics.com-evil.org/orders", null)]
     [InlineData("https://tenant.crm.dynamics.com@evil.org/orders", null)]
     [InlineData("https://tenant.crm.dynamics.com:443foo/orders", null)]
+    [InlineData("https://tenant.crm.dynamics.com:/orders", null)]
     [InlineData("https://contoso.sharepoint.com.example.org/sites/ep", null)]
+    [InlineData("https://contoso.sharepoint.com.école.example.org/sites/ep", null)]
+    [InlineData("https://contoso.sharepoint.com+tag@example.org/sites/ep", null)]
     [InlineData("https://tenant.crm.dynamics.com/orders", "https://tenant.crm.dynamics.com")]
     [InlineData("https://tenant.crm.dynamics.com:443/orders", "https://tenant.crm.dynamics.com:443")]
+    [InlineData("https://tenant.crm.dynamics.com@{variables('path')}", "https://tenant.crm.dynamics.com")]
+    [InlineData("https://tenant.crm.dynamics.com:443@{variables('path')}", "https://tenant.crm.dynamics.com:443")]
     [InlineData("See https://tenant.crm.dynamics.com.", "https://tenant.crm.dynamics.com")]
     [InlineData("https://contoso.sharepoint.com/sites/ep", "https://contoso.sharepoint.com/sites/ep")]
     [InlineData("https://contoso.sharepoint.com:443/sites/ep", "https://contoso.sharepoint.com:443/sites/ep")]
@@ -3457,6 +3465,16 @@ public class WarningRuleTests
         };
 
         Assert.Equal(["Get", "Send"], Run(new PO042SecretWithoutSecureData(), s).Select(f => f.Component));
+    }
+
+    [Fact]
+    public void PO042_ignores_compose_payload_mimicking_key_vault_host()
+    {
+        var spoofCompose = FlowOf("""{"Spoof":{"type":"Compose","inputs":{"host":{"apiId":"/providers/Microsoft.PowerApps/apis/shared_keyvault","operationId":"GetSecret"}}}}""");
+        Assert.Empty(Run(new PO042SecretWithoutSecureData(), spoofCompose));
+
+        var realKeyVault = FlowOf("""{"Get":""" + Connector(KeyVaultApi, "GetSecret") + "}");
+        Assert.Equal("Get", Assert.Single(Run(new PO042SecretWithoutSecureData(), realKeyVault)).Component);
     }
 
     [Fact]

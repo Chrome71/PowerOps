@@ -172,6 +172,11 @@ public class ErrorRuleTests
 
         var workflowDep = B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("29", null, canonicalId)] };
         Assert.Empty(Run(new PO004UndefinedChildFlow(), workflowDep));
+
+        const string otherId = "99999999-3333-4444-5555-666666666666";
+        var contradictoryDep = B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("29", canonicalId, otherId)] };
+        var contradictoryHit = Assert.Single(Run(new PO004UndefinedChildFlow(), contradictoryDep));
+        Assert.Equal(canonicalId, contradictoryHit.Component);
     }
 
     private const string Manifest = "solutions/Demo/solution.yml";

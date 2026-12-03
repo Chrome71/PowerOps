@@ -21,7 +21,7 @@ public sealed class PO004UndefinedChildFlow : IRule
             foreach (var child in flow.ChildFlowIds)
             {
                 var id = FlowDefinition.NormalizeChildId(child);
-                if (!cloudFlows.ContainsKey(id) && !RuleHelpers.IsDeclaredOfType(solution, "29", id))
+                if (!cloudFlows.ContainsKey(id) && !RuleHelpers.IsDeclaredWorkflow(solution, id))
                 {
                     yield return new Finding(Id, Severity, $"Child flow '{id}' is not in the solution or its dependencies.", w.File, id);
                 }
