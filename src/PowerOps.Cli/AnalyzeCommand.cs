@@ -58,7 +58,8 @@ public static class AnalyzeCommand
             }
             else if (format == "markdown")
             {
-                MarkdownReport.Write(result, report);
+                // Capped for a comment or job summary; a file the user asked for keeps the whole report.
+                MarkdownReport.Write(result, report, outFile is null ? MarkdownReport.Limit : int.MaxValue);
             }
             else
             {
@@ -107,14 +108,17 @@ public static class AnalyzeCommand
 
         // Listed before the refusal, which must come before the work; the analysis below reuses the list.
         IReadOnlyList<string> found;
+        var unreadable = new List<string>();
         try
         {
-            found = [.. paths.SelectMany(p => SolutionDiscovery.Find(p))];
+            found = [.. paths.SelectMany(p => SolutionDiscovery.Find(p, unreadable))];
         }
         catch (Exception ex)
         {
             return Fail(ex, error);
         }
+
+        WriteUnreadable(unreadable, error);
 
         var inputs = Inputs(paths, baselineFile, found);
         if (outFile is not null && SafeWrite.Refusal(outFile, inputs) is { } refusal)
@@ -159,6 +163,15 @@ public static class AnalyzeCommand
         catch (Exception ex)
         {
             return Fail(ex, error);
+        }
+    }
+
+    /// <summary>One note per folder the search could not list, so a solution in it is not silently missing.</summary>
+    internal static void WriteUnreadable(IEnumerable<string> folders, TextWriter error)
+    {
+        foreach (var folder in folders)
+        {
+            error.WriteLine($"note: {TextReport.Clean(folder)}: a folder that could not be read, so no solution in it was found");
         }
     }
 

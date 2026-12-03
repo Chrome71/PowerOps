@@ -298,9 +298,9 @@ public class YamlReaderTests
         Assert.Equal("solutions/PowerOpsSeed/solution.yml", s.ManifestFile);
         Assert.Collection(
             s.RootComponents,
-            c => Assert.Equal(new RootComponent("1", "pops_workitem", null), c),
-            c => Assert.Equal(new RootComponent("29", null, "4c8dd007-dfcb-f111-a05c-0022480697a8"), c),
-            c => Assert.Equal(new RootComponent("300", "pops_workitems_2af60", null), c));
+            c => Assert.Equal(new RootComponent("1", "pops_workitem", null, 0), c),
+            c => Assert.Equal(new RootComponent("29", null, "4c8dd007-dfcb-f111-a05c-0022480697a8", 0), c),
+            c => Assert.Equal(new RootComponent("300", "pops_workitems_2af60", null, 0), c));
         Assert.Equal(2, s.ConnectionReferences.Count);
         Assert.NotNull(Assert.Single(s.Workflows).ClientData);
         var v = Assert.Single(s.EnvironmentVariables);

@@ -36,7 +36,8 @@ internal static class CanvasSource
     /// `Controls/` and the other JSON are not source and are never read. Each formula's file is <paramref name="path"/>.
     /// </summary>
     /// <exception cref="InvalidDataException">The package is not a zip, is over a cap, or an entry is malformed; the message starts with <paramref name="path"/> (and the entry name, for one entry).</exception>
-    public static List<CanvasFormula>? ReadMsapp(byte[] bytes, string path, string app, ReadBudget budget)
+    /// <param name="source">When set, receives each source entry's name and converted document, in the same order, so a caller can digest the source (diff).</param>
+    public static List<CanvasFormula>? ReadMsapp(byte[] bytes, string path, string app, ReadBudget budget, Action<string, XElement>? source = null)
     {
         if (bytes.Length < 2 || bytes[0] != (byte)'P' || bytes[1] != (byte)'K')
         {
@@ -59,7 +60,9 @@ internal static class CanvasSource
             var formulas = new List<CanvasFormula>();
             foreach (var (name, entry) in sources.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
-                formulas.AddRange(ReadEntry(entry, $"{path}: {name}", app, path, budget));
+                var doc = ReadEntry(entry, $"{path}: {name}", budget);
+                source?.Invoke(name, doc);
+                formulas.AddRange(Formulas(doc, app, path));
             }
 
             return formulas;
@@ -71,7 +74,7 @@ internal static class CanvasSource
         }
     }
 
-    private static List<CanvasFormula> ReadEntry(ZipArchiveEntry entry, string name, string app, string file, ReadBudget budget)
+    private static XElement ReadEntry(ZipArchiveEntry entry, string name, ReadBudget budget)
     {
         try
         {
@@ -80,7 +83,7 @@ internal static class CanvasSource
                 throw new InvalidDataException($"{name}: larger than {budget.MaxFileBytes / (1024 * 1024)} MB.");
             }
 
-            return [.. Formulas(YamlXml.Convert(SolutionParser.ReadCapped(entry.Open(), name, budget), n => budget.CountNode(name, n)), app, file)];
+            return YamlXml.Convert(SolutionParser.ReadCapped(entry.Open(), name, budget), n => budget.CountNode(name, n));
         }
         catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException && !e.Message.StartsWith(name + ": ", StringComparison.Ordinal))
         {

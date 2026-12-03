@@ -22,7 +22,10 @@ public static class SolutionDiscovery
 
     public static IReadOnlyList<string> Find(string path) => Find(path, MaxFolders);
 
-    internal static IReadOnlyList<string> Find(string path, int maxFolders)
+    /// <param name="unreadable">Receives each folder under <paramref name="path"/> that could not be listed, so its solutions were not found.</param>
+    public static IReadOnlyList<string> Find(string path, ICollection<string>? unreadable) => Find(path, MaxFolders, unreadable);
+
+    internal static IReadOnlyList<string> Find(string path, int maxFolders, ICollection<string>? unreadable = null)
     {
         var found = new List<string>();
         if (File.Exists(path))
@@ -36,7 +39,7 @@ public static class SolutionDiscovery
         else if (Directory.Exists(path))
         {
             var folders = 0;
-            Walk(path, found, path, maxFolders, ref folders);
+            Walk(path, found, path, maxFolders, ref folders, unreadable);
         }
         else if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
@@ -48,11 +51,18 @@ public static class SolutionDiscovery
         return found;
     }
 
-    private static void Walk(string dir, List<string> found, string root, int maxFolders, ref int folders)
+    private static void Walk(string dir, List<string> found, string root, int maxFolders, ref int folders, ICollection<string>? unreadable)
     {
         if (++folders > maxFolders)
         {
             throw new InvalidDataException($"{root}: more than {maxFolders} folders to search; narrow the path.");
+        }
+
+        // Options ignores a folder it can't list, so check here, once per folder, to say so instead of finding nothing.
+        if (!CanList(dir))
+        {
+            unreadable?.Add(ForwardSlashes(dir));
+            return;
         }
 
         if (File.Exists(Path.Combine(dir, "Other", "Solution.xml")))
@@ -61,23 +71,35 @@ public static class SolutionDiscovery
             return;
         }
 
-        // A YAML root: solutions/<name>/solution.yml. Only roots at or below the given path are found.
+        // A YAML root: solutions/<name>/solution.yml. Only roots at or below the given path are found; exported zips beside it still are.
         var yamlSolutions = Directory.EnumerateDirectories(dir, "solutions", Options)
             .SelectMany(s => Directory.EnumerateDirectories(s, "*", Options))
             .SelectMany(s => Directory.EnumerateFiles(s, "solution.yml", Options))
             .ToList();
-        if (yamlSolutions.Count > 0)
+        if (yamlSolutions.Count == 0)
         {
-            found.AddRange(yamlSolutions);
-            return;
+            foreach (var sub in Directory.EnumerateDirectories(dir, "*", Options).Where(d => !Skipped.Contains(Path.GetFileName(d))))
+            {
+                Walk(sub, found, root, maxFolders, ref folders, unreadable);
+            }
         }
 
-        foreach (var sub in Directory.EnumerateDirectories(dir, "*", Options).Where(d => !Skipped.Contains(Path.GetFileName(d))))
-        {
-            Walk(sub, found, root, maxFolders, ref folders);
-        }
-
+        found.AddRange(yamlSolutions);
         found.AddRange(Directory.EnumerateFiles(dir, "*.zip", Options).Where(HasRootSolutionXml));
+    }
+
+    private static bool CanList(string dir)
+    {
+        try
+        {
+            using var e = Directory.EnumerateFileSystemEntries(dir).GetEnumerator();
+            e.MoveNext();
+            return true;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
     }
 
     // Like Options, but lists the links too, so they can be reported.
@@ -145,10 +167,11 @@ public static class SolutionDiscovery
             throw new InvalidDataException($"{zipPath}: cannot be read: {e.Message}", e);
         }
 
+        List<string> names;
         try
         {
             using var zip = ZipFile.OpenRead(zipPath);
-            return zip.Entries.Any(e => e.FullName.Equals("solution.xml", StringComparison.OrdinalIgnoreCase));
+            names = [.. zip.Entries.Select(e => e.FullName)];
         }
         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
         {
@@ -159,6 +182,23 @@ public static class SolutionDiscovery
             }
 
             return false;
+        }
+
+        // The reader's names (`./solution.xml` is a manifest too); a zipped unpack folder has Other/Solution.xml instead. An unsafe name is skipped here,
+        // so a zip that is no solution is never refused, and the reader refuses it when the zip is a solution.
+        var normalized = names.Select(n => Normalized(n, zipPath)).OfType<string>().ToList();
+        return normalized.Any(ZipReader.IsRootManifest) || normalized.Any(n => n.Equals("Other/Solution.xml", StringComparison.OrdinalIgnoreCase));
+
+        static string? Normalized(string name, string zipPath)
+        {
+            try
+            {
+                return ZipReader.NormalizeName(name, zipPath);
+            }
+            catch (InvalidDataException)
+            {
+                return null;
+            }
         }
     }
 

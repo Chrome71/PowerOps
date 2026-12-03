@@ -21,9 +21,10 @@ public sealed class Baseline
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private readonly HashSet<Entry> _entries;
+    // How many findings each entry accepts: a finding listed twice accepts two of them, so a third identical one is new (a version 1 file without repeats accepts one each).
+    private readonly Dictionary<Entry, int> _entries;
 
-    private Baseline(HashSet<Entry> entries) => _entries = entries;
+    private Baseline(Dictionary<Entry, int> entries) => _entries = entries;
 
     /// <summary>Reads a baseline file; anything that is not a version 1 baseline throws <see cref="InvalidDataException"/>.</summary>
     public static Baseline Load(string path)
@@ -43,7 +44,7 @@ public sealed class Baseline
                 throw new InvalidDataException($"{path}: \"findings\" must be an array.");
             }
 
-            var entries = new HashSet<Entry>();
+            var entries = new Dictionary<Entry, int>();
             foreach (var f in findings.EnumerateArray())
             {
                 if (f.ValueKind != JsonValueKind.Object)
@@ -52,7 +53,8 @@ public sealed class Baseline
                 }
 
                 // "component" may be null or absent: some findings have none.
-                entries.Add(new Entry(Str(f, "solution", path)!, Str(f, "ruleId", path)!, Str(f, "component", path, required: false), Str(f, "message", path)!));
+                var entry = new Entry(Str(f, "solution", path)!, Str(f, "ruleId", path)!, Str(f, "component", path, required: false), Str(f, "message", path)!);
+                entries[entry] = entries.GetValueOrDefault(entry) + 1;
             }
 
             return new Baseline(entries);
@@ -68,12 +70,11 @@ public sealed class Baseline
         }
     }
 
-    /// <summary>Writes every finding of <paramref name="result"/> as a baseline (sorted, duplicates collapsed, "\n" line endings, trailing newline).</summary>
+    /// <summary>Writes every finding of <paramref name="result"/> as a baseline (sorted, one entry per occurrence so identical findings keep their count, "\n" line endings, trailing newline).</summary>
     public static void Write(AnalysisResult result, TextWriter writer)
     {
         var findings = result.Solutions
             .SelectMany(s => s.Findings.Select(f => new Entry(s.Solution.UniqueName, f.RuleId, f.Component, f.Message)))
-            .Distinct()
             .OrderBy(e => e.Solution, StringComparer.Ordinal)
             .ThenBy(e => e.RuleId, StringComparer.Ordinal)
             .ThenBy(e => e.Component, StringComparer.Ordinal)
@@ -86,9 +87,20 @@ public sealed class Baseline
     public AnalysisResult Apply(AnalysisResult result)
     {
         var dropped = 0;
+        var left = new Dictionary<Entry, int>(_entries);
         var solutions = result.Solutions.Select(s =>
         {
-            var kept = s.Findings.Where(f => !_entries.Contains(new Entry(s.Solution.UniqueName, f.RuleId, f.Component, f.Message))).ToList();
+            var kept = s.Findings.Where(f =>
+            {
+                var entry = new Entry(s.Solution.UniqueName, f.RuleId, f.Component, f.Message);
+                if (left.GetValueOrDefault(entry) is var n && n > 0)
+                {
+                    left[entry] = n - 1;
+                    return false;
+                }
+
+                return true;
+            }).ToList();
             dropped += s.Findings.Count - kept.Count;
             return s with { Findings = kept };
         }).ToList();

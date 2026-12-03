@@ -177,10 +177,12 @@ A Copilot Studio workspace in `.mcs.yml` form is read after `pac copilot pack` m
 
 `baseline [path...] [--out <file>]` runs the same analysis and writes the findings it found to a JSON file (default `powerops-baseline.json`).
 A finding matches the baseline on solution unique name, rule id, component and message, not on file, so a baseline made from an exported zip also works for the unpacked folder.
-An unreadable or invalid baseline file is a usage error (exit `2`).
+The baseline lists each finding as often as it occurs, and an entry accepts one finding, so a third identical finding is new against a baseline that lists two; a baseline written before this lists identical findings once, so run `baseline` again to accept them all.
+An unreadable or invalid baseline file is a usage error (exit `2`), and `baseline` replaces each URL on stderr with a placeholder, as `analyze` does.
 
 ### Output
 
+Markdown on stdout longer than 60,000 characters becomes an excerpt that fits in a pull request comment: the summary, then whole rows of findings, errors first, and a note on how many it left out; `--out` keeps the whole report.
 In SARIF a file under the current folder has a relative URI, and one outside it (an absolute path, or one through `..`) has an absolute `file:` URI, which code scanning makes relative to the repository it checked out.
 
 A rule whose input is outside the export, such as a view or a parent permission that is not in the solution, prints a `note:` line on stderr instead of a finding, and the exit code doesn't change; at most 20 such lines are printed, as with the notes about links inside a solution, then one line gives the count of the rest and the rules they belong to, such as `note: and 7 more checks not done (PO022, PO023)`.
@@ -246,9 +248,9 @@ Some changes carry a risk label:
 - and `same-version` (on every change when the two solutions have the same unique name, ignoring case, and equal versions, compared as `deploy plan` compares them: `deploy plan` would `skip` a zip built from the new one, so raise the version; the label belongs to the pair, so it is on every change of such a diff and a consumer may read it from any one).
 
 When `changes` is empty and `notCompared` is non-empty, text and Markdown summarize the run as `no changes in the parts compared; <n> not compared` instead of `no changes`.
-Markdown is cut at a whole row below 60,000 characters, with a note on how many changes were left out, so it fits in a pull request comment.
+Markdown is cut at a whole row below 60,000 characters, with a note on how many changes were left out, so it fits in a pull request comment; when it is cut, the changes with a risk other than `same-version` come first, and the not-compared list keeps at most 20 lines and a quarter of the room.
 JSON follows [docs/schemas/diff.schema.json](schemas/diff.schema.json).
-Its `schemaVersion` is 4 (`deploy plan` is at 3, `drift` and `inventory` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, and version 4 added the eight structural component kinds, top-level `canonicalizerVersion` (`1`), `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes ([Versioning](schemas/README.md#versioning)).
+Its `schemaVersion` is 5 (`deploy plan` is at 3, `drift` and `inventory` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, version 5 moved `canonicalizerVersion` to `2` and added the `uncompared` kind `componentFamily`, and version 4 added the eight structural component kinds, top-level `canonicalizerVersion`, `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes ([Versioning](schemas/README.md#versioning)).
 
 ### Exit codes
 

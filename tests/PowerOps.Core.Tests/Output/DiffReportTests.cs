@@ -164,13 +164,71 @@ public class DiffReportTests
         var jsonOut = new StringWriter();
         DiffReport.WriteJson(withStructural, jsonOut);
         var json = jsonOut.ToString();
-        Assert.Contains("\"schemaVersion\": 4", json);
-        Assert.Contains("\"canonicalizerVersion\": 1", json);
+        Assert.Contains("\"schemaVersion\": 5", json);
+        Assert.Contains("\"canonicalizerVersion\": 2", json);
         Assert.Contains("\"complete\": false", json);
         Assert.Contains("\"mode\": \"canonical-structured\"", json);
         Assert.Contains("\"afterDigest\":", json);
         Assert.DoesNotContain("\"beforeDigest\":", json);
         Assert.Contains("\"unread\": [", json);
         Assert.Contains("\"uncompared\": [", json);
+    }
+
+    // 300 root components (no risk but same-version) after 300 connection references (a real risk) in key order: rootComponent sorts after connectionReference in Compare, so put the risky ones last.
+    private static DiffResult Mixed(int notCompared = 0)
+    {
+        var r = SolutionDiff.Compare(B.Empty(), B.Empty() with
+        {
+            RootComponents = [.. Enumerable.Range(0, 300).Select(i => new RootComponent("1", $"demo_table{i:D4}", null))],
+            ConnectionReferences = [.. Enumerable.Range(0, 300).Select(i => B.Ref($"demo_ref{i:D4}"))],
+        });
+        return r with
+        {
+            Changes = [.. r.Changes.OrderBy(c => c.Component == "connectionReference" ? 1 : 0)],
+            NotCompared = [.. Enumerable.Range(0, notCompared).Select(i => $"agent 'a{i:D3}': instructions not compared")],
+        };
+    }
+
+    [Theory]
+    [InlineData(1500)]
+    [InlineData(4000)]
+    [InlineData(20000)]
+    [InlineData(DiffReport.MarkdownLimit)]
+    public void Markdown_never_passes_its_limit_and_ends_every_row_and_line_whole(int max)
+    {
+        foreach (var r in new[] { Mixed(), Mixed(notCompared: 100), Many(0) with { NotCompared = [.. Enumerable.Range(0, 3000).Select(i => $"agent 'a{i:D4}': x")] } })
+        {
+            var text = Markdown(r, max);
+
+            Assert.True(text.Length <= max, $"{text.Length} > {max}");
+            Assert.EndsWith("\n", text);
+            Assert.All(text.Split('\n').Where(l => l.StartsWith("| ", StringComparison.Ordinal)), l => Assert.EndsWith(" |", l));
+        }
+    }
+
+    [Fact]
+    public void A_cut_table_shows_the_changes_with_a_real_risk_first()
+    {
+        var text = Markdown(Mixed(), 20000);
+
+        var rows = text.Split('\n').Where(l => l.StartsWith("| added", StringComparison.Ordinal)).ToList();
+        Assert.True(rows.Count is > 0 and < 600);
+        Assert.All(rows.Take(Math.Min(rows.Count, 300)), l => Assert.Contains("| connectionReference |", l));
+        Assert.Contains($"_{600 - rows.Count} more changes not shown", text);
+
+        // Uncut, the order is the diff's own.
+        Assert.StartsWith("| added | rootComponent |", Markdown(Mixed(), int.MaxValue).Split('\n').First(l => l.StartsWith("| added", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void With_changes_to_show_a_cut_not_compared_list_keeps_at_most_20_lines()
+    {
+        var text = Markdown(Mixed(notCompared: 100), 20000);
+
+        var listed = Regex.Matches(text, @"^- agent 'a\d{3}'", RegexOptions.Multiline).Count;
+        Assert.Equal(20, listed);
+        Assert.Contains("- and 80 more. Use `--format json` for the full list.\n", text);
+        Assert.True(text.IndexOf("**Not compared:**", StringComparison.Ordinal) < text.IndexOf("| Change |", StringComparison.Ordinal));
+        Assert.Contains("more changes not shown", text);
     }
 }

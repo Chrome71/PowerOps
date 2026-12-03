@@ -136,11 +136,42 @@ internal static class StructuralReader
         }
     }
 
+    /// <summary>The tables without EntityInfo that have a ribbon, a form or a view: segmented tables whose children diff still compares. A bare shell stays out.</summary>
+    public static IEnumerable<SolutionTable> PartialTables(List<SolutionTable> shells, List<SolutionForm> forms, List<SolutionView> views)
+    {
+        var withChildren = forms.Select(f => f.Table).Concat(views.Select(v => v.Table)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return shells.Where(s => s.RibbonDigest is not null || withChildren.Contains(s.Name)).ToList();
+    }
+
+    /// <summary>
+    /// Folders, then root files, that no reader compared. An unpacked folder's `AppModuleSiteMaps/&lt;name&gt;/` and `WebResources/**.data.xml` (with the content file beside each)
+    /// are counted as the `customizationsElement` an exported zip holds them in, one per site map or web resource, so a folder and its zip report them alike.
+    /// </summary>
     public static void AddFolderAndFileUncompared(IEnumerable<string> remainingPaths, List<UncomparedItem> uncompared)
     {
+        var remaining = remainingPaths.ToList();
+        var siteMaps = remaining
+            .Where(p => p.StartsWith("AppModuleSiteMaps/", StringComparison.OrdinalIgnoreCase) && p.Count(c => c == '/') >= 2)
+            .ToList();
+        var webResources = remaining
+            .Where(p => p.StartsWith("WebResources/", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".data.xml", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var absorbed = new HashSet<string>(siteMaps.Concat(webResources), StringComparer.OrdinalIgnoreCase);
+        var all = remaining.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        absorbed.UnionWith(webResources.Select(p => p[..^".data.xml".Length]).Where(all.Contains));
+        if (siteMaps.Count > 0)
+        {
+            uncompared.Add(new UncomparedItem("customizationsElement", "AppModuleSiteMaps", siteMaps.Select(p => p.Split('/')[1]).Distinct(StringComparer.OrdinalIgnoreCase).Count()));
+        }
+
+        if (webResources.Count > 0)
+        {
+            uncompared.Add(new UncomparedItem("customizationsElement", "WebResources", webResources.Count));
+        }
+
         var folders = new Dictionary<string, (string Source, int Count)>(StringComparer.OrdinalIgnoreCase);
         var rootFiles = new List<string>();
-        foreach (var p in remainingPaths.Order(StringComparer.Ordinal))
+        foreach (var p in remaining.Where(p => !absorbed.Contains(p)).Order(StringComparer.Ordinal))
         {
             var slash = p.IndexOf('/');
             if (slash < 0)

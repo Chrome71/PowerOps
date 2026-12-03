@@ -155,9 +155,6 @@ public class CanvasReaderTests
     [Theory]
     [InlineData("Controls\\1.json")]
     [InlineData("Src/notes.txt")]
-    [InlineData("../Src/x.pa.yaml")]
-    [InlineData("/Src/x.pa.yaml")]
-    [InlineData("C:/Src/x.pa.yaml")]
     [InlineData("Other/Src/x.pa.yaml")]
     public void Other_entries_are_not_read_and_leave_the_app_without_source(string entry)
     {
@@ -168,6 +165,29 @@ public class CanvasReaderTests
 
         Assert.Empty(s.CanvasFormulas);
         Assert.Equal(Msapp, Assert.Single(s.CanvasAppsWithoutSource));
+    }
+
+    [Theory]
+    [InlineData("../Src/x.pa.yaml")]
+    [InlineData("/Src/x.pa.yaml")]
+    [InlineData("C:/Src/x.pa.yaml")]
+    public void An_msapp_entry_with_a_rooted_or_parent_path_is_refused_with_the_package_path(string entry)
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), (entry, AppYaml));
+
+        var e = Assert.Throws<InvalidDataException>(() => Read(t));
+
+        Assert.Contains($"{Msapp}: entry '{entry}'", e.Message);
+    }
+
+    [Fact]
+    public void A_dotted_source_entry_is_read_as_its_plain_name()
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), ("./Src//App.pa.yaml", AppYaml));
+
+        Assert.NotEmpty(Read(t).CanvasFormulas);
     }
 
     [Fact]

@@ -33,7 +33,9 @@ fi
 # shortcut: GitHub documents no comment size limit, so 65000 bytes is a cautious guess; raise it if GitHub documents one.
 if [ "$(wc -c < "$body")" -gt 65000 ]; then
   to_summary
-  printf '%s\nThe PowerOps report is too long for a comment; it is in the job summary of this run.\n' "$marker" > "$body"
+  # Its start, cut to whole lines (sed drops the last, possibly cut, line and so any cut UTF-8 character), then a note; the summary has all of it.
+  { printf '%s\n' "$marker"; head -c 60000 "$PO_COMMENT" | sed '$d'
+    printf '\n_The PowerOps report is too long for a comment; this is its start, and the whole report is in the job summary of this run._\n'; } > "$body"
 fi
 
 # The first comment by the bot that starts with the marker (gh applies the filter to each page).

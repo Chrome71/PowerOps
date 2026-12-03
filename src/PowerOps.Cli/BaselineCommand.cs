@@ -23,7 +23,8 @@ public static class BaselineCommand
         command.SetAction(parse =>
         {
             var file = parse.GetValue(outFile)!;
-            return AnalyzeCommand.Run(parse.GetValue(paths)!, null, file, error, (result, inputs) =>
+            // stderr is redacted as analyze's is by default; the baseline file keeps the findings' text, which matching needs.
+            return AnalyzeCommand.Run(parse.GetValue(paths)!, null, file, new Redaction.Writer(error), (result, inputs) =>
             {
                 var json = new StringWriter();
                 Baseline.Write(result, json);

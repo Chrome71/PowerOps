@@ -75,7 +75,7 @@ public class DiffCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Equal("", output);
-        Assert.Contains("\"schemaVersion\": 4", File.ReadAllText(file));
+        Assert.Contains("\"schemaVersion\": 5", File.ReadAllText(file));
     }
 
     [Fact]
@@ -230,35 +230,38 @@ public class DiffCommandTests : IDisposable
 
     private static readonly string Learn = "cr123_loanhelper_abc123.tool.MicrosoftLearnDocsMCP-MicrosoftLearnDocsMCPServer_Liw";
 
+    // The new-UI agent's settings component (type 18) is not compared, so every diff of it says so, once.
+    private const string NewUiSettings = "agent 'cr123_loanhelper_abc123': 1 component not read as tools, so a change to it is not compared: 1 'componenttype 18'";
+
     [Theory]
     [InlineData("v1.zip", "v2.zip")]
     [InlineData("v2.zip", "v1.zip")]
-    public void Changed_instructions_of_a_new_ui_agent_exit_one_with_the_risk_and_no_note(string from, string to)
+    public void Changed_instructions_of_a_new_ui_agent_exit_one_with_the_risk_and_only_the_settings_note(string from, string to)
     {
         var (code, output, err) = Run("diff", Path.Combine(NewUi, from), Path.Combine(NewUi, to));
 
         Assert.Equal(1, code);
         Assert.Contains("  changed agent cr123_loanhelper_abc123: instructions changed [risk: agent-instructions, same-version]\n", output.ReplaceLineEndings("\n"));
         Assert.Contains("1 change (0 added, 0 removed, 1 changed)", output);
-        Assert.Equal("", err);
+        Assert.Equal($"note: {NewUiSettings}\n", err.ReplaceLineEndings("\n"));
         using var json = System.Text.Json.JsonDocument.Parse(Run("diff", Path.Combine(NewUi, from), Path.Combine(NewUi, to), "--format", "json").Out);
-        Assert.Empty(json.RootElement.GetProperty("notCompared").EnumerateArray());
+        Assert.Equal([NewUiSettings], json.RootElement.GetProperty("notCompared").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(["agent-instructions", "same-version"], json.RootElement.GetProperty("changes")[0].GetProperty("risks").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Theory]
     [InlineData("v1.zip", "v1-no-learn-tool.zip", "  removed agentTool cr123_loanhelper_abc123.tool.MicrosoftLearnDocsMCP-MicrosoftLearnDocsMCPServer_Liw [risk: removed-component, agent-tool, same-version]\n", "1 change (0 added, 1 removed, 0 changed)")]
     [InlineData("v1-no-learn-tool.zip", "v1.zip", "  added agentTool cr123_loanhelper_abc123.tool.MicrosoftLearnDocsMCP-MicrosoftLearnDocsMCPServer_Liw [risk: agent-tool, same-version]\n", "1 change (1 added, 0 removed, 0 changed)")]
-    public void A_removed_or_added_learn_tool_of_a_new_ui_agent_exits_one_with_the_tool_risks_and_no_note(string from, string to, string line, string summary)
+    public void A_removed_or_added_learn_tool_of_a_new_ui_agent_exits_one_with_the_tool_risks_and_only_the_settings_note(string from, string to, string line, string summary)
     {
         var (code, output, err) = Run("diff", Path.Combine(NewUi, from), Path.Combine(NewUi, to));
 
         Assert.Equal(1, code);
         Assert.Contains(line, output.ReplaceLineEndings("\n"));
         Assert.Contains(summary, output);
-        Assert.Equal("", err);
+        Assert.Equal($"note: {NewUiSettings}\n", err.ReplaceLineEndings("\n"));
         using var json = System.Text.Json.JsonDocument.Parse(Run("diff", Path.Combine(NewUi, from), Path.Combine(NewUi, to), "--format", "json").Out);
-        Assert.Empty(json.RootElement.GetProperty("notCompared").EnumerateArray());
+        Assert.Equal([NewUiSettings], json.RootElement.GetProperty("notCompared").EnumerateArray().Select(e => e.GetString()));
         var change = Assert.Single(json.RootElement.GetProperty("changes").EnumerateArray());
         Assert.Equal(Learn, change.GetProperty("key").GetString());
     }
@@ -283,19 +286,22 @@ public class DiffCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Contains($"  changed agentTool {Tool}: mode: Invoker → Maker [risk: agent-tool, same-version]\n", output.ReplaceLineEndings("\n"));
-        Assert.Equal("", err);
+        // No tool is left unread; the agent's one topic is not compared, and says so.
+        const string Topic = "agent 'demo_Helper': 1 component not read as tools, so a change to it is not compared: 1 'AdaptiveDialog'";
+        Assert.Equal($"note: {Topic}\n", err.ReplaceLineEndings("\n"));
         using var json = System.Text.Json.JsonDocument.Parse(Run("diff", folder, copy, "--format", "json").Out);
-        Assert.Empty(json.RootElement.GetProperty("notCompared").EnumerateArray());
+        Assert.Equal([Topic], json.RootElement.GetProperty("notCompared").EnumerateArray().Select(e => e.GetString()));
+        Assert.False(json.RootElement.GetProperty("complete").GetBoolean());
     }
 
     [Fact]
-    public void A_new_ui_agent_against_itself_exits_zero_with_no_note()
+    public void A_new_ui_agent_against_itself_exits_zero_with_only_the_settings_note()
     {
         var (code, output, err) = Run("diff", Path.Combine(NewUi, "v1.zip"), Path.Combine(NewUi, "v1.zip"));
 
         Assert.Equal(0, code);
-        Assert.Contains("no changes", output);
-        Assert.Equal("", err);
+        Assert.Contains("no changes in the parts compared; 1 not compared", output);
+        Assert.Equal($"note: {NewUiSettings}\n", err.ReplaceLineEndings("\n"));
     }
 
     [Fact]

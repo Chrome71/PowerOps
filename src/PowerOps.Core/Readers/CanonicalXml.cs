@@ -5,10 +5,10 @@ using System.Xml.Linq;
 
 namespace PowerOps.Core.Readers;
 
-/// <summary>Deterministic canonical XML normalization and SHA-256 digests for structural diffing (canonicalizerVersion 1).</summary>
+/// <summary>Deterministic canonical XML normalization and SHA-256 digests for structural diffing (canonicalizerVersion 2: app-module components are order-invariant).</summary>
 internal static class CanonicalXml
 {
-    public const int CanonicalizerVersion = 1;
+    public const int CanonicalizerVersion = 2;
 
     public static string Sha256(string text) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -78,6 +78,21 @@ internal static class CanonicalXml
             if (!comps.HasElements && !comps.HasAttributes)
             {
                 comps.Remove();
+                continue;
+            }
+
+            // The component set is a set: sort it in place (duplicates kept), so other children keep their positions.
+            var slots = comps.Elements("AppModuleComponent").ToList();
+            var sorted = slots
+                .Select(c => (Element: new XElement(c), Text: CanonicalText(c)))
+                .OrderBy(c => ((string?)c.Element.Attribute("type"))?.Trim(), StringComparer.Ordinal)
+                .ThenBy(c => SolutionParser.NormalizeId((string?)c.Element.Attribute("id")), StringComparer.Ordinal)
+                .ThenBy(c => ((string?)c.Element.Attribute("schemaName"))?.Trim(), StringComparer.Ordinal)
+                .ThenBy(c => c.Text, StringComparer.Ordinal)
+                .ToList();
+            for (var i = 0; i < slots.Count; i++)
+            {
+                slots[i].ReplaceWith(sorted[i].Element);
             }
         }
 

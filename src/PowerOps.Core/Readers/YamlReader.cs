@@ -163,10 +163,11 @@ public static partial class YamlReader
                 uncompared);
         }
 
+        var managed = SolutionParser.Text(manifest, "Managed");
         return new Solution(
             UniqueName: SolutionParser.Text(manifest, "UniqueName") ?? "",
             Version: SolutionParser.Text(manifest, "Version") ?? "",
-            Managed: SolutionParser.Text(manifest, "Managed") == "1",
+            Managed: managed == "1",
             Publisher: new Publisher(
                 SolutionParser.Text(publisher, "UniqueName") ?? "",
                 SolutionParser.Text(publisher, "CustomizationPrefix") ?? ""),
@@ -195,8 +196,13 @@ public static partial class YamlReader
             CanvasSourceDigests = canvasSourceDigests,
             Unread = unread,
             Uncompared = uncompared,
+            Both = managed == "2",
+            UnreadFamilies = UnreadFamilies,
         };
     }
+
+    /// <summary>The diffed component kinds this reader does not read, so a diff against another layout claims none of them added or removed.</summary>
+    internal static readonly IReadOnlyList<string> UnreadFamilies = ["agent", "appModule", "role"];
 
     private static string? Find(YamlRoot root, string path) => root.Paths.TryGetValue(path, out var actual) ? actual : null;
 
@@ -320,6 +326,14 @@ public static partial class YamlReader
         }
 
         var tableNamesByFolder = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var shells = new List<SolutionTable>();
+
+        // One pass over the files, not one per table.
+        var byPath = solutionFiles.ToDictionary(p => p, StringComparer.OrdinalIgnoreCase);
+        var columnsByTable = solutionFiles
+            .Select(p => (Path: p, Match: ColumnYmlPath().Match(p)))
+            .Where(x => x.Match.Success)
+            .ToLookup(x => x.Match.Groups[1].Value, StringComparer.OrdinalIgnoreCase);
 
         foreach (var folderT in tableFolders)
         {
@@ -328,7 +342,7 @@ public static partial class YamlReader
                 break;
             }
 
-            var entityPath = solutionFiles.FirstOrDefault(p => p.Equals($"entities/{folderT}/entity.yml", StringComparison.OrdinalIgnoreCase));
+            var entityPath = byPath.GetValueOrDefault($"entities/{folderT}/entity.yml");
             XElement? entityEl = null;
             if (entityPath is not null)
             {
@@ -359,15 +373,14 @@ public static partial class YamlReader
             tableNamesByFolder[folderT] = tableName;
 
             var columns = new List<SolutionColumn>();
-            foreach (var colPath in solutionFiles.Where(p => ColumnYmlPath().Match(p) is { Success: true } m
-                && m.Groups[1].Value.Equals(folderT, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal))
+            foreach (var (colPath, colMatch) in columnsByTable[folderT].OrderBy(x => x.Path, StringComparer.Ordinal))
             {
                 if (DiscardIfBudgetExceeded())
                 {
                     break;
                 }
 
-                var colStem = ColumnYmlPath().Match(colPath).Groups[2].Value;
+                var colStem = colMatch.Groups[2].Value;
                 try
                 {
                     var attr = root.LoadDiffYaml(colPath, diffBudget).Element("attribute");
@@ -396,7 +409,7 @@ public static partial class YamlReader
             }
 
             string? ribbonDigest = null;
-            var ribPath = solutionFiles.FirstOrDefault(p => p.Equals($"entities/{folderT}/ribbondiffs/ribbondiff.yml", StringComparison.OrdinalIgnoreCase));
+            var ribPath = byPath.GetValueOrDefault($"entities/{folderT}/ribbondiffs/ribbondiff.yml");
             if (ribPath is not null)
             {
                 try
@@ -430,6 +443,7 @@ public static partial class YamlReader
             if (entityEl.Element("EntityInfo")?.Element("entity") is null)
             {
                 unread.Add(new UnreadItem("table", tableName, "missing-entity-info"));
+                shells.Add(new SolutionTable(tableName, entityPath!, CanonicalXml.TableSettingsDigest(entityEl), ribbonDigest, []) { Partial = true });
                 continue;
             }
 
@@ -448,19 +462,20 @@ public static partial class YamlReader
                 var m = FormYmlPath().Match(formPath);
                 var folderT = m.Groups[1].Value;
                 var kind = m.Groups[2].Value;
-                var folderId = m.Groups[3].Value;
+                var stem = StructuralReader.IdOrStem(null, m.Groups[3].Value);
                 var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
+                var unreadForm = new UnreadItem("form", stem, "unreadable-xml") { Scope = new(tableName, kind, stem) };
                 try
                 {
                     var sf = root.LoadDiffYaml(formPath, diffBudget).Element("systemform");
                     if (sf is null)
                     {
-                        unread.Add(new UnreadItem("form", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                        unread.Add(unreadForm);
                         continue;
                     }
 
-                    var id = StructuralReader.IdOrStem(SolutionParser.Text(sf, "formid"), folderId);
-                    forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), formPath));
+                    var id = StructuralReader.IdOrStem(SolutionParser.Text(sf, "formid"), stem);
+                    forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), formPath) { Stem = stem });
                 }
                 catch (InvalidDataException)
                 {
@@ -469,7 +484,7 @@ public static partial class YamlReader
                         break;
                     }
 
-                    unread.Add(new UnreadItem("form", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                    unread.Add(unreadForm);
                 }
             }
         }
@@ -485,19 +500,20 @@ public static partial class YamlReader
 
                 var m = ViewYmlPath().Match(viewPath);
                 var folderT = m.Groups[1].Value;
-                var folderId = m.Groups[2].Value;
+                var stem = StructuralReader.IdOrStem(null, m.Groups[2].Value);
                 var tableName = tableNamesByFolder.GetValueOrDefault(folderT, folderT);
+                var unreadView = new UnreadItem("view", stem, "unreadable-xml") { Scope = new(tableName, null, stem) };
                 try
                 {
                     var sq = root.LoadDiffYaml(viewPath, diffBudget).Element("savedquery");
                     if (sq is null)
                     {
-                        unread.Add(new UnreadItem("view", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                        unread.Add(unreadView);
                         continue;
                     }
 
-                    var id = StructuralReader.IdOrStem(SolutionParser.Text(sq, "savedqueryid"), folderId);
-                    views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), viewPath));
+                    var id = StructuralReader.IdOrStem(SolutionParser.Text(sq, "savedqueryid"), stem);
+                    views.Add(new SolutionView(id, tableName, StructuralReader.ViewName(sq, tableName), CanonicalXml.Sha256(CanonicalXml.CanonicalText(sq)), viewPath) { Stem = stem });
                 }
                 catch (InvalidDataException)
                 {
@@ -506,9 +522,14 @@ public static partial class YamlReader
                         break;
                     }
 
-                    unread.Add(new UnreadItem("view", StructuralReader.IdOrStem(null, folderId), "unreadable-xml"));
+                    unread.Add(unreadView);
                 }
             }
+        }
+
+        if (!diffBudget.Exceeded)
+        {
+            tables.AddRange(StructuralReader.PartialTables(shells, forms, views));
         }
 
         // Uncompared files strictly within solutionFiles (excluding ignored container and editor-state files).

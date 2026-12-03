@@ -153,6 +153,54 @@ public class SolutionDiscoveryTests
         Assert.StartsWith(zip + ":", e.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Zips_beside_a_yaml_root_are_found_too_and_a_dotted_or_unpacked_zip_is_a_solution_while_an_unsafe_name_in_another_zip_is_skipped()
+    {
+        using var t = new TempFolder().Write("solutions/Demo/solution.yml", "x");
+        CreateZip(Path.Combine(t.Path, "export.zip"), "./solution.xml");
+        CreateZip(Path.Combine(t.Path, "unpacked.zip"), "Other/Solution.xml");
+        CreateZip(Path.Combine(t.Path, "notes.zip"), "../readme.txt");
+
+        Assert.Equal(
+            [Path.Combine(t.Path, "export.zip"), Path.Combine(t.Path, "solutions", "Demo", "solution.yml"), Path.Combine(t.Path, "unpacked.zip")],
+            SolutionDiscovery.Find(t.Path));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void A_folder_that_cannot_be_listed_is_reported_and_the_rest_is_still_found()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix modes.");
+        using var t = new TempFolder().Write("ok/Other/Solution.xml", "x").Write("locked/inner/Other/Solution.xml", "x");
+        var locked = Path.Combine(t.Path, "locked");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            Assert.SkipWhen(CanList(locked), "Running as a user that reads any folder.");
+            var unreadable = new List<string>();
+
+            Assert.Equal([Path.Combine(t.Path, "ok")], SolutionDiscovery.Find(t.Path, unreadable));
+            Assert.Equal([locked], unreadable);
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    private static bool CanList(string dir)
+    {
+        try
+        {
+            _ = Directory.EnumerateFileSystemEntries(dir).Any();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private static void CreateZip(string path, string entry)
     {
         using var zip = ZipFile.Open(path, ZipArchiveMode.Create);

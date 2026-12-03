@@ -60,6 +60,32 @@ public class ReportTests
     public void Markdown_report_matches_golden() => Golden.Verify(Markdown(Fixtures()), "analyze-fixtures.md");
 
     [Fact]
+    public void A_markdown_report_too_long_for_a_comment_becomes_an_excerpt_of_whole_rows_errors_first()
+    {
+        var findings = Enumerable.Range(0, 400)
+            .Select(i => new Finding(i % 2 == 0 ? "PO011" : "PO001", i % 2 == 0 ? Severity.Warning : Severity.Error, $"finding {i:D3} " + new string('x', 80), "f.xml", $"c{i:D3}"))
+            .ToList();
+        var r = One(findings);
+        var small = One(findings.Take(2).ToList());
+
+        var w = new StringWriter();
+        MarkdownReport.Write(r, w, 8000);
+        var text = w.ToString();
+
+        Assert.True(text.Length <= 8000, $"{text.Length} chars");
+        var rows = text.Split('\n').Where(l => l.StartsWith("| error", StringComparison.Ordinal) || l.StartsWith("| warning", StringComparison.Ordinal)).ToList();
+        Assert.InRange(rows.Count, 1, 199);
+        Assert.All(rows, l => Assert.StartsWith("| error", l));
+        Assert.All(rows, l => Assert.EndsWith(" |", l));
+        Assert.Contains($"_Showing {rows.Count} of 400 findings, errors first", text);
+
+        var full = new StringWriter();
+        MarkdownReport.Write(small, full, 8000);
+        Assert.Equal(Markdown(small), full.ToString());
+        Assert.DoesNotContain("_Showing", full.ToString());
+    }
+
+    [Fact]
     public void Markdown_without_findings_says_so()
     {
         Assert.Equal(

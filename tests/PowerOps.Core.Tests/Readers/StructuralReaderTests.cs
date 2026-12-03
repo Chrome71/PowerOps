@@ -314,7 +314,7 @@ public class StructuralReaderTests
             .Write("Entities/stx_Partial/Entity.xml", "<Entity><Name>stx_Partial</Name><EntityInfo><entity Name=\"stx_Partial\"></entity></EntityInfo></Entity>");
 
         var sol = SolutionLoader.Load(t.Path, new LoadContext { IncludeStructure = true });
-        Assert.Contains(new UnreadItem("form", "00000000-0000-0000-0000-000000000001", "unreadable-xml"), sol.Unread);
+        Assert.Contains(new UnreadItem("form", "00000000-0000-0000-0000-000000000001", "unreadable-xml") { Scope = new("stx_Item", "main", "00000000-0000-0000-0000-000000000001") }, sol.Unread);
         Assert.Contains(new UnreadItem("ribbon", "stx_Item", "unreadable-xml"), sol.Unread);
         Assert.Contains(new UnreadItem("table", "stx_Shell", "missing-entity-info"), sol.Unread);
         var partial = Assert.Single(sol.Tables, x => x.Name == "stx_Partial");
@@ -335,8 +335,8 @@ public class StructuralReaderTests
         var ySol = SolutionLoader.Load(Path.Combine(y.Path, "solutions", "Demo", "solution.yml"), new LoadContext { IncludeStructure = true });
         Assert.Contains(new UnreadItem("table", "stx_bad", "unreadable-xml"), ySol.Unread);
         Assert.Contains(new UnreadItem("column", "stx_bad.stx_col", "unreadable-xml"), ySol.Unread);
-        Assert.Contains(new UnreadItem("form", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "unreadable-xml"), ySol.Unread);
-        Assert.Contains(new UnreadItem("view", "11111111-2222-3333-4444-555555555555", "unreadable-xml"), ySol.Unread);
+        Assert.Contains(new UnreadItem("form", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "unreadable-xml") { Scope = new("stx_bad", "main", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee") }, ySol.Unread);
+        Assert.Contains(new UnreadItem("view", "11111111-2222-3333-4444-555555555555", "unreadable-xml") { Scope = new("stx_bad", null, "11111111-2222-3333-4444-555555555555") }, ySol.Unread);
         Assert.Contains(new UnreadItem("ribbon", "stx_bad", "unreadable-xml"), ySol.Unread);
     }
 
@@ -442,7 +442,7 @@ public class StructuralReaderTests
         var closeTags = string.Concat(Enumerable.Repeat("</a>", SolutionParser.MaxXmlDepth + 5));
         deep.Write("Entities/stx_Item/FormXml/main/{00000000-0000-0000-0000-000000000001}.xml", $"<forms>{openTags}{closeTags}</forms>");
         var deepSol = SolutionLoader.Load(deep.Path, new LoadContext { IncludeStructure = true });
-        Assert.Contains(new UnreadItem("form", "00000000-0000-0000-0000-000000000001", "unreadable-xml"), deepSol.Unread);
+        Assert.Contains(deepSol.Unread, u => u is { Kind: "form", Key: "00000000-0000-0000-0000-000000000001", Reason: "unreadable-xml" });
     }
 
     [Fact]

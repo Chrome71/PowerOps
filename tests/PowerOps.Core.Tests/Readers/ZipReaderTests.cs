@@ -95,21 +95,56 @@ public class ZipReaderTests
         Assert.Null(Assert.Single(wfs, w => w.Id == "bb-22").PrimaryEntity);
     }
 
-    [Fact]
-    public void Ignores_entries_with_parent_segments_or_rooted_paths()
+    [Theory]
+    [InlineData("../evil/environmentvariabledefinitions/evil_A/environmentvariabledefinition.xml", "'..' segment")]
+    [InlineData("a/../../environmentvariabledefinitions/evil_B/environmentvariabledefinition.xml", "'..' segment")]
+    [InlineData("/environmentvariabledefinitions/evil_C/environmentvariabledefinition.xml", "rooted path")]
+    [InlineData("\\environmentvariabledefinitions/evil_C/environmentvariabledefinition.xml", "rooted path")]
+    [InlineData("C:/environmentvariabledefinitions/evil_D/environmentvariabledefinition.xml", "rooted path")]
+    [InlineData("./.", "empty name")]
+    public void Refuses_entries_with_parent_segments_rooted_paths_or_empty_names(string entry, string why)
     {
-        const string envDef = "<environmentvariabledefinition schemaname=\"evil_A\" />";
+        using var t = Zip(out var zip, ("solution.xml", SolutionXml.Manifest(prefix: "good")), (entry, "<x />"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+
+        Assert.StartsWith(zip + ": entry ", e.Message);
+        Assert.Contains(why, e.Message);
+    }
+
+    [Fact]
+    public void Dot_segments_and_doubled_slashes_name_the_same_entry_and_two_spellings_of_one_name_are_refused()
+    {
         using var t = Zip(out var zip,
-            ("solution.xml", SolutionXml.Manifest(prefix: "good")),
-            ("../evil/environmentvariabledefinitions/evil_A/environmentvariabledefinition.xml", envDef),
-            ("a/../../environmentvariabledefinitions/evil_B/environmentvariabledefinition.xml", envDef),
-            ("/environmentvariabledefinitions/evil_C/environmentvariabledefinition.xml", envDef),
-            ("C:/environmentvariabledefinitions/evil_D/environmentvariabledefinition.xml", envDef));
+            ("./solution.xml", SolutionXml.Manifest(prefix: "dotted")),
+            ("environmentvariabledefinitions//demo_A/./environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"demo_A\" />"));
 
         var s = ZipReader.Read(zip);
 
-        Assert.Equal("good", s.Publisher.Prefix);
-        Assert.Empty(s.EnvironmentVariables);
+        Assert.Equal("dotted", s.Publisher.Prefix);
+        Assert.Equal("environmentvariabledefinitions/demo_A/environmentvariabledefinition.xml", Assert.Single(s.EnvironmentVariables).File);
+
+        using var dup = Zip(out var dupZip, ("solution.xml", SolutionXml.Manifest()), ("a/b.xml", "<x />"), ("./a//B.xml", "<x />"));
+        Assert.Contains("is listed more than once", Assert.Throws<InvalidDataException>(() => ZipReader.Read(dupZip)).Message);
+    }
+
+    [Fact]
+    public void A_zipped_unpack_folder_is_read_from_other_solution_xml_and_a_root_manifest_wins_when_both_exist()
+    {
+        using var unpacked = Zip(out var zip,
+            ("Other/Solution.xml", SolutionXml.Manifest(prefix: "unpacked")),
+            ("Other/Customizations.xml", "<ImportExportXml><connectionreferences><connectionreference connectionreferencelogicalname=\"demo_ref\" /></connectionreferences></ImportExportXml>"));
+
+        var s = ZipReader.Read(zip);
+
+        Assert.Equal("unpacked", s.Publisher.Prefix);
+        Assert.Equal("Other/Solution.xml", s.ManifestFile);
+        Assert.Equal("demo_ref", Assert.Single(s.ConnectionReferences).LogicalName);
+        Assert.Equal([zip], SolutionDiscovery.Find(zip));
+        Assert.Equal([zip], SolutionDiscovery.Find(Path.GetDirectoryName(zip)!));
+
+        using var both = Zip(out var bothZip, ("solution.xml", SolutionXml.Manifest(prefix: "root")), ("Other/Solution.xml", SolutionXml.Manifest(prefix: "other")));
+        Assert.Equal("root", ZipReader.Read(bothZip).Publisher.Prefix);
     }
 
     [Fact]

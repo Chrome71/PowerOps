@@ -82,7 +82,25 @@ public sealed record Solution(
 
     /// <summary>Per-solution uncompared elements, folders, or files recorded during opt-in diff loading; empty when <see cref="StructureLoaded"/> is false.</summary>
     public IReadOnlyList<UncomparedItem> Uncompared { get; init; } = [];
+
+    /// <summary>True when the manifest's `Managed` is `2`: a folder unpacked with `--packagetype Both`, holding the unmanaged files and their `_managed` siblings. <see cref="Managed"/> is false then.</summary>
+    public bool Both { get; init; }
+
+    /// <summary>The structural sets read from the `_managed` files (the unmanaged file where a component has none), for a diff against a managed solution; null unless the folder holds `_managed` siblings and structure was loaded.</summary>
+    public ManagedVariant? ManagedVariant { get; init; }
+
+    /// <summary>The diffed component kinds this solution's layout does not read (`role`, `appModule` and `agent` for the YAML layout), so an empty list of them means "not read", not "none".</summary>
+    public IReadOnlyList<string> UnreadFamilies { get; init; } = [];
 }
+
+/// <summary>The managed flavour of a Both folder's structural sets; `Unread` replaces the form and view items of <see cref="Solution.Unread"/> when it is used.</summary>
+public sealed record ManagedVariant(
+    IReadOnlyList<SolutionForm> Forms,
+    IReadOnlyList<SolutionView> Views,
+    IReadOnlyList<AppModule> AppModules,
+    IReadOnlyList<SiteMap> SiteMaps,
+    IReadOnlyList<Role> Roles,
+    IReadOnlyList<UnreadItem> Unread);
 
 /// <summary>
 /// One navigation property of one exported one-to-many relationship (a relationship read twice gives its rows twice). `Table` is the table it belongs to, as the relationship names it;
@@ -92,9 +110,14 @@ public sealed record NavigationProperty(string Name, string Table, string? Entit
 
 public sealed record Publisher(string UniqueName, string Prefix);
 
-public sealed record RootComponent(string Type, string? SchemaName, string? Id);
+/// <summary>`Behavior` is the integer in `@behavior` (0 include subcomponents, 1 do not, 2 metadata only), null when absent or not an integer.</summary>
+public sealed record RootComponent(string Type, string? SchemaName, string? Id, int? Behavior = null);
 
-public sealed record DependencyNode(string Type, string? SchemaName, string? Id, string? DisplayName, string? Solution);
+public sealed record DependencyNode(string Type, string? SchemaName, string? Id, string? DisplayName, string? Solution)
+{
+    /// <summary>The `parentSchemaName` of a subcomponent (such as a column's table), null when absent.</summary>
+    public string? Parent { get; init; }
+}
 
 public sealed record MissingDependency(DependencyNode Required, DependencyNode Dependent);
 
@@ -147,17 +170,36 @@ public sealed record Role(string Id, string Name, IReadOnlyList<string>? Privile
     public string BodyDigest { get; init; } = "";
 }
 
-public sealed record SolutionTable(string Name, string File, string SettingsDigest, string? RibbonDigest, IReadOnlyList<SolutionColumn> Columns);
+public sealed record SolutionTable(string Name, string File, string SettingsDigest, string? RibbonDigest, IReadOnlyList<SolutionColumn> Columns)
+{
+    /// <summary>True for a segmented table: its `Entity` has no `EntityInfo` (so no settings or columns) but readable forms, views or ribbon, which diff still compares.</summary>
+    public bool Partial { get; init; }
+}
 
 public sealed record SolutionColumn(string LogicalName, string? Type, string? RequiredLevel, string SettingsDigest, string Digest);
 
 public sealed record SolutionRelationship(string Name, string? Type, string? Referencing, string? Referenced, string SettingsDigest, string Digest, string File);
 
-public sealed record SolutionForm(string Id, string Table, string Kind, string Digest, string File);
+public sealed record SolutionForm(string Id, string Table, string Kind, string Digest, string File)
+{
+    /// <summary>The file stem (or YAML folder) the form was read from, without `_managed`; null for a form inline in `customizations.xml`.</summary>
+    internal string? Stem { get; init; }
+}
 
-public sealed record SolutionView(string Id, string Table, string? Name, string Digest, string File);
+public sealed record SolutionView(string Id, string Table, string? Name, string Digest, string File)
+{
+    /// <summary>The file stem (or YAML folder) the view was read from, without `_managed`; null for a view inline in `customizations.xml`.</summary>
+    internal string? Stem { get; init; }
+}
 
-public sealed record UnreadItem(string Kind, string Key, string Reason);
+public sealed record UnreadItem(string Kind, string Key, string Reason)
+{
+    /// <summary>Where an unreadable form or view sat, so diff can hold back the counterpart it may be; never serialized.</summary>
+    internal UnreadScope? Scope { get; init; }
+}
+
+/// <summary>The table, form kind (null for a view) and file stem (null when inline) of an unreadable form or view.</summary>
+internal sealed record UnreadScope(string? Table, string? Kind, string? FileStem);
 
 public sealed record UncomparedItem(string Kind, string Source, int Count);
 
@@ -198,6 +240,9 @@ public sealed record Agent(string SchemaName, string File, int? AuthenticationMo
 
     /// <summary>True when the instructions come from a Custom GPT component and `configuration.json` has instructions that can't be read or that differ from them, ignoring `\r\n` and trailing line breaks (M51).</summary>
     public bool InstructionsConflict { get; init; }
+
+    /// <summary>The components diff does not compare: type-9 topics and child agents (`Kind` is their kind) and components of another type such as knowledge (`Kind` is `componenttype &lt;n&gt;`), in ordinal order of their file.</summary>
+    public IReadOnlyList<AgentComponent> UncomparedComponents { get; init; } = [];
 }
 
 /// <summary>A Work IQ workload: a type-9 `IQCapability` component with its `capability` and `access` (M51). `File` is its `data`.</summary>

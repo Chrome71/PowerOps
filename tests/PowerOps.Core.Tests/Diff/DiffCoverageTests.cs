@@ -1,0 +1,352 @@
+using System.Xml.Linq;
+
+using PowerOps.Core.Diff;
+using PowerOps.Core.Model;
+using PowerOps.Core.Readers;
+using PowerOps.Core.Tests.Readers;
+using PowerOps.Core.Tests.Rules;
+using PowerOps.Tests.Shared;
+
+namespace PowerOps.Core.Tests.Diff;
+
+/// <summary>What diff compares and what it holds back: package flavours, unreadable scopes, segmented tables, layouts that don't read a kind, and the keys it matches on.</summary>
+public class DiffCoverageTests
+{
+    private const string G1 = "00000000-0000-0000-0000-0000000000a1";
+    private const string G2 = "00000000-0000-0000-0000-0000000000a2";
+
+    private static Solution Load(string path) => SolutionLoader.Load(path, new LoadContext { IncludeStructure = true });
+
+    private static string[] Lines(DiffResult d) =>
+        [.. d.Changes.Select(c => $"{c.Kind} {c.Component} {c.Key}" + (c.Detail is null ? "" : $": {c.Detail}"))];
+
+    private static string Form(string id, string label) => $"<forms><systemform><formid>{{{id}}}</formid><form><tab name=\"{label}\" /></form></systemform></forms>";
+
+    // ---- A1: canonicalizer 2 ----
+
+    [Fact]
+    public void App_module_component_order_and_an_empty_or_site_map_only_component_list_do_not_change_its_digest()
+    {
+        static string Digest(string components) =>
+            CanonicalXml.AppModuleDigests(XElement.Parse($"<AppModule><UniqueName>A</UniqueName>{components}<NavigationType>0</NavigationType></AppModule>"), [], [], []).SettingsDigest;
+
+        var ordered = Digest("""<AppModuleComponents><AppModuleComponent type="1" schemaName="a" /><AppModuleComponent type="1" schemaName="b" /><AppModuleComponent type="60" id="{AA}" /></AppModuleComponents>""");
+        var shuffled = Digest("""<AppModuleComponents><AppModuleComponent type="60" id="{AA}" /><AppModuleComponent schemaName="b" type="1" /><AppModuleComponent type="1" schemaName="a" /></AppModuleComponents>""");
+        Assert.Equal(ordered, shuffled);
+
+        var none = Digest("");
+        Assert.Equal(none, Digest("<AppModuleComponents />"));
+        Assert.Equal(none, Digest("""<AppModuleComponents><AppModuleComponent type="62" schemaName="map" /></AppModuleComponents>"""));
+
+        // A component listed twice is not the same set as once, and a different component is a change.
+        Assert.NotEqual(ordered, Digest("""<AppModuleComponents><AppModuleComponent type="1" schemaName="a" /><AppModuleComponent type="1" schemaName="a" /><AppModuleComponent type="1" schemaName="b" /><AppModuleComponent type="60" id="{AA}" /></AppModuleComponents>"""));
+        Assert.NotEqual(ordered, Digest("""<AppModuleComponents><AppModuleComponent type="1" schemaName="a" /><AppModuleComponent type="1" schemaName="c" /><AppModuleComponent type="60" id="{AA}" /></AppModuleComponents>"""));
+        Assert.Equal(2, CanonicalXml.CanonicalizerVersion);
+    }
+
+    // ---- A3: Both packages ----
+
+    private static TempFolder Flavoured(string managed, string formLabel, string level, string? managedFormLabel = null, string? managedLevel = null)
+    {
+        var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest(managed: managed))
+            .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+            .Write($"Entities/stx_Item/FormXml/main/{{{G1}}}.xml", Form(G1, formLabel))
+            .Write("Roles/R.xml", $"<Role id=\"{{00000000-0000-0000-0000-000000000005}}\" name=\"R\"><RolePrivileges><RolePrivilege name=\"prvRead\" level=\"{level}\" /></RolePrivileges></Role>");
+        if (managedFormLabel is not null)
+        {
+            t.Write($"Entities/stx_Item/FormXml/main/{{{G1}}}_managed.xml", Form(G1, managedFormLabel))
+                .Write("Roles/R_managed.xml", $"<Role id=\"{{00000000-0000-0000-0000-000000000005}}\" name=\"R\"><RolePrivileges><RolePrivilege name=\"prvRead\" level=\"{managedLevel}\" /></RolePrivileges></Role>");
+        }
+
+        return t;
+    }
+
+    [Fact]
+    public void A_both_folder_is_compared_in_its_counterparts_flavour_and_differs_from_neither_in_the_managed_flag()
+    {
+        using var both = Flavoured("2", "unmanaged", "Basic", managedFormLabel: "managed", managedLevel: "Global");
+        using var managed = Flavoured("1", "managed", "Global");
+        using var unmanaged = Flavoured("0", "unmanaged", "Basic");
+
+        var b = Load(both.Path);
+        Assert.True(b.Both);
+        Assert.False(b.Managed);
+        Assert.NotNull(b.ManagedVariant);
+
+        Assert.Empty(SolutionDiff.Compare(b, Load(managed.Path)).Changes);
+        Assert.Empty(SolutionDiff.Compare(Load(managed.Path), b).Changes);
+        Assert.Empty(SolutionDiff.Compare(b, Load(unmanaged.Path)).Changes);
+        Assert.Empty(SolutionDiff.Compare(b, b).Changes);
+
+        // Neither side Both: the flag and the flavours differ, as before.
+        Assert.Equal(
+            [
+                "Changed solution managed: unmanaged → managed",
+                $"Changed rolePrivilege 00000000-0000-0000-0000-000000000005/prvRead: level: Basic → Global",
+                $"Changed form {G1}: definition changed",
+            ],
+            Lines(SolutionDiff.Compare(Load(unmanaged.Path), Load(managed.Path))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+    }
+
+    [Fact]
+    public void A_folder_without_managed_siblings_has_no_managed_flavour_and_a_zip_never_has_one()
+    {
+        using var plain = Flavoured("0", "x", "Basic");
+        Assert.Null(Load(plain.Path).ManagedVariant);
+        Assert.Null(Load(Path.Combine(Golden.RepoRoot, "tests", "fixtures", "zips", "ColumnLevelSecuritySampleSolution.zip")).ManagedVariant);
+    }
+
+    // ---- A4: unreadable forms and views without an id to match ----
+
+    [Fact]
+    public void An_unreadable_form_file_with_a_plain_stem_holds_back_the_counterpart_of_that_stem_and_siblings_are_still_compared()
+    {
+        using var old = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+            .Write("Entities/stx_Item/FormXml/main/Information.xml", "<forms><broken")
+            .Write($"Entities/stx_Item/FormXml/main/{{{G1}}}.xml", Form(G1, "one"));
+        using var @new = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+            .Write("Entities/stx_Item/FormXml/main/Information.xml", Form(G2, "info"))
+            .Write($"Entities/stx_Item/FormXml/main/{{{G1}}}.xml", Form(G1, "two"));
+
+        var diff = SolutionDiff.Compare(Load(old.Path), Load(@new.Path));
+
+        Assert.Equal([$"Changed form {G1}: definition changed"], Lines(diff).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Contains(new UnreadEntry("form", "information", "old", "unreadable-xml"), diff.Unread);
+        Assert.False(diff.Complete);
+    }
+
+    [Fact]
+    public void An_inline_form_without_an_id_holds_back_only_the_counterparts_its_side_does_not_hold()
+    {
+        using var old = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+            .Write($"Entities/stx_Item/FormXml/main/{{{G1}}}.xml", Form(G1, "one"))
+            .Write($"Entities/stx_Item/FormXml/main/{{{G2}}}.xml", Form(G2, "two"));
+        using var source = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+            .Write($"Entities/stx_Item/FormXml/main/{{{G1}}}.xml", Form(G1, "one changed"))
+            .Write("Entities/stx_Item/FormXml/main/noid.xml", "<forms><systemform><form /></systemform></forms>");
+        using var zips = new TempFolder();
+        var zip = Path.Combine(zips.Path, "new.zip");
+        SolutionZip.CreateExport(source.Path, zip);
+
+        var diff = SolutionDiff.Compare(Load(old.Path), Load(zip));
+
+        // G2 may be the form whose id the new version lost, so it is neither removed nor a deletion risk; G1 is in both and compared.
+        Assert.Equal([$"Changed form {G1}: definition changed"], Lines(diff).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Contains(new UnreadEntry("form", "stx_Item/main", "new", "unreadable-xml"), diff.Unread);
+    }
+
+    [Fact]
+    public void An_unreadable_view_file_holds_back_the_counterpart_of_its_stem()
+    {
+        static string View(string id) => $"<savedqueries><savedquery><savedqueryid>{{{id}}}</savedqueryid><name>v</name></savedquery></savedqueries>";
+        var item = SolutionXml.Entity("stx_Item", "stx_items");
+        using var old = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest()).Write("Entities/stx_Item/Entity.xml", item).Write("Entities/stx_Item/SavedQueries/Active.xml", "<savedqueries><broken");
+        using var @new = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest()).Write("Entities/stx_Item/Entity.xml", item).Write("Entities/stx_Item/SavedQueries/Active.xml", View(G2));
+
+        var diff = SolutionDiff.Compare(Load(old.Path), Load(@new.Path));
+
+        Assert.Empty(diff.Changes);
+        Assert.Contains(new UnreadEntry("view", "active", "old", "unreadable-xml"), diff.Unread);
+    }
+
+    // ---- A5: segmented tables and duplicate roles ----
+
+    [Fact]
+    public void A_segmented_table_has_its_forms_compared_and_its_missing_metadata_reported_while_a_bare_shell_hides_its_counterparts_forms()
+    {
+        const string Segment = "<Entity><Name>Contact</Name></Entity>";
+        using var old = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest()).Write("Entities/Contact/Entity.xml", Segment).Write($"Entities/Contact/FormXml/main/{{{G1}}}.xml", Form(G1, "one"));
+        using var @new = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest()).Write("Entities/Contact/Entity.xml", Segment).Write($"Entities/Contact/FormXml/main/{{{G1}}}.xml", Form(G1, "two"));
+
+        var o = Load(old.Path);
+        Assert.True(Assert.Single(o.Tables).Partial);
+        var diff = SolutionDiff.Compare(o, Load(@new.Path));
+
+        Assert.Equal([$"Changed form {G1}: definition changed"], Lines(diff).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Contains(new UnreadEntry("table", "Contact", "both", "missing-entity-info"), diff.Unread);
+
+        // Against the full table: no column or settings claim from the side that has none.
+        using var full = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Entities/Contact/Entity.xml", "<Entity><Name>Contact</Name><EntityInfo><entity Name=\"Contact\"><attributes><attribute PhysicalName=\"x\"><LogicalName>x</LogicalName></attribute></attributes></entity></EntityInfo></Entity>")
+            .Write($"Entities/Contact/FormXml/main/{{{G1}}}.xml", Form(G1, "one"));
+        Assert.Empty(SolutionDiff.Compare(o, Load(full.Path)).Changes);
+
+        // A shell (no metadata, no children) still hides the counterpart's forms, which it can't show are gone.
+        using var shell = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest()).Write("Entities/Contact/Entity.xml", Segment);
+        Assert.Empty(Load(shell.Path).Tables);
+        Assert.Empty(SolutionDiff.Compare(o, Load(shell.Path)).Changes);
+    }
+
+    [Fact]
+    public void Two_role_files_with_one_id_are_a_duplicate_and_neither_is_compared()
+    {
+        const string Role = "<Role id=\"{00000000-0000-0000-0000-000000000005}\" name=\"{0}\"><RolePrivileges /></Role>";
+        using var dup = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Roles/A.xml", Role.Replace("{0}", "A"))
+            .Write("Roles/B.xml", Role.Replace("{0}", "B"));
+        using var one = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest()).Write("Roles/A.xml", Role.Replace("{0}", "Renamed"));
+
+        var d = Load(dup.Path);
+        Assert.Single(d.Roles);
+        Assert.Contains(new UnreadItem("role", "00000000-0000-0000-0000-000000000005", "duplicate-key"), d.Unread);
+
+        var diff = SolutionDiff.Compare(Load(one.Path), d);
+        Assert.Empty(diff.Changes);
+        Assert.Contains(new UnreadEntry("role", "00000000-0000-0000-0000-000000000005", "new", "duplicate-key"), diff.Unread);
+    }
+
+    // ---- A6: kinds a layout doesn't read, canvas source, keys and merging ----
+
+    [Fact]
+    public void A_kind_one_layout_does_not_read_is_claimed_neither_added_nor_removed_and_is_reported_as_not_compared()
+    {
+        var role = new Role("00000000-0000-0000-0000-000000000005", "R", [], "Roles/R.xml");
+        var yaml = B.Empty() with { UnreadFamilies = YamlReader.UnreadFamilies };
+        var xml = B.Empty() with { Roles = [role], AppModules = [new AppModule("A", [], [], "AppModules/A/AppModule.xml")] };
+
+        var diff = SolutionDiff.Compare(yaml, xml);
+
+        Assert.Empty(diff.Changes);
+        Assert.Equal([new UncomparedEntry("componentFamily", "appModule", "new", 1), new UncomparedEntry("componentFamily", "role", "new", 1)], diff.Uncompared);
+        Assert.Contains("role: 1 in the new version not compared by diff: the other version's layout does not read them", diff.NotCompared);
+        Assert.Equal(diff.Unread.Count + diff.Uncompared.Count, diff.NotCompared.Count);
+        Assert.False(diff.Complete);
+
+        // Neither side reads it: nothing to report.
+        Assert.Empty(SolutionDiff.Compare(yaml, yaml).Uncompared);
+        Assert.Equal(["agent", "appModule", "role"], Load(Path.Combine(Golden.RepoRoot, "tests", "fixtures", "powerops-seed-yaml", "v1", "solutions", "PowerOpsSeed", "solution.yml")).UnreadFamilies);
+    }
+
+    [Fact]
+    public void A_formula_edit_inside_an_msapp_is_a_change_even_with_the_same_app_version()
+    {
+        const string Meta = "<CanvasApp><Name>demo_app</Name><AppVersion>2026-01-01T00:00:00Z</AppVersion><DocumentUri>/CanvasApps/demo_app_DocumentUri.msapp</DocumentUri></CanvasApp>";
+        static TempFolder App(string fill)
+        {
+            var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest()).Write("CanvasApps/demo_app.meta.xml", Meta);
+            SolutionZip.Msapp(Path.Combine(t.Path, "CanvasApps", "demo_app_DocumentUri.msapp"), ("Src/Screen1.pa.yaml", $"Screens:\n  Screen1:\n    Properties:\n      Fill: ={fill}\n"), ("Src/_EditorState.pa.yaml", $"EditorState: {fill}\n"));
+            return t;
+        }
+
+        using var red = App("Color.Red");
+        using var blue = App("Color.Blue");
+        using var redAgain = App("Color.Red");
+
+        Assert.Equal(["Changed canvasApp demo_app: definition changed"], Lines(SolutionDiff.Compare(Load(red.Path), Load(blue.Path))).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Empty(SolutionDiff.Compare(Load(red.Path), Load(redAgain.Path)).Changes);
+        Assert.Single(Load(red.Path).CanvasSourceDigests);
+        // The package's other files are not read, so it stays not compared.
+        Assert.Contains(new UncomparedItem("folder", "CanvasApps/", 1), Load(red.Path).Uncompared);
+    }
+
+    [Fact]
+    public void The_hex_suffix_of_a_canvas_package_name_is_not_a_difference()
+    {
+        static Solution With(string uri) => B.Empty() with { CanvasAppTexts = [$"<CanvasApp><Name>demo_app</Name><DocumentUri>{uri}</DocumentUri></CanvasApp>"] };
+
+        Assert.Empty(SolutionDiff.Compare(With("/CanvasApps/demo_app_c7ec5_DocumentUri.msapp"), With("/CanvasApps/demo_app_9a1b2_DocumentUri.msapp")).Changes);
+        Assert.Single(SolutionDiff.Compare(With("/CanvasApps/demo_app_c7ec5_DocumentUri.msapp"), With("/CanvasApps/other_c7ec5_DocumentUri.msapp")).Changes);
+    }
+
+    [Fact]
+    public void Missing_dependencies_on_two_tables_columns_of_one_name_are_two_keys()
+    {
+        static MissingDependency On(string table) =>
+            new(new DependencyNode("2", "demo_code", null, null, null) { Parent = table }, new DependencyNode("60", "demo_form", null, null, null));
+        var both = B.Empty() with { MissingDependencies = [On("account"), On("contact")] };
+        var one = B.Empty() with { MissingDependencies = [On("account")] };
+
+        Assert.Equal(["Added missingDependency 2:contact.demo_code required by 60:demo_form"], Lines(SolutionDiff.Compare(one, both)).Select(l => l.Replace(" (same-version)", "")).ToArray());
+
+        using var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest(inner: """
+            <MissingDependencies><MissingDependency><Required type="2" schemaName="demo_code" parentSchemaName="account" /><Dependent type="60" schemaName="demo_form" /></MissingDependency></MissingDependencies>
+            """));
+        Assert.Equal("account", Assert.Single(Load(t.Path).MissingDependencies).Required.Parent);
+    }
+
+    [Fact]
+    public void A_root_component_behavior_change_is_reported()
+    {
+        var a = B.Empty() with { RootComponents = [new RootComponent("1", "account", null, 0)] };
+        var b = B.Empty() with { RootComponents = [new RootComponent("1", "account", null, 2)] };
+
+        Assert.Equal(["Changed rootComponent 1:account: behavior: 0 → 2"], Lines(SolutionDiff.Compare(a, b)).Select(l => l.Replace(" (same-version)", "")).ToArray());
+        Assert.Empty(SolutionDiff.Compare(a, a).Changes);
+    }
+
+    [Fact]
+    public void Site_map_and_web_resource_files_count_as_the_element_a_zip_holds_them_in()
+    {
+        var items = new List<UncomparedItem>();
+        StructuralReader.AddFolderAndFileUncompared(
+            ["AppModuleSiteMaps/m1/AppModuleSiteMap.xml", "AppModuleSiteMaps/m1/AppModuleSiteMap_managed.xml", "AppModuleSiteMaps/m2/AppModuleSiteMap.xml", "WebResources/a.js", "WebResources/a.js.data.xml", "WebResources/b.png", "x.txt"],
+            items);
+
+        Assert.Equal(
+            [
+                new UncomparedItem("customizationsElement", "AppModuleSiteMaps", 2),
+                new UncomparedItem("customizationsElement", "WebResources", 1),
+                new UncomparedItem("folder", "WebResources/", 1),
+                new UncomparedItem("file", "x.txt", 1),
+            ],
+            items);
+
+        // A zip's web resource content belongs to its element, which the folder's .data.xml files match.
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("WebResources/demo_a.js", "x")
+            .Write("WebResources/demo_a.js.data.xml", "<WebResource><Name>demo_a.js</Name></WebResource>");
+        using var zips = new TempFolder()
+            .Write("solution.xml", SolutionXml.Manifest())
+            .Write("customizations.xml", SolutionXml.Customizations("<WebResources><WebResource><Name>demo_a.js</Name><FileName>/WebResources/demo_a.js</FileName></WebResource></WebResources>"))
+            .Write("WebResources/demo_a.js", "x");
+        using var output = new TempFolder();
+        var zip = Path.Combine(output.Path, "export.zip");
+        System.IO.Compression.ZipFile.CreateFromDirectory(zips.Path, zip);
+
+        var diff = SolutionDiff.Compare(Load(t.Path), Load(zip));
+
+        Assert.Equal([new UncomparedEntry("customizationsElement", "WebResources", "both", 1)], diff.Uncompared);
+    }
+
+    [Fact]
+    public void Unread_and_uncompared_items_match_on_their_whole_key_before_it_is_cut_for_display()
+    {
+        var prefix = new string('k', 120);
+        var a = B.Empty() with { Unread = [new UnreadItem("table", prefix + "A", "unreadable-xml")], Uncompared = [new UncomparedItem("file", prefix + "A", 1)] };
+        var b = B.Empty() with { Unread = [new UnreadItem("table", prefix + "B", "unreadable-xml")], Uncompared = [new UncomparedItem("file", prefix + "B", 1)] };
+
+        var diff = SolutionDiff.Compare(a, b);
+
+        Assert.Equal(["old", "new"], diff.Unread.Select(u => u.Side).Order(StringComparer.Ordinal).Reverse());
+        Assert.All(diff.Unread, u => Assert.Equal(101, u.Key.Length));
+        Assert.Equal(2, diff.Uncompared.Count);
+        Assert.Equal(diff.Unread.Count + diff.Uncompared.Count, diff.NotCompared.Count);
+    }
+
+    [Fact]
+    public void Topics_and_other_agent_components_are_not_compared_so_the_diff_is_not_complete()
+    {
+        var agent = new Agent("demo_agent", "bots/demo_agent/bot.xml", 1, null, "Hi", "x", [])
+        {
+            UncomparedComponents = [new AgentComponent("AdaptiveDialog", "botcomponents/t/data"), new AgentComponent("componenttype 16", "botcomponents/k/data")],
+        };
+        var s = B.Empty() with { Agents = [agent] };
+
+        var diff = SolutionDiff.Compare(s, s);
+
+        Assert.Empty(diff.Changes);
+        Assert.Equal([new UncomparedEntry("agentComponents", "demo_agent", "both", 2)], diff.Uncompared);
+        Assert.Equal(["agent 'demo_agent': 2 components not read as tools, so a change to them is not compared: 1 'AdaptiveDialog', 1 'componenttype 16'"], diff.NotCompared);
+        Assert.False(diff.Complete);
+    }
+}

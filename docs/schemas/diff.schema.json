@@ -6,8 +6,8 @@
   "type": "object",
   "required": ["schemaVersion", "canonicalizerVersion", "old", "new", "changes", "notCompared", "summary", "complete", "unread", "uncompared"],
   "properties": {
-    "schemaVersion": { "const": 4, "description": "Version of this output format." },
-    "canonicalizerVersion": { "type": "integer", "const": 1, "description": "Version of the canonicalizer used to compute beforeDigest and afterDigest values." },
+    "schemaVersion": { "const": 5, "description": "Version of this output format." },
+    "canonicalizerVersion": { "type": "integer", "const": 2, "description": "Version of the canonicalizer used to compute beforeDigest and afterDigest values." },
     "old": { "$ref": "#/$defs/solution" },
     "new": { "$ref": "#/$defs/solution" },
     "changes": {
@@ -83,13 +83,13 @@
     },
     "uncompared": {
       "type": "array",
-      "description": "Structured files, folders, Customizations elements or agent subcomponent kinds that diff did not compare.",
+      "description": "Structured files, folders, Customizations elements, agent subcomponent kinds, or component families one side's layout does not read, that diff did not compare.",
       "items": {
         "type": "object",
         "required": ["kind", "source", "side", "count"],
         "properties": {
-          "kind": { "enum": ["agentComponents", "customizationsElement", "folder", "file"] },
-          "source": { "type": "string", "description": "Folder name (with trailing slash), root file name, XML element name or agent SchemaName (truncated to 100 chars)." },
+          "kind": { "enum": ["agentComponents", "customizationsElement", "folder", "file", "componentFamily"] },
+          "source": { "type": "string", "description": "Folder name (with trailing slash), root file name or the path of a link that was not followed, XML element name, agent SchemaName, or the component kind (role, appModule, agent) that one side's layout does not read (truncated to 100 chars)." },
           "side": { "enum": ["old", "new", "both"] },
           "count": { "type": "integer", "minimum": 1 }
         }

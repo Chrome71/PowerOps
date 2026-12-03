@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -64,8 +66,11 @@ public static class Risk
 }
 
 /// <summary>Compares two <see cref="Solution"/> models. Every component kind is one block in <see cref="Compare"/>; to diff a new kind, add a block there.</summary>
-public static class SolutionDiff
+public static partial class SolutionDiff
 {
+    [GeneratedRegex(@"_[0-9a-f]+(?=_DocumentUri\.msapp$)", RegexOptions.IgnoreCase)]
+    private static partial Regex PackageSuffix();
+
     private const string Arrow = " → ";
 
     private static readonly JsonWriterOptions CanonicalWriterOptions = new()
@@ -105,6 +110,7 @@ public static class SolutionDiff
         ["customizationsElement"] = 1,
         ["folder"] = 2,
         ["file"] = 3,
+        ["componentFamily"] = 4,
     };
 
     private sealed record CanvasParsed(string Name, string? Version, string Text, string Body, bool RawFallback);
@@ -127,15 +133,25 @@ public static class SolutionDiff
             throw new InvalidOperationException("SolutionDiff.Compare requires both solutions to be loaded with IncludeStructure = true.");
         }
 
+        // A Both folder is compared in the flavour of its counterpart: its `_managed` files against a managed solution.
+        (old, @new) = (Flavour(old, @new), Flavour(@new, old));
+        var familyUncompared = Families(ref old, ref @new);
+
         var changes = new List<Change>();
 
         changes.AddRange(Fields("solution", "uniqueName", old.UniqueName, @new.UniqueName));
         changes.AddRange(Fields("solution", "version", old.Version, @new.Version));
-        changes.AddRange(Fields("solution", "managed", old.Managed ? "managed" : "unmanaged", @new.Managed ? "managed" : "unmanaged"));
+        if (!old.Both && !@new.Both)
+        {
+            // A Both folder is either flavour, so it differs from neither.
+            changes.AddRange(Fields("solution", "managed", old.Managed ? "managed" : "unmanaged", @new.Managed ? "managed" : "unmanaged"));
+        }
+
         changes.AddRange(Fields("solution", "publisher", Pub(old.Publisher), Pub(@new.Publisher)));
 
         changes.AddRange(Keyed("rootComponent", old.RootComponents, @new.RootComponents,
-            r => $"{r.Type}:{r.SchemaName ?? r.Id}", _ => null, null, (_, _) => null));
+            r => $"{r.Type}:{r.SchemaName ?? r.Id}", _ => null, null,
+            (a, b) => Differences(("behavior", a.Behavior?.ToString(CultureInfo.InvariantCulture), b.Behavior?.ToString(CultureInfo.InvariantCulture)))));
 
         changes.AddRange(Keyed("missingDependency", old.MissingDependencies, @new.MissingDependencies,
             d => $"{Node(d.Required)} required by {Node(d.Dependent)}", _ => null, null, (_, _) => null,
@@ -196,7 +212,7 @@ public static class SolutionDiff
 
         var (agentNotes, agentUnread, agentUncompared) = AgentNotCompared(old, @new);
         var structuralUnread = MergeUnread(oldStructUnread, newStructUnread);
-        var structuralUncompared = MergeUncompared(old.Uncompared, @new.Uncompared);
+        var structuralUncompared = MergeUncompared(old.Uncompared, @new.Uncompared).Concat(familyUncompared).ToList();
 
         var unread = agentUnread.Concat(structuralUnread)
             .OrderBy(u => UnreadKindOrder.GetValueOrDefault(u.Kind, int.MaxValue))
@@ -229,6 +245,57 @@ public static class SolutionDiff
         };
     }
 
+    private static Solution Flavour(Solution s, Solution counterpart) =>
+        s.ManagedVariant is { } v && counterpart.Managed
+            ? s with
+            {
+                Forms = v.Forms,
+                Views = v.Views,
+                AppModules = v.AppModules,
+                SiteMaps = v.SiteMaps,
+                Roles = v.Roles,
+                Unread = [.. s.Unread.Where(u => u.Kind is not ("form" or "view")), .. v.Unread],
+            }
+            : s;
+
+    /// <summary>
+    /// Empties, on both sides, each component kind that one side's layout does not read, so no item of it is claimed added or removed,
+    /// and returns one `componentFamily` entry for the items the other side holds.
+    /// </summary>
+    private static List<UncomparedEntry> Families(ref Solution old, ref Solution @new)
+    {
+        var entries = new List<UncomparedEntry>();
+        foreach (var family in old.UnreadFamilies.Union(@new.UnreadFamilies, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            var (inOld, inNew) = (!old.UnreadFamilies.Contains(family), !@new.UnreadFamilies.Contains(family));
+            var count = inOld ? Count(old, family) : inNew ? Count(@new, family) : 0;
+            if (count > 0)
+            {
+                entries.Add(new UncomparedEntry("componentFamily", family, inOld ? "old" : "new", count));
+            }
+
+            (old, @new) = (Without(old, family), Without(@new, family));
+        }
+
+        return entries;
+
+        static int Count(Solution s, string family) => family switch
+        {
+            "agent" => s.Agents.Count,
+            "appModule" => s.AppModules.Count,
+            "role" => s.Roles.Count,
+            _ => 0,
+        };
+
+        static Solution Without(Solution s, string family) => family switch
+        {
+            "agent" => s with { Agents = [], Unread = [.. s.Unread.Where(u => u.Kind != "agent")] },
+            "appModule" => s with { AppModules = [], Unread = [.. s.Unread.Where(u => u.Kind != "appModule")] },
+            "role" => s with { Roles = [], Unread = [.. s.Unread.Where(u => u.Kind is not ("role" or "rolePrivilege"))] },
+            _ => s,
+        };
+    }
+
     private static void CompareStructure(
         Solution old,
         Solution @new,
@@ -257,21 +324,32 @@ public static class SolutionDiff
         var oldViewsRaw = budgetExceeded ? [] : RejectDuplicates(old.Views, "view", v => v.Id, oldUnread);
         var newViewsRaw = budgetExceeded ? [] : RejectDuplicates(@new.Views, "view", v => v.Id, newUnread);
 
+        // A partial (segmented) table has no settings or columns to compare, but its forms, views and ribbon are compared; a bare shell hides its children.
+        var oldPartial = oldTablesRaw.Where(t => t.Partial).Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var newPartial = newTablesRaw.Where(t => t.Partial).Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var partial = oldPartial.Union(newPartial, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> SuppressedTables() =>
+            oldUnread.Where(u => !(u.Reason == "missing-entity-info" && oldPartial.Contains(u.Key)))
+                .Concat(newUnread.Where(u => !(u.Reason == "missing-entity-info" && newPartial.Contains(u.Key))))
+                .Where(u => u.Kind == "table" && Suppressing(u))
+                .Select(u => u.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         // Counterpart suppression sets for parent tables and roles (first pass, before child duplicate checks).
-        var suppressedTables = SuppressedKeys(oldUnread, newUnread, "table");
+        var suppressedTables = SuppressedTables();
         var suppressedRoles = SuppressedKeys(oldUnread, newUnread, "role");
 
         var oldColsRaw = budgetExceeded
             ? []
             : RejectDuplicates(
-                oldTablesRaw.Where(t => !suppressedTables.Contains(t.Name)).SelectMany(t => t.Columns.Select(c => new ColumnItem(t.Name, c))),
+                oldTablesRaw.Where(t => !suppressedTables.Contains(t.Name) && !partial.Contains(t.Name)).SelectMany(t => t.Columns.Select(c => new ColumnItem(t.Name, c))),
                 "column",
                 c => c.Key,
                 oldUnread);
         var newColsRaw = budgetExceeded
             ? []
             : RejectDuplicates(
-                newTablesRaw.Where(t => !suppressedTables.Contains(t.Name)).SelectMany(t => t.Columns.Select(c => new ColumnItem(t.Name, c))),
+                newTablesRaw.Where(t => !suppressedTables.Contains(t.Name) && !partial.Contains(t.Name)).SelectMany(t => t.Columns.Select(c => new ColumnItem(t.Name, c))),
                 "column",
                 c => c.Key,
                 newUnread);
@@ -288,7 +366,7 @@ public static class SolutionDiff
             newUnread);
 
         // Refresh suppression sets after all duplicate checks ran.
-        suppressedTables = SuppressedKeys(oldUnread, newUnread, "table");
+        suppressedTables = SuppressedTables();
         suppressedRoles = SuppressedKeys(oldUnread, newUnread, "role");
         var suppressedColumns = SuppressedKeys(oldUnread, newUnread, "column");
         var suppressedForms = SuppressedKeys(oldUnread, newUnread, "form");
@@ -333,11 +411,14 @@ public static class SolutionDiff
         var oldCols = oldColsRaw.Where(c => !suppressedColumns.Contains(c.Key) && bothTableNames.Contains(c.Table)).ToList();
         var newCols = newColsRaw.Where(c => !suppressedColumns.Contains(c.Key) && bothTableNames.Contains(c.Table)).ToList();
 
-        var oldForms = oldFormsRaw.Where(f => !suppressedTables.Contains(f.Table) && !suppressedForms.Contains(f.Id)).ToList();
-        var newForms = newFormsRaw.Where(f => !suppressedTables.Contains(f.Table) && !suppressedForms.Contains(f.Id)).ToList();
+        // An unreadable form or view on one side may be any counterpart in its scope that the side doesn't hold, so those are held back too.
+        var (oldFormIds, newFormIds) = (Ids(oldFormsRaw, f => f.Id), Ids(newFormsRaw, f => f.Id));
+        var (oldViewIds, newViewIds) = (Ids(oldViewsRaw, v => v.Id), Ids(newViewsRaw, v => v.Id));
+        var oldForms = oldFormsRaw.Where(f => !suppressedTables.Contains(f.Table) && !suppressedForms.Contains(f.Id) && !InScope(newUnread, "form", f.Table, f.Kind, f.Stem, f.Id, newFormIds)).ToList();
+        var newForms = newFormsRaw.Where(f => !suppressedTables.Contains(f.Table) && !suppressedForms.Contains(f.Id) && !InScope(oldUnread, "form", f.Table, f.Kind, f.Stem, f.Id, oldFormIds)).ToList();
 
-        var oldViews = oldViewsRaw.Where(v => !suppressedTables.Contains(v.Table) && !suppressedViews.Contains(v.Id)).ToList();
-        var newViews = newViewsRaw.Where(v => !suppressedTables.Contains(v.Table) && !suppressedViews.Contains(v.Id)).ToList();
+        var oldViews = oldViewsRaw.Where(v => !suppressedTables.Contains(v.Table) && !suppressedViews.Contains(v.Id) && !InScope(newUnread, "view", v.Table, null, v.Stem, v.Id, newViewIds)).ToList();
+        var newViews = newViewsRaw.Where(v => !suppressedTables.Contains(v.Table) && !suppressedViews.Contains(v.Id) && !InScope(oldUnread, "view", v.Table, null, v.Stem, v.Id, oldViewIds)).ToList();
 
         string? EffectiveRibbon(SolutionTable t) => suppressedRibbons.Contains(t.Name) ? null : t.RibbonDigest;
 
@@ -365,7 +446,7 @@ public static class SolutionDiff
         {
             changes.AddRange(KeyedWithDigests("table", oldTables, newTables,
                 t => t.Name, _ => null, null,
-                (a, b) => TableChangedDigest(a) == TableChangedDigest(b) ? null : "definition changed",
+                (a, b) => (a.Partial || b.Partial ? EffectiveRibbon(a) == EffectiveRibbon(b) : TableChangedDigest(a) == TableChangedDigest(b)) ? null : "definition changed",
                 (a, b) => ("canonical-structured",
                     a is null ? null : b is null ? TableCompositeDigest(a, oldColsRaw, oldForms, oldViews) : TableChangedDigest(a),
                     b is null ? null : a is null ? TableCompositeDigest(b, newColsRaw, newForms, newViews) : TableChangedDigest(b))));
@@ -461,11 +542,25 @@ public static class SolutionDiff
         return parts.Count == 0 ? null : $"{label}: {string.Join(", ", parts)}";
     }
 
+    private static bool Suppressing(UnreadItem u) => u.Reason is "unreadable-xml" or "missing-entity-info" or "duplicate-key" or "read-budget";
+
     private static HashSet<string> SuppressedKeys(IEnumerable<UnreadItem> oldUnread, IEnumerable<UnreadItem> newUnread, string kind) =>
         oldUnread.Concat(newUnread)
-            .Where(u => u.Kind == kind && u.Reason is "unreadable-xml" or "missing-entity-info" or "duplicate-key" or "read-budget")
+            .Where(u => u.Kind == kind && Suppressing(u))
             .Select(u => u.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static HashSet<string> Ids<T>(IEnumerable<T> items, Func<T, string> id) => items.Select(id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when an unreadable form or view of <paramref name="otherUnread"/> may be this one: same table, same form kind (any, for a view or an inline form with no kind),
+    /// and the same file stem when both have one; with no stem to match, any item the other side doesn't hold by id.
+    /// </summary>
+    private static bool InScope(List<UnreadItem> otherUnread, string kind, string table, string? formKind, string? stem, string id, HashSet<string> otherIds) =>
+        otherUnread.Any(u => u.Kind == kind && u.Scope is { } s
+            && string.Equals(s.Table, table, StringComparison.OrdinalIgnoreCase)
+            && (s.Kind is null || string.Equals(s.Kind, formKind, StringComparison.OrdinalIgnoreCase))
+            && (s.FileStem is not null && stem is not null ? string.Equals(s.FileStem, stem, StringComparison.OrdinalIgnoreCase) : !otherIds.Contains(id)));
 
     private static List<T> RejectDuplicates<T>(IEnumerable<T> items, string kind, Func<T, string> key, List<UnreadItem> unread)
     {
@@ -567,18 +662,17 @@ public static class SolutionDiff
 
     private static List<UnreadEntry> MergeUnread(List<UnreadItem> oldItems, List<UnreadItem> newItems)
     {
+        // Matched by the whole key; only the shown key is cut, so two long keys that share 100 chars stay two entries.
         var oldSet = new Dictionary<(string Kind, string Reason, string Key), string>();
         foreach (var item in oldItems)
         {
-            var key = Truncate(item.Key, 100);
-            oldSet.TryAdd((item.Kind, item.Reason, key.ToLowerInvariant()), key);
+            oldSet.TryAdd((item.Kind, item.Reason, item.Key.ToLowerInvariant()), item.Key);
         }
 
         var newSet = new Dictionary<(string Kind, string Reason, string Key), string>();
         foreach (var item in newItems)
         {
-            var key = Truncate(item.Key, 100);
-            newSet.TryAdd((item.Kind, item.Reason, key.ToLowerInvariant()), key);
+            newSet.TryAdd((item.Kind, item.Reason, item.Key.ToLowerInvariant()), item.Key);
         }
 
         var result = new List<UnreadEntry>();
@@ -592,7 +686,7 @@ public static class SolutionDiff
                 (true, false) => "old",
                 _ => "new",
             };
-            result.Add(new UnreadEntry(k.Kind, oldKey ?? newKey!, side, k.Reason));
+            result.Add(new UnreadEntry(k.Kind, Truncate(oldKey ?? newKey!, 100), side, k.Reason));
         }
 
         return result
@@ -604,21 +698,8 @@ public static class SolutionDiff
 
     private static List<UncomparedEntry> MergeUncompared(IReadOnlyList<UncomparedItem> oldItems, IReadOnlyList<UncomparedItem> newItems)
     {
-        var oldMap = new Dictionary<(string Kind, string Key), (string Source, int Count)>();
-        foreach (var item in oldItems)
-        {
-            var source = Truncate(item.Source, 100);
-            var k = (item.Kind, source.ToLowerInvariant());
-            oldMap[k] = oldMap.TryGetValue(k, out var prev) ? (prev.Source, prev.Count + item.Count) : (source, item.Count);
-        }
-
-        var newMap = new Dictionary<(string Kind, string Key), (string Source, int Count)>();
-        foreach (var item in newItems)
-        {
-            var source = Truncate(item.Source, 100);
-            var k = (item.Kind, source.ToLowerInvariant());
-            newMap[k] = newMap.TryGetValue(k, out var prev) ? (prev.Source, prev.Count + item.Count) : (source, item.Count);
-        }
+        var oldMap = Sum(oldItems);
+        var newMap = Sum(newItems);
 
         var result = new List<UncomparedEntry>();
         foreach (var k in oldMap.Keys.Union(newMap.Keys))
@@ -631,13 +712,26 @@ public static class SolutionDiff
                 (true, false) => ("old", a.Source, a.Count),
                 _ => ("new", b.Source, b.Count),
             };
-            result.Add(new UncomparedEntry(k.Kind, source, side, count));
+            result.Add(new UncomparedEntry(k.Kind, Truncate(source, 100), side, count));
         }
 
         return result
             .OrderBy(u => UncomparedKindOrder.GetValueOrDefault(u.Kind, int.MaxValue))
             .ThenBy(u => u.Source, StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        // Matched by the whole source; only the shown source is cut.
+        static Dictionary<(string Kind, string Key), (string Source, int Count)> Sum(IReadOnlyList<UncomparedItem> items)
+        {
+            var map = new Dictionary<(string Kind, string Key), (string Source, int Count)>();
+            foreach (var item in items)
+            {
+                var k = (item.Kind, item.Source.ToLowerInvariant());
+                map[k] = map.TryGetValue(k, out var prev) ? (prev.Source, prev.Count + item.Count) : (item.Source, item.Count);
+            }
+
+            return map;
+        }
     }
 
     private static string FormatUnreadSentence(UnreadEntry u)
@@ -656,6 +750,7 @@ public static class SolutionDiff
     {
         "customizationsElement" => $"{u.Source}: {(u.Count == 1 ? "1 element" : $"{u.Count} elements")} not compared by diff",
         "folder" => $"{u.Source}: {(u.Count == 1 ? "1 file" : $"{u.Count} files")} not compared by diff",
+        "componentFamily" => $"{u.Source}: {u.Count} in the {u.Side} version not compared by diff: the other version's layout does not read them",
         _ => $"{u.Source}: 1 file not compared by diff",
     };
 
@@ -706,10 +801,11 @@ public static class SolutionDiff
                 notes.Add($"agent '{shown}': configuration.json instructions not compared: in {where} they differ from the Custom GPT component's or can't be read, and only the component's are compared");
             }
 
-            var inOld = a is not null && (a.OtherComponents.Count > 0 || a.UnreadFiles.Count > 0);
-            var inNew = b is not null && (b.OtherComponents.Count > 0 || b.UnreadFiles.Count > 0);
+            // Topics, child agents and knowledge are not compared either, so a change to them must not read as complete.
+            var inOld = a is not null && (a.OtherComponents.Count > 0 || a.UnreadFiles.Count > 0 || a.UncomparedComponents.Count > 0);
+            var inNew = b is not null && (b.OtherComponents.Count > 0 || b.UnreadFiles.Count > 0 || b.UncomparedComponents.Count > 0);
             var kinds = new[] { a, b }.OfType<Agent>()
-                .SelectMany(x => x.OtherComponents.Select(c => (c.File, Kind: c.Kind is null ? "with no kind" : $"'{Truncate(c.Kind, 100)}'"))
+                .SelectMany(x => x.OtherComponents.Concat(x.UncomparedComponents).Select(c => (c.File, Kind: c.Kind is null ? "with no kind" : $"'{Truncate(c.Kind, 100)}'"))
                     .Concat(x.UnreadFiles.Select(f => (File: f, Kind: "'TaskDialog' with keys PowerOps can't map"))))
                 .DistinctBy(c => c.File, StringComparer.OrdinalIgnoreCase)
                 .GroupBy(c => c.Kind)
@@ -732,7 +828,8 @@ public static class SolutionDiff
 
     private static string Pub(Publisher p) => $"{p.UniqueName} ({p.Prefix})";
 
-    private static string Node(DependencyNode n) => $"{n.Type}:{n.SchemaName ?? n.Id}";
+    // A subcomponent carries its parent, so two tables' columns of one name are two keys.
+    private static string Node(DependencyNode n) => n.Parent is null ? $"{n.Type}:{n.SchemaName ?? n.Id}" : $"{n.Type}:{n.Parent}.{n.SchemaName ?? n.Id}";
 
     private static string State(int? code) => code switch { 1 => "on", 0 => "off", null => "unknown", _ => code.ToString()! };
 
@@ -905,6 +1002,12 @@ public static class SolutionDiff
             var name = rawName.Length > 0 ? rawName : "(unnamed)";
             var version = root.Element("AppVersion")?.Value.Trim();
             root.Element("AppVersion")?.Remove();
+            // The hex suffix of the package name (`/CanvasApps/x_c7ec5_DocumentUri.msapp`) changes between exports of one app; the package's source is compared by digest.
+            if (root.Element("DocumentUri") is { } uri)
+            {
+                uri.Value = PackageSuffix().Replace(uri.Value.Trim(), "");
+            }
+
             // Where xmlns:xsi is declared differs between a meta file and customizations.xml; the prefixes are regenerated the same way on both sides.
             root.DescendantsAndSelf().Attributes().Where(a => a.IsNamespaceDeclaration).Remove();
             var metaText = root.ToString(SaveOptions.DisableFormatting);

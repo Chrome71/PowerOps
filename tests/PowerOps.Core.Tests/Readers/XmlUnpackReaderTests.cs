@@ -54,14 +54,15 @@ public class XmlUnpackReaderTests
         using var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest(inner: """
             <RootComponents>
               <RootComponent type="1" schemaName="demo_thing" behavior="0" />
-              <RootComponent type="29" id="{ABC-DEF}" behavior="0" />
+              <RootComponent type="29" id="{ABC-DEF}" behavior="2" />
+              <RootComponent type="60" schemaName="demo_form" behavior="x" />
             </RootComponents>
             """));
 
         var s = Read(t);
 
         Assert.Equal(
-            [new RootComponent("1", "demo_thing", null), new RootComponent("29", null, "abc-def")],
+            [new RootComponent("1", "demo_thing", null, 0), new RootComponent("29", null, "abc-def", 2), new RootComponent("60", "demo_form", null)],
             s.RootComponents);
     }
 
