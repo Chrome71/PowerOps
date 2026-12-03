@@ -34,22 +34,24 @@ public static class DlpCommand
             DefaultValueFactory = _ => "text",
         };
         format.AcceptOnlyFromAmong("text", "json");
+        var outFile = new Option<string?>("--out") { Description = "Write the report to this file instead of stdout." };
 
         var command = new Command("dlp", "Evaluate dated DLP policies offline against solution connectors and coverage limits (read-only).")
         {
-            paths, policies, environment, format,
+            paths, policies, environment, format, outFile,
         };
         command.SetAction(parse => Execute(
             parse.GetValue(paths)!,
             parse.GetValue(policies),
             parse.GetValue(environment),
             parse.GetValue(format)!,
+            parse.GetValue(outFile),
             output,
             new Redaction.Writer(error)));
         return command;
     }
 
-    private static int Execute(string[] paths, string? policiesPath, string? envOption, string format, TextWriter output, TextWriter error)
+    private static int Execute(string[] paths, string? policiesPath, string? envOption, string format, string? outFile, TextWriter output, TextWriter error)
     {
         if (string.IsNullOrWhiteSpace(policiesPath))
         {
@@ -89,7 +91,7 @@ public static class DlpCommand
         {
             snapshot = DlpSnapshot.Load(policiesPath);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             var safe = ex is InvalidDataException ? ex.Message : $"{policiesPath}: unreadable snapshot file.";
             error.WriteLine($"error: {TextReport.Clean(safe)}");
@@ -104,6 +106,7 @@ public static class DlpCommand
 
         IReadOnlyList<LoadedSolution> loaded;
         LoadContext context;
+        string[] inputs;
         try
         {
             var found = paths.SelectMany(SolutionDiscovery.Find).ToList();
@@ -113,25 +116,50 @@ public static class DlpCommand
                 return UsageError;
             }
 
+            // The snapshot, the zips named and the zips and solution.yml files found; refused before anything is loaded.
+            inputs = [policiesPath, .. paths.Where(File.Exists), .. found.Where(File.Exists)];
+            if (outFile is not null && SafeWrite.Refusal(outFile, inputs) is { } refusal)
+            {
+                error.WriteLine($"error: {refusal.Text}");
+                return UsageError;
+            }
+
             context = new LoadContext();
             loaded = AnalysisResult.LoadFound(found, Directory.GetCurrentDirectory(), context);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             return AnalyzeCommand.Fail(ex, error);
         }
 
         var evaluation = DlpEvaluator.Evaluate(snapshot, loaded, context.SkippedLinks);
         DlpReport.WriteNotes(context.SkippedLinks, error);
-        InventoryReport.WriteNotes(error, InventoryReport.Build(loaded, showValues: false));
+        InventoryReport.WriteNotes(error, evaluation.Inventory);
 
+        var report = new StringWriter();
         if (format == "json")
         {
-            DlpReport.WriteJson(output, evaluation);
+            DlpReport.WriteJson(report, evaluation);
         }
         else
         {
-            DlpReport.WriteText(output, evaluation);
+            DlpReport.WriteText(report, evaluation);
+        }
+
+        if (outFile is null)
+        {
+            output.Write(report.ToString());
+        }
+        else
+        {
+            try
+            {
+                SafeWrite.WriteText(outFile, report.ToString(), inputs);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return AnalyzeCommand.Fail(ex, error);
+            }
         }
 
         return evaluation.Result == "permitted" ? 0 : 1;

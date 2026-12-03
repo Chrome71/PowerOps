@@ -195,6 +195,47 @@ public class DlpSnapshotTests
         Assert.DoesNotContain("😀", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("\\u0085")] // C1 next line
+    [InlineData("\\u009B")] // C1 CSI
+    [InlineData("\\u2028")] // line separator
+    [InlineData("\\u2029")] // paragraph separator
+    [InlineData("\\u202E")] // right-to-left override
+    [InlineData("\\u2066")] // left-to-right isolate
+    [InlineData("\\u200F")] // right-to-left mark
+    [InlineData("\\u061C")] // Arabic letter mark
+    [InlineData("\\uFEFF")] // zero width no-break space
+    [InlineData("\\uD800")] // lone high surrogate
+    [InlineData("\\uDC00")] // lone low surrogate
+    public void Control_separator_surrogate_and_bidi_characters_are_rejected_in_every_text_field_and_source(string escape)
+    {
+        string[] cases =
+        [
+            ValidJson(source: $"\"SECRET_src{escape}\""),
+            ValidJson(environment: $$"""{"id":"SECRET_id{{escape}}","name":"Contoso"}"""),
+            ValidJson(environment: $$"""{"id":"e1","name":"SECRET_name{{escape}}"}"""),
+            ValidJson(policies: PolicyArray(name: $"\"SECRET_pol{escape}\"")),
+            ValidJson(policies: PolicyArray(scope: "\"only\"", environments: $"[\"SECRET_env{escape}\"]")),
+            ValidJson(policies: PolicyArray(unsupported: $$"""[{"kind":"SECRET_kind{{escape}}","connector":null}]""")),
+        ];
+        foreach (var json in cases)
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => DlpSnapshot.Parse(json, "snap.json"));
+            Assert.StartsWith("snap.json:", ex.Message);
+            Assert.Null(ex.InnerException);
+            Assert.DoesNotContain("SECRET_", ex.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Joiners_and_surrogate_pairs_stay_allowed()
+    {
+        var snap = DlpSnapshot.Parse(ValidJson(source: "\"src \\u200C\\u200D \\uD83D\\uDE00\"", environment: """{"id":"e1","name":"Contoso‍ Test"}"""), "snap.json");
+
+        Assert.Equal("Contoso‍ Test", snap.Environment.Name);
+        Assert.Equal("src ‌‍ \U0001F600", snap.Source);
+    }
+
     [Fact]
     public void Reader_enforces_duplicate_keys_and_4mb_cap_without_inner_exception_or_values()
     {

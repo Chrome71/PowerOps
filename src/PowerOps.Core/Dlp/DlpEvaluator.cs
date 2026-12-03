@@ -28,13 +28,27 @@ public sealed record DlpEvaluation(
     IReadOnlyList<string> Reasons,
     IReadOnlyList<DlpEvaluatedSolution> Solutions,
     IReadOnlyList<DlpResourceResult> Resources,
-    IReadOnlyList<string> OverallNotes);
+    IReadOnlyList<string> OverallNotes)
+{
+    /// <summary>The redacted inventory built once for the evaluation, so a caller prints its <c>notRead</c> notes without building it again.</summary>
+    public Inventory Inventory { get; init; } = new([], false);
+}
 
 /// <summary>Evaluates classic Power Platform data policies offline against discovered solutions.</summary>
 public static class DlpEvaluator
 {
     private const int MaxSkippedLinkNotes = 20;
     private const string DataverseConnector = "shared_commondataserviceforapps";
+
+    /// <summary>
+    /// Connectors that a data policy can't block (Learn, <c>power-platform/admin/dlp-connector-classification</c>): under <c>defaultGroup: "blocked"</c> an unlisted one is Non-Business.
+    /// </summary>
+    private static readonly HashSet<string> Unblockable = new(StringComparer.Ordinal)
+    {
+        "shared_commondataserviceforapps", "shared_commondataservice", "shared_office365", "shared_office365users", "shared_approvals", "shared_flowpush",
+        "shared_excelonlinebusiness", "shared_office365groups", "shared_office365groupsmail", "shared_powerappsnotification", "shared_powerappsnotificationv2",
+        "shared_microsoftdefenderforcloudapps",
+    };
 
     private sealed record ResourceCandidate(
         int SolutionIndex,
@@ -65,9 +79,10 @@ public static class DlpEvaluator
         var evaluatedSolutions = new List<DlpEvaluatedSolution>(solutions.Count);
         var candidates = new List<ResourceCandidate>();
 
+        var inventories = new List<InventorySolution>(solutions.Count);
         for (var idx = 0; idx < solutions.Count; idx++)
         {
-            CollectSolution(idx, solutions[idx], evaluatedSolutions, candidates, overallNotes);
+            inventories.Add(CollectSolution(idx, solutions[idx], evaluatedSolutions, candidates, overallNotes));
         }
 
         candidates.Sort(CompareCandidates);
@@ -88,7 +103,10 @@ public static class DlpEvaluator
         var overallReasons = distinctOverall.Concat(resourceSummaries).Distinct(StringComparer.Ordinal).ToList();
         var overallResult = DetermineOverallResult(resources, distinctOverall);
 
-        return new DlpEvaluation(environment, snapshot.CapturedAt, overallResult, overallReasons, evaluatedSolutions, resources, distinctOverall);
+        return new DlpEvaluation(environment, snapshot.CapturedAt, overallResult, overallReasons, evaluatedSolutions, resources, distinctOverall)
+        {
+            Inventory = new Inventory(inventories, false),
+        };
     }
 
     private static void AddSnapshotAndLinkNotes(DlpSnapshot snapshot, IReadOnlyList<string> skippedLinks, List<string> notes)
@@ -114,7 +132,7 @@ public static class DlpEvaluator
         }
     }
 
-    private static void CollectSolution(
+    private static InventorySolution CollectSolution(
         int idx,
         LoadedSolution loaded,
         List<DlpEvaluatedSolution> evaluatedSolutions,
@@ -130,11 +148,7 @@ public static class DlpEvaluator
         var declaredCustom = CollectDeclaredCustomConnectors(s, readableApps);
         var declaredKnownNames = declaredCustom.Where(c => c.Known).Select(c => c.Name).ToList();
 
-        bool IsCustom(string rawId) =>
-            declaredKnownNames.Any(name => MatchesDeclaredCustom(rawId, name))
-            || !rawId.StartsWith("shared_", StringComparison.Ordinal)
-            || rawId.Contains("-5f", StringComparison.Ordinal)
-            || rawId.Contains("_5f", StringComparison.Ordinal);
+        bool IsCustom(string rawId) => InventoryReport.LooksLikeCustomConnector(rawId, declaredKnownNames);
 
         var solutionUsed = new HashSet<string>(StringComparer.Ordinal);
         var solCandidates = new List<ResourceCandidate>();
@@ -146,6 +160,7 @@ public static class DlpEvaluator
 
         candidates.AddRange(solCandidates);
         AddSolutionNotes(solDisplay, s, inv, declaredCustom, solutionUsed, overallNotes);
+        return inv;
     }
 
     private static List<(string Name, bool Known)> CollectDeclaredCustomConnectors(Solution s, IReadOnlyList<CanvasAppMeta> readableApps) =>
@@ -157,13 +172,6 @@ public static class DlpEvaluator
             .Select(g => g.First())
             .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-    private static bool MatchesDeclaredCustom(string rawConnectorId, string rawCustomName)
-    {
-        var lower = rawCustomName.ToLowerInvariant();
-        return rawConnectorId == lower
-            || rawConnectorId.StartsWith("shared_" + lower.Replace('_', '-') + "-5f", StringComparison.Ordinal);
-    }
 
     private static void CollectFlows(
         int idx,
@@ -197,11 +205,15 @@ public static class DlpEvaluator
                 }
             }
 
-            foreach (var a in f.Actions)
+            foreach (var (apiId, connectionName) in f.Actions.Select(a => (a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.ApiId, t.ConnectionName))))
             {
-                if (InventoryReport.Segment(a.ApiId) is { } actionSeg)
+                if (InventoryReport.HostConnector(apiId, connectionName, f, out var unresolved) is { } hostSeg)
                 {
-                    rawSet.Add(actionSeg);
+                    rawSet.Add(hostSeg);
+                }
+                else if (unresolved)
+                {
+                    unreadable.Add("flow action or trigger names its connector by a path outside /apis/ that no connection reference backs");
                 }
             }
 
@@ -379,7 +391,7 @@ public static class DlpEvaluator
 
         foreach (var (name, known) in declaredCustom)
         {
-            if (!known || !solutionUsed.Any(c => MatchesDeclaredCustom(c, name)))
+            if (!known || !solutionUsed.Any(c => InventoryReport.MatchesDeclaredCustom(c, name)))
             {
                 var shown = known ? DisplayRedact(name) : "(no schema name)";
                 overallNotes.Add($"{solDisplay}: custom connector '{shown}' has no evaluated resource binding in solution; host-URL patterns are not evaluated offline");
@@ -470,10 +482,11 @@ public static class DlpEvaluator
         var nonBusiness = new List<string>();
         var blocked = new List<string>();
         var noGroup = new List<string>();
+        var unlistedCustom = new List<string>();
 
         foreach (var rawId in c.RawConnectors)
         {
-            ClassifyConnector(policy, rawId, c.IsCustomConnector(rawId), business, nonBusiness, blocked, noGroup);
+            ClassifyConnector(policy, rawId, c.IsCustomConnector(rawId), business, nonBusiness, blocked, noGroup, unlistedCustom);
         }
 
         var hasProhibited = false;
@@ -495,6 +508,12 @@ public static class DlpEvaluator
         {
             hasIncomplete = true;
             policyReasons.Add($"policy '{cleanPolicyName}': connector '{DisplayRedact(rawId)}' is in no group and defaultGroup is null");
+        }
+
+        foreach (var rawId in unlistedCustom)
+        {
+            hasIncomplete = true;
+            policyReasons.Add($"policy '{cleanPolicyName}': custom connector '{DisplayRedact(rawId)}' is in no group, and defaultGroup is not applied to custom connectors offline");
         }
 
         var usedSet = new HashSet<string>(c.RawConnectors, StringComparer.Ordinal);
@@ -522,7 +541,8 @@ public static class DlpEvaluator
         List<string> business,
         List<string> nonBusiness,
         List<string> blocked,
-        List<string> noGroup)
+        List<string> noGroup,
+        List<string> unlistedCustom)
     {
         if (policy.Blocked.Contains(rawId, StringComparer.Ordinal))
         {
@@ -538,12 +558,16 @@ public static class DlpEvaluator
         }
         else if (isCustom)
         {
-            // Custom connectors skip policy.defaultGroup offline because snapshots lack tenant vs environment level.
+            // Custom connectors skip policy.defaultGroup offline because snapshots lack tenant vs environment level, so this policy's verdict is incomplete.
+            unlistedCustom.Add(rawId);
         }
         else
         {
             switch (policy.DefaultGroup)
             {
+                case "blocked" when Unblockable.Contains(rawId):
+                    nonBusiness.Add(rawId);
+                    break;
                 case "blocked":
                     blocked.Add(rawId);
                     break;

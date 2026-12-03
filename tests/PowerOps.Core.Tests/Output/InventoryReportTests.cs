@@ -210,7 +210,11 @@ public class InventoryReportTests
         Assert.Equal(
             [new InventoryRequestTrigger("Triggers", "manual", "Http"), new InventoryRequestTrigger("Triggers", "button", "Button"), new InventoryRequestTrigger("Triggers", "nokind", null)],
             r.RequestTriggers);
-        Assert.Empty(r.LicenceDrivers);
+
+        // Only the kind Http ("When an HTTP request is received") is a driver, ignoring case.
+        var driver = Assert.Single(r.LicenceDrivers);
+        Assert.Equal("http-action", driver.Id);
+        Assert.Equal(["flow 'Triggers' trigger 'manual'"], driver.Where);
     }
 
     [Fact]
@@ -251,9 +255,9 @@ public class InventoryReportTests
 
         var r = One(s);
 
-        var driver = Assert.Single(r.LicenceDrivers);
-        Assert.Equal("dataverse-in-canvas-app", driver.Id);
-        Assert.Equal(["Canvas Tables"], driver.Where);
+        Assert.Equal(["dataverse-in-canvas-app", "code-app"], Ids(r));
+        Assert.Equal(["Canvas Tables"], r.LicenceDrivers[0].Where);
+        Assert.Equal(["Code"], r.LicenceDrivers[1].Where);
         Assert.Equal([new InventoryUser("customPage", "Page")], Assert.Single(r.Connectors).Users);
     }
 
@@ -493,13 +497,14 @@ public class InventoryReportTests
     [Fact]
     public void The_driver_set_is_closed_and_its_text_never_says_standard()
     {
-        Assert.Equal(["http-action", "custom-connector", "dataverse-in-canvas-app", "model-driven-app", "desktop-flow-call", "agent-flow", "ai-builder-action"], InventoryReport.Drivers.Select(d => d.Id));
+        Assert.Equal(["http-action", "custom-connector", "dataverse-in-canvas-app", "model-driven-app", "code-app", "desktop-flow-call", "agent-flow", "ai-builder-action"], InventoryReport.Drivers.Select(d => d.Id));
         Assert.Equal(
             [
                 "A flow with a premium connector, such as HTTP, needs Power Automate Premium for its users or a Process licence for the flow.",
                 "Custom connectors are premium: an app's users need Power Apps Premium or per app, and a flow needs Power Automate Premium or a Process licence.",
                 "A canvas app that uses Dataverse needs Power Apps Premium or per app for its users.",
                 "A model-driven app is premium: its users need Power Apps Premium or per app.",
+                "A code app's users sign in with Microsoft Entra ID and each needs a qualifying licence: Power Apps Premium, pay-as-you-go, an App Pass or auto-claim.",
                 "Running a desktop flow from a cloud flow needs Power Automate Premium for the connection's user; an unattended run also needs a Process licence or the unattended RPA add-on.",
                 AgentFlowNeed,
                 AiBuilderNeed,
@@ -514,6 +519,7 @@ public class InventoryReportTests
                 [designation, types],
                 [appsFaq],
                 [appsFaq],
+                ["https://learn.microsoft.com/power-apps/developer/code-apps/overview"],
                 ["https://learn.microsoft.com/connectors/uiflow/", "https://learn.microsoft.com/troubleshoot/power-platform/power-automate/desktop-flows/desktop-flow-run-time-license-check", types],
                 [
                     "https://learn.microsoft.com/microsoft-copilot-studio/flows-overview",
@@ -523,7 +529,7 @@ public class InventoryReportTests
                 ["https://learn.microsoft.com/ai-builder/endofaibcredits", "https://learn.microsoft.com/ai-builder/credit-management", "https://learn.microsoft.com/ai-builder/administer-licensing"],
             ],
             InventoryReport.Drivers.Select(d => d.Sources));
-        Assert.Equal(["2026-11-12", "2026-11-12", "2026-11-12", "2026-11-12", "2026-11-12", "2026-11-22", "2026-11-22"], InventoryReport.Drivers.Select(d => d.Verified));
+        Assert.Equal(["2026-11-12", "2026-11-12", "2026-11-12", "2026-11-12", "2026-12-02", "2026-11-12", "2026-11-22", "2026-11-22"], InventoryReport.Drivers.Select(d => d.Verified));
 
         // Every section, the footer and both notRead sentences in all three formats.
         var i = InventoryReport.Build(
@@ -558,18 +564,18 @@ public class InventoryReportTests
                 [("k", "demo_ref", "shared_demo")]),
             Flow("Agent", triggers: new() { ["manual"] = new { type = "Request", kind = "Skills" } }) with { ModernFlowType = 1 },
         ],
-        CanvasApps = [Canvas("Orders", tables: ["demo_item"]), new CanvasAppMeta("Broken", null, null, "CanvasApps/Broken.meta.xml", null, null, null)],
+        CanvasApps = [Canvas("Orders", tables: ["demo_item"]), Canvas("Coder", 4), new CanvasAppMeta("Broken", null, null, "CanvasApps/Broken.meta.xml", null, null, null)],
         AppModules = [B.App("demo_orders")],
     };
 
     [Fact]
-    public void Json_has_schema_version_2_every_array_and_the_nullable_fields()
+    public void Json_has_schema_version_3_every_array_and_the_nullable_fields()
     {
         using var doc = JsonDocument.Parse(Json(Build(Everything())));
         var root = doc.RootElement;
 
         Assert.Equal(["schemaVersion", "solutions"], root.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(2, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(3, root.GetProperty("schemaVersion").GetInt32());
         var s = Assert.Single(root.GetProperty("solutions").EnumerateArray().ToList());
         Assert.Equal(
             ["path", "uniqueName", "licenceDrivers", "notClassified", "connectors", "customConnectors", "httpActions", "requestTriggers", "childFlows", "notRead"],
@@ -809,5 +815,115 @@ public class InventoryReportTests
 
         Assert.StartsWith($"{t.Path}: Workflows/Flow-AA.json: ", inventory.Message, StringComparison.Ordinal);
         Assert.Equal(analyze.Message, inventory.Message);
+    }
+
+    [Fact]
+    public void A_connector_only_a_trigger_or_action_host_names_is_listed()
+    {
+        var r = One(B.Empty() with
+        {
+            Workflows =
+            [
+                Flow(
+                    "Hosted",
+                    new() { ["Post"] = Op("PostMessage", Apis + "shared_teams") },
+                    new() { ["When"] = new { type = "OpenApiConnectionWebhook", inputs = new { host = new { apiId = Apis + "shared_sharepointonline", operationId = "OnNewItem" } } } }),
+            ],
+        });
+
+        Assert.Equal(["shared_sharepointonline", "shared_teams"], r.Connectors.Select(c => c.Id));
+        Assert.All(r.Connectors, c => Assert.Equal([new InventoryUser("flow", "Hosted")], c.Users));
+        Assert.Equal(["shared_sharepointonline", "shared_teams"], r.NotClassified.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void An_operation_group_counts_through_its_backing_reference_and_is_not_read_without_one()
+    {
+        static object Group(string connectionName) => new
+        {
+            type = "OpenApiConnection",
+            inputs = new { host = new { apiId = "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", operationId = "aibuilderpredict_customprompt", connectionName } },
+        };
+        var r = One(B.Empty() with
+        {
+            Workflows =
+            [
+                Flow("Backed", new() { ["Predict"] = Group("shared_commondataserviceforapps") }, refs: [("shared_commondataserviceforapps", "demo_dv", "shared_commondataserviceforapps")]),
+                Flow("Unbacked", new() { ["Predict"] = Group("missing") }),
+            ],
+        });
+
+        Assert.Equal(["shared_commondataserviceforapps"], r.Connectors.Select(c => c.Id));
+        Assert.Empty(r.CustomConnectors);
+        Assert.DoesNotContain("custom-connector", Ids(r));
+        Assert.Equal(["flow 'Unbacked' step 'Predict' names its connector by a path outside /apis/ that no connection reference backs, so that connector is not reported"], r.NotRead);
+    }
+
+    [Fact]
+    public void An_undeclared_encoded_custom_connector_fires_custom_connector_and_is_not_unclassified()
+    {
+        var r = One(B.Empty() with
+        {
+            Workflows = [Flow("Custom", refs: [("a", "demo_a", "shared_new-api-5f0123"), ("b", "demo_b", "shared_cat_5fother"), ("c", "demo_c", "shared_office365")])],
+        });
+
+        var driver = Assert.Single(r.LicenceDrivers);
+        Assert.Equal("custom-connector", driver.Id);
+        Assert.Equal(["shared_cat_5fother", "shared_new-api-5f0123"], driver.Where);
+        Assert.Equal(["shared_office365"], r.NotClassified.Select(n => n.Id));
+        Assert.Empty(r.CustomConnectors);
+    }
+
+    [Theory]
+    [InlineData(1, "desktop flow action in agent flow 'Agent' action 'Run'")]
+    [InlineData(7, "desktop flow action in flow 'Agent' (modern flow type 7) action 'Run'")]
+    public void A_desktop_flow_call_outside_a_cloud_flow_is_not_classified_and_not_read_without_the_driver(int type, string start)
+    {
+        var r = One(B.Empty() with
+        {
+            Workflows = [Flow("Agent", new() { ["Run"] = Op("RunUIFlow_V2", Apis + "shared_uiflow") }, refs: [("shared_uiflow", "demo_ui", "shared_uiflow")]) with { ModernFlowType = type }],
+        });
+
+        Assert.DoesNotContain("desktop-flow-call", Ids(r));
+        Assert.Equal(["shared_uiflow"], r.Connectors.Select(c => c.Id));
+        Assert.Equal([new InventoryNotClassified("shared_uiflow", InventoryReport.NotClassifiedNote)], r.NotClassified);
+        Assert.Contains(r.NotRead, n => n.StartsWith(start + ": ", StringComparison.Ordinal) && n.EndsWith("so desktop-flow-call is not reported and shared_uiflow is listed as not classified", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Connector_ids_that_redact_alike_get_a_numbered_suffix_and_keep_their_references()
+    {
+        var s = B.Empty() with
+        {
+            Workflows = [Flow("Twins", refs: [("a", "demo_one", $"shared_new-api-{G1}"), ("b", "demo_two", $"shared_new-api-{G2}")])],
+        };
+
+        var r = One(s);
+
+        Assert.Equal(["shared_new-api-[id]", "shared_new-api-[id] (2)"], r.Connectors.Select(c => c.Id));
+        Assert.Equal(["demo_one"], r.Connectors[0].References);
+        Assert.Equal(["demo_two"], r.Connectors[1].References);
+        Assert.Equal(["shared_new-api-[id]", "shared_new-api-[id] (2)"], r.NotClassified.Select(n => n.Id));
+        Assert.Equal([$"shared_new-api-{G1}", $"shared_new-api-{G2}"], One(s, showValues: true).Connectors.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void Markdown_longer_than_the_limit_stops_at_a_whole_line_with_totals_and_the_footer()
+    {
+        var flows = Enumerable.Range(0, 400).Select(n => Flow($"Flow number {n:D4}", new() { ["Get"] = Http("https://api.contoso.com/v1/x") })).ToList();
+        var i = Build(B.Empty() with { Workflows = flows });
+
+        var full = new StringWriter();
+        InventoryReport.WriteMarkdown(full, i);
+        Assert.DoesNotContain("truncated", full.ToString(), StringComparison.Ordinal);
+
+        var w = new StringWriter();
+        InventoryReport.WriteMarkdown(w, i, maxChars: 5_000);
+        var md = w.ToString();
+
+        Assert.True(md.Length <= 5_000, $"length {md.Length}");
+        Assert.Contains("_Report truncated at 5000 characters. In total: 1 solutions, 1 licence drivers, 0 not classified, 0 connectors, 0 custom connectors, 400 HTTP actions, 0 request triggers, 0 child flows, 0 not read. Run with --format json for the full report._\n", md, StringComparison.Ordinal);
+        Assert.EndsWith("\n" + InventoryReport.Footer + "\n", md, StringComparison.Ordinal);
+        Assert.StartsWith(full.ToString()[..md.IndexOf("\n_Report truncated", StringComparison.Ordinal)], md, StringComparison.Ordinal);
     }
 }

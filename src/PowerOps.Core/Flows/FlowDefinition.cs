@@ -23,6 +23,12 @@ public sealed record FlowTrigger(string Name, string? OperationId, int? Message,
 
     /// <summary>The trigger's <c>kind</c> (for a Request trigger: <c>Http</c>, <c>Button</c>, <c>PowerApp</c> ...) when it is a string, else null.</summary>
     public string? Kind { get; init; }
+
+    /// <summary><c>inputs.host.apiId</c> when it is a string, else null.</summary>
+    public string? ApiId { get; init; }
+
+    /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else null.</summary>
+    public string? ConnectionName { get; init; }
 }
 
 /// <summary>A loop (<c>Foreach</c> or <c>Until</c>) that runs inside another loop, by action name; <paramref name="Outer"/> is the nearest enclosing loop.</summary>
@@ -62,6 +68,9 @@ public sealed record FlowAction(string Name, string? Type, string? ApiId, string
 
     /// <summary>The lower-case host of a <c>literal</c> endpoint that is an absolute <c>http</c> or <c>https</c> URL, else null.</summary>
     public string? Host { get; init; }
+
+    /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else null.</summary>
+    public string? ConnectionName { get; init; }
 }
 
 /// <summary>The string <c>defaultValue</c> of a flow parameter bound to the environment variable <paramref name="SchemaName"/>, as written in the flow.</summary>
@@ -197,6 +206,8 @@ public sealed partial record FlowDefinition(
                             Frequency = string.Equals(type, "Recurrence", StringComparison.OrdinalIgnoreCase) ? Str(Get(recurrence, "frequency")) : null,
                             Interval = Int(Get(recurrence, "interval")),
                             Kind = Str(Get(t.Value, "kind")),
+                            ApiId = Str(Get(Get(inputs, "host"), "apiId")),
+                            ConnectionName = Str(Get(Get(inputs, "host"), "connectionName")),
                         });
                     }
                 }
@@ -257,6 +268,7 @@ public sealed partial record FlowDefinition(
                 UnboundAction = Literal(Get(Get(inputs, "parameters"), "actionName")),
                 Endpoint = endpoint,
                 Host = endpointHost,
+                ConnectionName = Str(Get(host, "connectionName")),
             });
 
             if (all[index].ApiId is { } api && api.EndsWith("/shared_commondataserviceforapps", StringComparison.OrdinalIgnoreCase))
