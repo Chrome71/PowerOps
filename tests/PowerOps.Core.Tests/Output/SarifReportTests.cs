@@ -114,7 +114,8 @@ public class SarifReportTests
         var r = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
         var loc = r.GetProperty("locations")[0];
         Assert.Equal("my%20sol/%C3%B6/Other/a%20b.xml", loc.GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
-        Assert.Equal(1, loc.GetProperty("physicalLocation").GetProperty("region").GetProperty("startLine").GetInt32());
+        Assert.False(loc.GetProperty("physicalLocation").TryGetProperty("region", out _));
+        Assert.True(IsValid(json));
         Assert.False(loc.TryGetProperty("logicalLocations", out _));
         Assert.Equal("error", r.GetProperty("level").GetString());
         Assert.Equal(0, r.GetProperty("ruleIndex").GetInt32());
@@ -130,6 +131,49 @@ public class SarifReportTests
         using var doc = JsonDocument.Parse(json);
         var region = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0].GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("region");
         Assert.Equal(42, region.GetProperty("startLine").GetInt32());
+    }
+
+    // A multi-line flow: each finding on an action or trigger starts at the line of its name; \r\n and multi-byte text before it don't move it.
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void Flow_findings_start_at_the_line_of_their_action_or_trigger(string newline)
+    {
+        string[] lines =
+        [
+            "{",
+            "  \"properties\": {",
+            "    \"definition\": {",
+            "      \"triggers\": {",
+            "        \"Récurrence\": { \"type\": \"Recurrence\", \"recurrence\": { \"frequency\": \"Month\", \"interval\": 6 } }",
+            "      },",
+            "      \"actions\": {",
+            "        \"Scope\": {",
+            "          \"type\": \"Scope\",",
+            "          \"actions\": {",
+            "            \"Ünïcode ✓\": {",
+            "              \"type\": \"Compose\", \"inputs\": \"x\",",
+            "              \"runtimeConfiguration\": { \"staticResult\": { \"staticResultOptions\": \"Enabled\" } }",
+            "            }",
+            "          }",
+            "        }",
+            "      }",
+            "    }",
+            "  }",
+            "}",
+        ];
+        var flow = new Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", string.Join(newline, lines));
+        var solution = B.Empty() with { Workflows = [flow] };
+        var findings = Analyzer.Run(solution).Where(f => f.RuleId is "PO038" or "PO039").OrderBy(f => f.RuleId, StringComparer.Ordinal).ToArray();
+        var w = new StringWriter();
+        SarifReport.Write(new AnalysisResult([new SolutionResult("sol", solution, findings)]), w, "1.2.3");
+        var json = w.ToString();
+
+        Assert.True(IsValid(json));
+        using var doc = JsonDocument.Parse(json);
+        var starts = doc.RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray()
+            .Select(r => (r.GetProperty("ruleId").GetString(), r.GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("region").GetProperty("startLine").GetInt32()));
+        Assert.Equal([("PO038", 11), ("PO039", 5)], starts);
     }
 
     [Fact]

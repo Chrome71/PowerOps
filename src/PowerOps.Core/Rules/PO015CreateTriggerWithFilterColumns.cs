@@ -23,7 +23,7 @@ public sealed class PO015CreateTriggerWithFilterColumns : IRule
                     && t.Message == 1
                     && !string.IsNullOrWhiteSpace(t.FilteringAttributes))
                 {
-                    yield return new Finding(Id, Severity, $"Flow '{w.Name}' has filter columns on a create-only trigger of '{t.Entity}'; in observed runs such a flow never started.", w.File, t.Name);
+                    yield return new Finding(Id, Severity, $"Flow '{w.Name}' has filter columns on a create-only trigger of '{t.Entity}'; in observed runs such a flow never started.", w.File, t.Name) { Line = t.Line };
                 }
             }
         }

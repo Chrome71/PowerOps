@@ -25,7 +25,7 @@ public sealed class PO012RowUpdatedTriggerWithoutFilterColumns : IRule
                     && t.Message is { } m && UpdateMessages.Contains(m)
                     && string.IsNullOrWhiteSpace(t.FilteringAttributes))
                 {
-                    yield return new Finding(Id, Severity, $"Flow '{w.Name}' runs on every update of '{t.Entity}'; set filter columns.", w.File, t.Name);
+                    yield return new Finding(Id, Severity, $"Flow '{w.Name}' runs on every update of '{t.Entity}'; set filter columns.", w.File, t.Name) { Line = t.Line };
                 }
             }
         }

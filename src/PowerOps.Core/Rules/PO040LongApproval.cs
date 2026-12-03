@@ -23,7 +23,7 @@ public sealed class PO040LongApproval : IRule, INotChecked
     public IEnumerable<Finding> Evaluate(Solution solution) =>
         from x in Timed(solution)
         where x.Timeout is { } t && t >= TimeSpan.FromDays(30)
-        select new Finding(Id, Severity, $"Flow '{x.Flow}' approval '{x.Action}' has a timeout of {x.Timeout!.Value.Days} days; a run lasts at most 30 days.", x.File, x.Action);
+        select new Finding(Id, Severity, $"Flow '{x.Flow}' approval '{x.Action}' has a timeout of {x.Timeout!.Value.Days} days; a run lasts at most 30 days.", x.File, x.Action) { Line = x.Line };
 
     public IEnumerable<string> NotChecked(Solution solution) =>
         from x in Timed(solution)
@@ -31,11 +31,11 @@ public sealed class PO040LongApproval : IRule, INotChecked
         select $"PO040 not checked for flow '{x.Flow}': approval '{x.Action}' has a timeout this rule can't read as a duration.";
 
     /// <summary>Every approvals wait action with a timeout, and the timeout read as a duration (null when it does not read).</summary>
-    private static IEnumerable<(string Flow, string File, string Action, TimeSpan? Timeout)> Timed(Solution solution) =>
+    private static IEnumerable<(string Flow, string File, string Action, TimeSpan? Timeout, int? Line)> Timed(Solution solution) =>
         from x in RuleHelpers.CloudFlows(solution)
         from a in x.Flow.Actions
         where a.Timeout is not null && IsWait(a)
-        select (x.Workflow.Name, x.Workflow.File, a.Name, Read(a.Timeout!));
+        select (x.Workflow.Name, x.Workflow.File, a.Name, Read(a.Timeout!), a.Line);
 
     private static bool IsWait(FlowAction a) =>
         a.ApiId is { } api && api.EndsWith("/shared_approvals", StringComparison.OrdinalIgnoreCase) && a.OperationId is { } op && WaitOperations.Contains(op);

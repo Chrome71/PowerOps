@@ -718,7 +718,13 @@ public static class FlowSimulator
         private ActionCall InitializeVariable(ActionInfo action)
         {
             var evaluated = EvaluateInputs(action);
-            if (evaluated is not JsonObject { } io || io["variables"] is not JsonArray { Count: > 0 } list)
+            if (evaluated is JsonObject { } many && many["variables"] is JsonArray { Count: > 1 })
+            {
+                // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: one variable per action.
+                throw new UnsupportedException("InitializeVariable accepts only one variable per action in Power Automate; use separate InitializeVariable actions.");
+            }
+
+            if (evaluated is not JsonObject { } io || io["variables"] is not JsonArray { Count: 1 } list)
             {
                 throw new UnsupportedException("it has no variable to initialize.");
             }

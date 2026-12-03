@@ -17,6 +17,34 @@ public class FlowDefinitionTests
     private static IEnumerable<string> Dataverse(FlowDefinition flow) =>
         flow.DataverseActions.Select(a => $"{a.Name}|{a.EntitySet}|{a.Expand}|{string.Join(",", a.Binds)}");
 
+    // Wave G: the 1-based line of each action, trigger and environment variable default name, at any depth and in every branch; names with / and ~ are their own keys.
+    [Fact]
+    public void Actions_triggers_and_defaults_record_the_line_of_their_name()
+    {
+        var json = string.Join("\n",
+            "\uFEFF{\"properties\":{\"definition\":{",
+            "\"parameters\":{\"Url (demo_Url)\":{\"type\":\"String\",\"defaultValue\":\"x\"},",
+            "\"$connections\":{\"type\":\"Object\"}},",
+            "\"triggers\":{",
+            "\"manual\":{\"type\":\"Request\"}},",
+            "\"actions\":{\"If\":{\"type\":\"If\",\"inputs\":{\"parameters\":{\"a/b\":1}},",
+            "\"actions\":{\"a/b\":{\"type\":\"Compose\"}},",
+            "\"else\":{\"actions\":{",
+            "\"a~1b\":{\"type\":\"Foreach\",\"actions\":{\"Inner\":{\"type\":\"Until\"}}}}}},",
+            "\"Switch\":{\"type\":\"Switch\",\"default\":{\"actions\":{\"D\":{\"type\":\"Compose\"}}},",
+            "\"cases\":{\"One\":{\"actions\":{",
+            "",
+            "\"C\":" + Action("""{"entityName":"demo_expenses"}""") + "}}}}}}}}");
+
+        var flow = FlowDefinition.Parse(json);
+
+        Assert.Equal(["If:6", "a/b:7", "a~1b:9", "Inner:9", "Switch:10", "D:10", "C:13"], flow.Actions.Select(a => $"{a.Name}:{a.Line}"));
+        Assert.Equal(5, Assert.Single(flow.Triggers).Line);
+        Assert.Equal(2, Assert.Single(flow.EnvironmentVariableDefaults).Line);
+        Assert.Equal(9, Assert.Single(flow.NestedLoops).Line);
+        Assert.Equal(13, Assert.Single(flow.DataverseActions).Line);
+    }
+
     [Fact]
     public void Dataverse_actions_are_read_at_any_depth_in_walk_order_with_their_literal_entity_set_expand_and_binds()
     {
@@ -166,7 +194,7 @@ public class FlowDefinitionTests
             + ",\"NoDefault (demo_None)\":{\"type\":\"String\"}"
             + "},\"actions\":{}}"));
 
-        Assert.Equal([new EnvironmentVariableDefault("demo_Mail", " a@b.example "), new EnvironmentVariableDefault("demo_Meta", "y")], flow.EnvironmentVariableDefaults);
+        Assert.Equal([new EnvironmentVariableDefault("demo_Mail", " a@b.example ") { Line = 1 }, new EnvironmentVariableDefault("demo_Meta", "y") { Line = 1 }], flow.EnvironmentVariableDefaults);
         Assert.Equal(["demo_Mail", "demo_Meta", "demo_Num", "demo_Obj", "demo_None"], flow.EnvironmentVariables);
     }
 
@@ -292,8 +320,8 @@ public class FlowDefinitionTests
         Assert.Equal(("terminate", "Failed"), (a["Stop"].Type, a["Stop"].RunStatus));
         Assert.True(a["On"].StaticResult);
         Assert.False(a["Off"].StaticResult);
-        Assert.Equal(new FlowAction("Odd", null, null, null, [], null, false, null, 0, 0), a["Odd"] with { RunAfter = [] });
-        Assert.Equal(new FlowAction("Bare", null, null, null, [], null, false, null, 0, 0), a["Bare"] with { RunAfter = [] });
+        Assert.Equal(new FlowAction("Odd", null, null, null, [], null, false, null, 0, 0), a["Odd"] with { RunAfter = [], Line = null });
+        Assert.Equal(new FlowAction("Bare", null, null, null, [], null, false, null, 0, 0), a["Bare"] with { RunAfter = [], Line = null });
         Assert.Empty(a["Bare"].RunAfter);
     }
 
@@ -460,7 +488,7 @@ public class FlowDefinitionTests
 
         Assert.Equal(3, flow.ActionCount);
         Assert.Equal(1, flow.Depth);
-        Assert.Equal([new NestedLoop("c", "d")], flow.NestedLoops);
+        Assert.Equal([new NestedLoop("c", "d") { Line = 3 }], flow.NestedLoops);
     }
 
     [Fact]
@@ -520,7 +548,7 @@ public class FlowDefinitionTests
             flow.EnvironmentVariables);
         Assert.Equal(36, flow.ActionCount);
         Assert.Equal(5, flow.Depth);
-        Assert.Equal([new NestedLoop("Apply_to_each_cluster", "Apply_to_each_Audit_Log")], flow.NestedLoops);
+        Assert.Equal([new NestedLoop("Apply_to_each_cluster", "Apply_to_each_Audit_Log") { Line = 345 }], flow.NestedLoops);
     }
 
     [Fact]

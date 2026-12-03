@@ -112,10 +112,11 @@ public static partial class McpCommand
         };
     }
 
-    // Stands in for an input line that is not JSON; only Transport writes it, and AnswerParseError answers it.
-    private const string ParseErrorMethod = "notifications/powerops/parse-error";
+    // Stand-ins for an input line that is not JSON or not one JSON-RPC message; only Transport writes them, and AnswerParseError answers them.
+    // Their names are new in each process, so a client can't send one to forge an error answer.
+    private static readonly string ParseErrorMethod = $"__powerops_parse_error_{Guid.NewGuid():N}";
     private static readonly byte[] ParseErrorLine = Encoding.UTF8.GetBytes($"{{\"jsonrpc\":\"2.0\",\"method\":\"{ParseErrorMethod}\"}}\n");
-    private const string InvalidRequestMethod = "notifications/powerops/invalid-request";
+    private static readonly string InvalidRequestMethod = $"__powerops_invalid_request_{Guid.NewGuid():N}";
 
     /// <summary>The stdio transport, with each input line that is not JSON, or not a single JSON-RPC message, replaced by a stand-in that <see cref="AnswerParseError"/> answers with -32700 or -32600, so the line is never dropped in silence. Tests build the server over pipes through this.</summary>
     internal static StreamServerTransport Transport(Stream input, Stream output)
@@ -154,6 +155,7 @@ public static partial class McpCommand
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("jsonrpc", out var version) && version.ValueKind == JsonValueKind.String && version.GetString() == "2.0"
                 && ((root.TryGetProperty("method", out var method) && method.ValueKind == JsonValueKind.String) || root.TryGetProperty("result", out _) || root.TryGetProperty("error", out _)))
             {
                 return Encoding.UTF8.GetBytes(line + "\n");
@@ -190,13 +192,13 @@ public static partial class McpCommand
     // JSON-RPC 2.0, section 5.1: a parse error is -32700, and its id is null because none could be read; an invalid request is -32600, with its id when it has one.
     private static McpMessageHandler AnswerParseError(McpMessageHandler next) => async (context, cancellationToken) =>
     {
-        if (context.JsonRpcMessage is JsonRpcNotification { Method: ParseErrorMethod })
+        if (context.JsonRpcMessage is JsonRpcNotification parse && parse.Method == ParseErrorMethod)
         {
             await context.Server.SendMessageAsync(new JsonRpcError { Id = default, Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.ParseError, Message = "Parse error: the line is not JSON." } }, cancellationToken);
             return;
         }
 
-        if (context.JsonRpcMessage is JsonRpcNotification { Method: InvalidRequestMethod } invalid)
+        if (context.JsonRpcMessage is JsonRpcNotification invalid && invalid.Method == InvalidRequestMethod)
         {
             var id = invalid.Params?["id"] is JsonValue value
                 ? value.TryGetValue<string>(out var s) ? new RequestId(s) : value.TryGetValue<long>(out var n) ? new RequestId(n) : default

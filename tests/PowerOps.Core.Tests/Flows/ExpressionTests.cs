@@ -1621,6 +1621,19 @@ public class ExpressionTests
     public void EvaluateCondition_takes_a_one_key_operator_object_as_a_condition_only_in_operator_shape(string condition, string expectedJson) =>
         AssertJson(expectedJson, Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
 
+    // A literal object whose one key is an operator with an array value is built with json(), which an operand evaluates and never reads as a condition.
+    [Theory]
+    [InlineData("""{"equals":["@json('{\"equals\":[1,2]}')","@json('{\"equals\":[1,2]}')"]}""", "true")]
+    [InlineData("""{"equals":["@json('{\"equals\":[1,2]}')",false]}""", "false")]
+    [InlineData("""{"equals":["@json('{\"equals\":[1,2]}')",{"equals":[1,2]}]}""", "false")]
+    [InlineData("""{"contains":["@json('{\"equals\":[1,2]}')","equals"]}""", "true")]
+    public void EvaluateCondition_keeps_a_json_built_operator_object_a_literal(string condition, string expectedJson) =>
+        AssertJson(expectedJson, Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
+
+    [Fact]
+    public void EvaluateCondition_of_a_json_built_operator_object_is_that_object() =>
+        AssertJson("""{"equals":[1,2]}""", Expression.EvaluateCondition(JsonValue.Create("@json('{\"equals\":[1,2]}')"), Ctx));
+
     [Fact]
     public void EvaluateCondition_array_literal_argument_is_a_literal()
     {

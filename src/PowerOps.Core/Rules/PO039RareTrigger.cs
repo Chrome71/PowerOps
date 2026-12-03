@@ -27,5 +27,5 @@ public sealed class PO039RareTrigger : IRule
         from x in RuleHelpers.CloudFlows(solution)
         from t in x.Flow.Triggers
         where t.Frequency is not null && t.Interval is > 0 && Thresholds.TryGetValue(t.Frequency, out var min) && (long)t.Interval >= min
-        select new Finding(Id, Severity, $"Flow '{x.Workflow.Name}' runs on a Recurrence with frequency {t.Frequency} and interval {t.Interval}; a flow not triggered within 90 days may be turned off.", x.Workflow.File, t.Name);
+        select new Finding(Id, Severity, $"Flow '{x.Workflow.Name}' runs on a Recurrence with frequency {t.Frequency} and interval {t.Interval}; a flow not triggered within 90 days may be turned off.", x.Workflow.File, t.Name) { Line = t.Line };
 }

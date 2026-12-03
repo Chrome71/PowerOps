@@ -304,6 +304,9 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("sf data import tree --plan /x/plan.json")]
     [InlineData("dotnet ef migrations add DataImport")]
     [InlineData("git commit -m \"fix plan sign-off\"")]
+    // Wave G: a write word pairs with pac only in its own segment.
+    [InlineData("cd ~/pac && sf data import tree")]
+    [InlineData("docker plugin push \"$TAG\"")]
     public void A_call_that_is_not_an_import_is_allowed_without_reading_anything(string command)
     {
         var test = SeedTarget();
@@ -311,6 +314,26 @@ public class DeployGateCommandTests : DeployTestBase
         var r = Gate(Environments(test), Hook("Bash", new JsonObject { ["command"] = command }));
 
         Assert.Equal((0, "", ""), (r.Code, r.Out, r.Err));
+        Assert.Equal(0, test.Calls);
+    }
+
+    // Wave G: pac run through dnx, or under a command word the shell builds, is blocked before anything is read.
+    [Theory]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool solution delete -sn x")]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool plugin push")]
+    [InlineData("P=pa; ${P}c solution delete")]
+    [InlineData("P=pa; ${P}c plugin push")]
+    public void A_pac_write_the_gate_cant_read_is_blocked(string command)
+    {
+        var test = SeedTarget();
+        var pac = new FakePac();
+
+        var r = Gate(Environments(test), Hook("Bash", new JsonObject { ["command"] = command }), pac);
+
+        Assert.Equal(2, r.Code);
+        Assert.Equal("", r.Out);
+        Assert.Contains($"{Prefix}the command holds an import that the gate can't read", r.Err.Split('\n'));
+        Assert.Empty(pac.Calls);
         Assert.Equal(0, test.Calls);
     }
 
@@ -774,6 +797,8 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("changed")]
     [InlineData("null-hash")]
     [InlineData("open-high")]
+    [InlineData("indented-fence-high")]
+    [InlineData("indented-resolution")]
     public void An_import_no_review_covers_is_blocked_by_the_dry_run(string kind)
     {
         SeedZip(Folder);

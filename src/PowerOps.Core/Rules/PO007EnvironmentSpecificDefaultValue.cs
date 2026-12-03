@@ -51,17 +51,17 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         var definitions = solution.EnvironmentVariables.GroupBy(v => v.SchemaName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Select(v => v.DefaultValue).ToList(), StringComparer.OrdinalIgnoreCase);
         var held = RuleHelpers.CloudFlows(solution)
-            .SelectMany(x => x.Flow.EnvironmentVariableDefaults.Select(d => (x.Workflow, d.SchemaName, Kind: Classify(d.Value), d.Value)))
+            .SelectMany(x => x.Flow.EnvironmentVariableDefaults.Select(d => (x.Workflow, d.SchemaName, Kind: Classify(d.Value), d.Value, d.Line)))
             .Where(x => x.Kind is not null
                 && !(definitions.TryGetValue(x.SchemaName, out var defaults)
                     && defaults.Any(def => def is not null && Key(x.Kind, def) == Key(x.Kind, x.Value))))
             .GroupBy(x => (Schema: x.SchemaName.ToUpperInvariant(), Key: Key(x.Kind!, x.Value)));
         foreach (var g in held)
         {
-            var (w, schema, kind, _) = g.First();
+            var (w, schema, kind, _, line) = g.First();
             var others = g.Select(x => x.Workflow.File).Distinct(StringComparer.Ordinal).Count() - 1;
             var who = others == 0 ? $"Flow '{w.Name}' holds" : $"Flow '{w.Name}' and {others} other {(others == 1 ? "flow" : "flows")} hold";
-            yield return new Finding(Id, Severity, $"{who} a default for environment variable '{schema}' that looks like {kind}.", w.File, schema);
+            yield return new Finding(Id, Severity, $"{who} a default for environment variable '{schema}' that looks like {kind}.", w.File, schema) { Line = line };
         }
     }
 

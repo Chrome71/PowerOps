@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -29,16 +30,27 @@ public sealed record FlowTrigger(string Name, string? OperationId, int? Message,
 
     /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else the key a classic step names in <c>inputs.host.connection.name</c>, else null.</summary>
     public string? ConnectionName { get; init; }
+
+    /// <summary>The 1-based line of the trigger's name in the flow's JSON.</summary>
+    public int? Line { get; init; }
 }
 
 /// <summary>A loop (<c>Foreach</c> or <c>Until</c>) that runs inside another loop, by action name; <paramref name="Outer"/> is the nearest enclosing loop.</summary>
-public sealed record NestedLoop(string Outer, string Inner);
+public sealed record NestedLoop(string Outer, string Inner)
+{
+    /// <summary>The 1-based line of the inner loop's name in the flow's JSON.</summary>
+    public int? Line { get; init; }
+}
 
 /// <summary>
 /// An action of the Microsoft Dataverse connector (M79). <paramref name="EntitySet"/> is <c>parameters.entityName</c> and <paramref name="Expand"/> is <c>parameters.$expand</c>, each only when it is a string with no <c>@</c> (an expression), else null.
 /// <paramref name="Binds"/> are the <c>&lt;name&gt;</c> of each <c>item/&lt;name&gt;@odata.bind</c> parameter key, in key order.
 /// </summary>
-public sealed record DataverseAction(string Name, string? EntitySet, string? Expand, IReadOnlyList<string> Binds);
+public sealed record DataverseAction(string Name, string? EntitySet, string? Expand, IReadOnlyList<string> Binds)
+{
+    /// <summary>The 1-based line of the action's name in the flow's JSON.</summary>
+    public int? Line { get; init; }
+}
 
 /// <summary>One entry of an action's <c>runAfter</c> object, in key order; <paramref name="Statuses"/> are the strings of its array as written (empty when the value is not an array).</summary>
 public sealed record FlowRunAfter(string Action, IReadOnlyList<string> Statuses);
@@ -71,10 +83,17 @@ public sealed record FlowAction(string Name, string? Type, string? ApiId, string
 
     /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else the key a classic step names in <c>inputs.host.connection.name</c>, else null.</summary>
     public string? ConnectionName { get; init; }
+
+    /// <summary>The 1-based line of the action's name in the flow's JSON.</summary>
+    public int? Line { get; init; }
 }
 
 /// <summary>The string <c>defaultValue</c> of a flow parameter bound to the environment variable <paramref name="SchemaName"/>, as written in the flow.</summary>
-public sealed record EnvironmentVariableDefault(string SchemaName, string Value);
+public sealed record EnvironmentVariableDefault(string SchemaName, string Value)
+{
+    /// <summary>The 1-based line of the parameter's name in the flow's JSON.</summary>
+    public int? Line { get; init; }
+}
 
 /// <summary>The parts of a cloud flow's clientdata JSON that the analyzer rules need. <c>ActionCount</c> counts every action under <c>definition.actions</c>, containers and the actions in all their branches included, not the trigger. <c>Depth</c> is the number of containers around the deepest action (0 for a top-level action).</summary>
 public sealed partial record FlowDefinition(
@@ -148,11 +167,15 @@ public sealed partial record FlowDefinition(
         try
         {
             // Parse takes raw strings, so a BOM that a stream reader would have removed can still be present.
-            using var doc = JsonDocument.Parse(clientDataJson.TrimStart('\uFEFF'), new JsonDocumentOptions { MaxDepth = 256, AllowDuplicateProperties = false });
+            var json = clientDataJson.TrimStart('\uFEFF');
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 256, AllowDuplicateProperties = false });
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 throw new InvalidDataException("Flow definition JSON is not an object.");
             }
+
+            var lines = PropertyLines(json);
+            int? LineOf(ulong path) => lines.TryGetValue(path, out var line) ? line : null;
 
             var connections = new List<FlowConnectionReference>();
             var envVars = new List<string>();
@@ -193,7 +216,7 @@ public sealed partial record FlowDefinition(
                             envVars.Add(schema);
                             if (Str(Get(p.Value, "defaultValue")) is { } value)
                             {
-                                envDefaults.Add(new EnvironmentVariableDefault(schema, value));
+                                envDefaults.Add(new EnvironmentVariableDefault(schema, value) { Line = LineOf(Key(DefinitionKey, "parameters", p.Name)) });
                             }
                         }
                     }
@@ -220,11 +243,12 @@ public sealed partial record FlowDefinition(
                             Kind = Str(Get(t.Value, "kind")),
                             ApiId = Str(Get(Get(inputs, "host"), "apiId")),
                             ConnectionName = ConnectionName(Get(inputs, "host")),
+                            Line = LineOf(Key(DefinitionKey, "triggers", t.Name)),
                         });
                     }
                 }
 
-                WalkActions(definition, 0, null, ref actionCount, ref maxDepth, nestedLoops, dataverse, all);
+                WalkActions(definition, DefinitionKey, lines, 0, null, ref actionCount, ref maxDepth, nestedLoops, dataverse, all);
                 Walk(definition, 0, false, false, children, literals);
             }
 
@@ -238,7 +262,7 @@ public sealed partial record FlowDefinition(
     }
 
     /// <summary>Counts and records the actions under <paramref name="holder"/>'s <c>actions</c> object, at <paramref name="depth"/>, and everything nested in them. A holder or <c>actions</c> value that is not an object is skipped.</summary>
-    private static void WalkActions(JsonElement? holder, int depth, string? enclosingLoop, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<FlowAction> all)
+    private static void WalkActions(JsonElement? holder, ulong holderKey, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<FlowAction> all)
     {
         if (Get(holder, "actions") is not { ValueKind: JsonValueKind.Object } actions)
         {
@@ -248,13 +272,14 @@ public sealed partial record FlowDefinition(
         foreach (var a in actions.EnumerateObject())
         {
             count++;
+            var path = Key(holderKey, "actions", a.Name);
             maxDepth = Math.Max(maxDepth, depth);
             var actionType = Str(Get(a.Value, "type"));
             var isLoop = actionType is { } type
                 && (type.Equals("Foreach", StringComparison.OrdinalIgnoreCase) || type.Equals("Until", StringComparison.OrdinalIgnoreCase));
             if (isLoop && enclosingLoop is not null)
             {
-                nested.Add(new NestedLoop(enclosingLoop, a.Name));
+                nested.Add(new NestedLoop(enclosingLoop, a.Name) { Line = lines.TryGetValue(path, out var loopLine) ? loopLine : null });
             }
 
             var inputs = Get(a.Value, "inputs");
@@ -281,6 +306,7 @@ public sealed partial record FlowDefinition(
                 Endpoint = endpoint,
                 Host = endpointHost,
                 ConnectionName = ConnectionName(host),
+                Line = lines.TryGetValue(path, out var line) ? line : null,
             });
 
             if (all[index].ApiId is { } api && api.EndsWith("/shared_commondataserviceforapps", StringComparison.OrdinalIgnoreCase))
@@ -292,19 +318,20 @@ public sealed partial record FlowDefinition(
                     Literal(Get(parameters, "$expand")),
                     parameters is { ValueKind: JsonValueKind.Object } p
                         ? [.. p.EnumerateObject().Select(x => BindKey().Match(x.Name)).Where(m => m.Success).Select(m => m.Groups[1].Value)]
-                        : []));
+                        : [])
+                { Line = all[index].Line });
             }
 
             // Whatever the action's type, these hold the next level: its own actions, a Condition's else, a Switch's default and cases.
             var loop = isLoop ? a.Name : enclosingLoop;
-            WalkActions(a.Value, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
-            WalkActions(Get(a.Value, "else"), depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
-            WalkActions(Get(a.Value, "default"), depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
+            WalkActions(a.Value, path, lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
+            WalkActions(Get(a.Value, "else"), Key(path, "else"), lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
+            WalkActions(Get(a.Value, "default"), Key(path, "default"), lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
             if (Get(a.Value, "cases") is { ValueKind: JsonValueKind.Object } cases)
             {
                 foreach (var c in cases.EnumerateObject())
                 {
-                    WalkActions(c.Value, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
+                    WalkActions(c.Value, Key(path, "cases", c.Name), lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
                 }
             }
 
@@ -368,6 +395,110 @@ public sealed partial record FlowDefinition(
                 literals.Add(new StringLiteral(inParameters, e.GetString()!));
                 break;
         }
+    }
+
+    private const ulong RootKey = 14695981039346656037; // the FNV-1a offset basis
+    private const ulong Prime = 1099511628211;
+
+    private static readonly ulong DefinitionKey = Key(RootKey, "properties", "definition");
+
+    // The key of a property path: FNV-1a over each name's characters, each name ended by a value no UTF-16 character takes, chained from the parent's key.
+    // shortcut: a 64-bit hash, not the path, so a large flow builds no path strings; two paths that collide only swap a line number. Keep the path if a line ever decides anything.
+    private static ulong Key(ulong parent, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            foreach (var c in name)
+            {
+                parent = (parent ^ c) * Prime;
+            }
+
+            parent = (parent ^ 0x10000) * Prime;
+        }
+
+        return parent;
+    }
+
+    /// <summary>
+    /// The 1-based line of each property name whose object is the value of an <c>actions</c>, <c>triggers</c> or <c>parameters</c> property, by the key of its path:
+    /// the UTF-8 offset of each name token, mapped through the sorted offsets of the newlines. Only those names, so a large flow keeps few entries.
+    /// </summary>
+    private static Dictionary<ulong, int> PropertyLines(string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        var newlines = new List<int>();
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] == (byte)'\n')
+            {
+                newlines.Add(i);
+            }
+        }
+
+        var lines = new Dictionary<ulong, int>();
+        var stack = new List<Container>();
+        string? name = null;
+        var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { MaxDepth = 256 });
+        while (reader.Read())
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.PropertyName:
+                    name = reader.GetString()!;
+                    if (stack.Count > 0 && stack[^1] is { Index: < 0, Holds: true } holder)
+                    {
+                        lines[Key(holder.Key, name)] = Line(newlines, reader.TokenStartIndex);
+                    }
+
+                    break;
+                case JsonTokenType.StartObject or JsonTokenType.StartArray:
+                    var index = reader.TokenType == JsonTokenType.StartArray ? 0 : -1;
+                    if (stack.Count == 0)
+                    {
+                        stack.Add(new Container(RootKey, false, index));
+                    }
+                    else if (stack[^1].Index < 0)
+                    {
+                        stack.Add(new Container(Key(stack[^1].Key, name!), name is "actions" or "triggers" or "parameters", index));
+                    }
+                    else
+                    {
+                        stack.Add(new Container(Key(stack[^1].Key, NextIndex(stack).ToString(System.Globalization.CultureInfo.InvariantCulture)), false, index));
+                    }
+
+                    break;
+                case JsonTokenType.EndObject or JsonTokenType.EndArray:
+                    stack.RemoveAt(stack.Count - 1);
+                    break;
+                default:
+                    if (stack.Count > 0 && stack[^1].Index >= 0)
+                    {
+                        NextIndex(stack);
+                    }
+
+                    break;
+            }
+        }
+
+        return lines;
+    }
+
+    // An open object (Index -1) or array (Index: its next item) whose path has the key Key; Holds when it is the value of an actions, triggers or parameters property.
+    private sealed record Container(ulong Key, bool Holds, int Index);
+
+    // The index of the array item just read, which then moves on.
+    private static int NextIndex(List<Container> stack)
+    {
+        var top = stack[^1];
+        stack[^1] = top with { Index = top.Index + 1 };
+        return top.Index;
+    }
+
+    // The 1-based line of a UTF-8 offset: one more than the count of newlines before it.
+    private static int Line(List<int> newlines, long offset)
+    {
+        var i = newlines.BinarySearch((int)offset);
+        return (i < 0 ? ~i : i) + 1;
     }
 
     private static JsonElement? Get(JsonElement? e, string name) =>

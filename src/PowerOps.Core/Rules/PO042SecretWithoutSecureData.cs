@@ -19,7 +19,7 @@ public sealed class PO042SecretWithoutSecureData : IRule
 
     public IEnumerable<Finding> Evaluate(Solution solution) =>
         RuleHelpers.CloudFlows(solution).SelectMany(x => x.Flow.Actions.Select(a => Message(x.Workflow.Name, a) is { } message
-            ? new Finding(Id, Severity, message, x.Workflow.File, a.Name)
+            ? new Finding(Id, Severity, message, x.Workflow.File, a.Name) { Line = a.Line }
             : null).OfType<Finding>());
 
     private string? Message(string flow, FlowAction a)

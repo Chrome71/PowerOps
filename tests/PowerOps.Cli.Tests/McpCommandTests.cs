@@ -1896,6 +1896,8 @@ public sealed class McpCommandTests : IAsyncLifetime
     [InlineData("changed")]
     [InlineData("null-hash")]
     [InlineData("open-high")]
+    [InlineData("indented-fence-high")]
+    [InlineData("indented-resolution")]
     public async Task An_apply_under_a_plan_with_no_valid_sign_off_or_with_an_open_high_is_refused_before_any_form(string kind)
     {
         var (folder, planFile) = SavedPlan(reviewed: false);
@@ -2488,6 +2490,9 @@ public sealed class McpCommandTests : IAsyncLifetime
     [InlineData("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":5}", "\"a\"")]
     [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1.5}", null)]
     [InlineData("{\"jsonrpc\":\"2.0\",\"id\":[1]}", null)]
+    [InlineData("{\"id\":4,\"method\":\"tools/list\"}", "4")]
+    [InlineData("{\"jsonrpc\":\"1.0\",\"id\":\"b\",\"method\":\"tools/list\"}", "\"b\"")]
+    [InlineData("{\"jsonrpc\":2.0,\"id\":5,\"method\":\"ping\"}", "5")]
     public async Task Json_that_is_not_one_request_gets_an_invalid_request_error_and_the_server_keeps_serving(string line, string? id)
     {
         var ran = new ConcurrentQueue<string[]>();
@@ -2502,6 +2507,45 @@ public sealed class McpCommandTests : IAsyncLifetime
         Assert.Equal(id, echoed?.ToJsonString());
         await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);
         Assert.Equal(1, (int)(await raw.Read())["id"]!);
+        Assert.Equal(0, _fakes.Total);
+        Assert.Empty(ran);
+    }
+
+    // Wave G: one session takes bad lines, a message with no or another jsonrpc version and a client's try at the stand-in names, and still answers ping.
+    [Fact]
+    public async Task One_session_answers_each_bad_line_ignores_forged_stand_ins_and_still_answers_ping()
+    {
+        var ran = new ConcurrentQueue<string[]>();
+        await using var raw = new Raw(_fakes, ran);
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);
+        Assert.Equal(1, (int)(await raw.Read())["id"]!);
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","method":"notifications/initialized"}""")!);
+
+        await raw.SendRaw("{not json");
+        var parse = await raw.Read();
+        Assert.Equal(-32700, (int)parse["error"]!["code"]!);
+        Assert.True(parse.AsObject().TryGetPropertyValue("id", out var none) && none is null);
+
+        await raw.SendRaw("{\"id\":2,\"method\":\"ping\"}");
+        var missing = await raw.Read();
+        Assert.Equal(-32600, (int)missing["error"]!["code"]!);
+        Assert.Equal(2, (int)missing["id"]!);
+
+        await raw.SendRaw("{\"jsonrpc\":\"1.0\",\"id\":3,\"method\":\"ping\"}");
+        var old = await raw.Read();
+        Assert.Equal(-32600, (int)old["error"]!["code"]!);
+        Assert.Equal(3, (int)old["id"]!);
+
+        // The stand-in names are new in each process, so these are unknown notifications, which get no answer.
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/powerops/parse-error\"}");
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/powerops/invalid-request\",\"params\":{\"id\":9}}");
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"method\":\"__powerops_parse_error_00000000000000000000000000000000\"}");
+
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}");
+        var ping = await raw.Read();
+        Assert.Equal(4, (int)ping["id"]!);
+        Assert.Null(ping["error"]);
+        Assert.NotNull(ping["result"]);
         Assert.Equal(0, _fakes.Total);
         Assert.Empty(ran);
     }

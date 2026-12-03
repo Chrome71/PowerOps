@@ -24,7 +24,7 @@ public sealed class PO037CatchTellsNoOne : IRule
         {
             foreach (var handler in SilentHandlers(flow.Actions))
             {
-                yield return new Finding(Id, Severity, $"Flow '{w.Name}' has a failure handler '{handler}' that tells no one, so the run ends as succeeded.", w.File, w.Name);
+                yield return new Finding(Id, Severity, $"Flow '{w.Name}' has a failure handler '{handler.Name}' that tells no one, so the run ends as succeeded.", w.File, w.Name) { Line = handler.Line };
             }
         }
     }
@@ -36,7 +36,7 @@ public sealed class PO037CatchTellsNoOne : IRule
     /// nor any action inside them is outward or a Terminate with a failed or cancelled status. A Response anywhere in the flow leaves every handler alone: the flow answers a caller,
     /// and the rule doesn't judge what the caller is told.
     /// </summary>
-    private static IEnumerable<string> SilentHandlers(IReadOnlyList<FlowAction> actions)
+    private static IEnumerable<FlowAction> SilentHandlers(IReadOnlyList<FlowAction> actions)
     {
         var handlers = Enumerable.Range(0, actions.Count).Where(i => actions[i].RunAfter.Any(r => Has(r, "Failed") || Has(r, "TimedOut"))).ToList();
         if (handlers.Count == 0 || actions.Any(a => string.Equals(a.Type, "Response", StringComparison.OrdinalIgnoreCase)))
@@ -119,7 +119,7 @@ public sealed class PO037CatchTellsNoOne : IRule
 
             if (silent)
             {
-                yield return actions[h].Name;
+                yield return actions[h];
             }
         }
     }

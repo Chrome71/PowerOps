@@ -766,6 +766,47 @@ public class PlanCheckerTests : IDisposable
     public void Open_highs_are_counted_only_in_the_high_section_outside_fenced_blocks(string text, int open) =>
         Assert.Equal(open, OpenHigh(text));
 
+    // CommonMark §2.2 and §4.4: 0 to 3 columns of indent (a tab advances to the next multiple of 4) still open a fence, a heading or a Resolution line;
+    // 4 or more is indented code, which opens and closes no fence, starts no heading and closes no finding.
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData(" ", 0)]
+    [InlineData("  ", 0)]
+    [InlineData("   ", 0)]
+    [InlineData("    ", 1)]
+    [InlineData("\t", 1)]
+    [InlineData("  \t", 1)]
+    [InlineData("   \t", 1)]
+    public void A_fence_hides_the_high_only_when_indented_less_than_four_columns(string indent, int open) =>
+        Assert.Equal(open, OpenHigh($"## Findings\n\nText.\n\n{indent}```\n### High\n\n#### V1. A\n- Resolution: open\n{indent}```\n"));
+
+    [Theory]
+    [InlineData("", 1)]
+    [InlineData("   ", 1)]
+    [InlineData("    ", 0)]
+    [InlineData("\t", 0)]
+    [InlineData(" \t", 0)]
+    public void Headings_count_only_when_indented_less_than_four_columns(string indent, int open) =>
+        Assert.Equal(open, OpenHigh($"## Findings\n\n{indent}### High\n\n{indent}#### V1. A\n- Resolution: open\n"));
+
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData(" ", 0)]
+    [InlineData("   ", 0)]
+    [InlineData("    ", 1)]
+    [InlineData("\t", 1)]
+    [InlineData("   \t", 1)]
+    public void A_resolution_closes_a_high_only_when_indented_less_than_four_columns(string indent, int open) =>
+        Assert.Equal(open, OpenHigh(Findings(Finding($"\n{indent}- Resolution: fixed"))));
+
+    [Fact]
+    public void An_indented_fence_before_a_real_open_high_hides_nothing() =>
+        Assert.Equal(1, OpenHigh("## Findings\n\nText.\n\n    ```\n\n### High\n\n#### V1. A\n- Resolution: open\n"));
+
+    [Fact]
+    public void An_indented_closing_fence_inside_a_fence_does_not_close_it() =>
+        Assert.Equal(0, OpenHigh("## Findings\n\n```\n    ```\n### High\n\n#### V1. A\n- Resolution: open\n```\n"));
+
     [Fact]
     public void A_review_md_in_the_review_roles_format_counts_its_open_high_and_plan_status_prints_nothing_new()
     {

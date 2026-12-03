@@ -101,24 +101,40 @@ public class FlowSimulatorTests
         Assert.Contains("'V'", run.Message);
     }
 
+    // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: one InitializeVariable action declares one variable.
     [Fact]
-    public void One_action_initializes_every_variable_in_its_list()
+    public void Two_variables_in_one_action_are_unsupported()
     {
-        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1},{"name":"b","type":"String"},{"name":"c","type":"array","value":["@{add(1, 1)}"]}]},"runAfter":{}}}""");
+        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1},{"name":"b","type":"String"}]},"runAfter":{}}}""");
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("'V'", run.Message);
+        Assert.Contains("InitializeVariable accepts only one variable per action in Power Automate; use separate InitializeVariable actions.", run.Message);
+    }
+
+    [Fact]
+    public void Two_consecutive_actions_of_one_variable_each_initialize_both()
+    {
+        var run = Run("""
+            {"A":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1}]},"runAfter":{}},
+             "B":{"type":"InitializeVariable","inputs":{"variables":[{"name":"b","type":"String"}]},"runAfter":{"A":["Succeeded"]}},
+             "C":{"type":"InitializeVariable","inputs":{"variables":[{"name":"c","type":"array","value":["@{add(variables('a'), 1)}"]}]},"runAfter":{"B":["Succeeded"]}}}
+            """);
 
         Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
-        Assert.Equal("Succeeded", St(run, "V"));
+        Assert.Equal("Succeeded", run.Status);
         Assert.Equal(1, (int?)run.Variables["a"]);
         Assert.Equal("", (string?)run.Variables["b"]);
         Same("""["2"]""", run.Variables["c"]);
     }
 
     [Theory]
-    [InlineData("""[{"name":"a","type":"integer","value":1},2]""", "not an object")]
-    [InlineData("""[{"name":"a","type":"integer","value":1},{"type":"integer"}]""", "no name")]
-    [InlineData("""[{"name":"a","type":"integer","value":1},{"name":"b","type":"date"}]""", "'date' is not supported")]
-    [InlineData("""[{"name":"a","type":"integer","value":1},{"name":"b","type":"integer","value":"x"}]""", "not a integer")]
-    public void A_bad_variable_anywhere_in_the_list_makes_the_action_unsupported(string variables, string message)
+    [InlineData("""[]""", "no variable to initialize")]
+    [InlineData("""[2]""", "not an object")]
+    [InlineData("""[{"type":"integer"}]""", "no name")]
+    [InlineData("""[{"name":"b","type":"date"}]""", "'date' is not supported")]
+    [InlineData("""[{"name":"b","type":"integer","value":"x"}]""", "not a integer")]
+    public void A_bad_variable_makes_the_action_unsupported(string variables, string message)
     {
         var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":""" + variables + """},"runAfter":{}}}""");
 

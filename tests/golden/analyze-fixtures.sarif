@@ -725,9 +725,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/dataverse-tools/botcomponents/demo_Helper.action.MicrosoftDataverse-UpdateRow/data"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -748,9 +745,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/dataverse-tools/Roles/Service%20desk.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -771,9 +765,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/new-ui/v1-no-learn-tool.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -799,9 +790,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/new-ui/v1-no-learn-tool.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -827,9 +815,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/new-ui/v1.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -855,9 +840,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/new-ui/v1.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -883,9 +865,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/new-ui/v2.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -911,9 +890,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/agents/new-ui/v2.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -939,9 +915,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_DependentEnvironmentUrl/environmentvariabledefinition.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -962,9 +935,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_DependentEnvironmentUserId/environmentvariabledefinition.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -985,9 +955,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_WebhookUrl/environmentvariabledefinition.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1008,9 +975,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_clientId/environmentvariabledefinition.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1031,9 +995,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_DependentEnvironmentUrl/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1054,9 +1015,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_DependentEnvironmentUserId/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1077,9 +1035,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_DepndentEnvironmentSecretName/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1100,9 +1055,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_GitHubOrgPlanExist/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1123,9 +1075,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_OrgLanguage/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1146,9 +1095,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_OrgName/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1169,9 +1115,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_TemplateRepoName/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1192,9 +1135,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_WebhookUrl/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1215,9 +1155,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/environmentvariabledefinitions/cat_clientId/environmentvariablevalues.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1238,9 +1175,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1261,9 +1195,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1284,9 +1215,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Workflows/WorkflowCompleteNotification-518F39D7-F4E5-EA11-A817-000D3A56B702.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1309,7 +1237,7 @@
                   "uri": "tests/fixtures/alm-makers/Workflows/DeleteProjectCleanUp-6F3FF001-D7EC-EA11-A817-000D3A1ABE26.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 152
                 }
               }
             }
@@ -1332,7 +1260,7 @@
                   "uri": "tests/fixtures/alm-makers/Workflows/BuildRequestCancellation-05878F85-5A13-EB11-A813-000D3AA3E77C.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 144
                 }
               }
             }
@@ -1353,9 +1281,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Workflows/CreateEnvironment-46735D3D-D2E1-EA11-A813-000D3A1ABE26.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1376,9 +1301,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Workflows/CreateProject-0405E906-DAE1-EA11-A813-000D3A56B702.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1399,9 +1321,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Workflows/DeployToProd-076AFC29-3CE8-EA11-A817-000D3A1ABE26.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1422,9 +1341,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Workflows/DeployToStage-692CD95A-C0E2-EA11-A813-000D3A1ABE26.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1445,9 +1361,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-makers/Workflows/WorkflowCompleteNotification-518F39D7-F4E5-EA11-A817-000D3A56B702.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1470,7 +1383,7 @@
                   "uri": "tests/fixtures/alm-makers/Workflows/CreateProject-0405E906-DAE1-EA11-A813-000D3A56B702.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 458
                 }
               }
             }
@@ -1493,7 +1406,7 @@
                   "uri": "tests/fixtures/alm-makers/Workflows/DeployToStage-692CD95A-C0E2-EA11-A813-000D3A1ABE26.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 628
                 }
               }
             }
@@ -1514,9 +1427,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-sample/Workflows/EmailQuote-A4C44986-14D6-EC11-A7B5-000D3A1C0439.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1537,9 +1447,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-sample/Workflows/LikeQuote-90D90640-11BC-EC11-983F-0022483403A3.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1560,9 +1467,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-sample/Workflows/Smplerligforsk-37443C82-D03D-ED11-9DB0-0022482E56BE.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1583,9 +1487,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-sample/AppModules/cat_AlmAcceleratorSampleMda/AppModule.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1606,9 +1507,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/alm-sample/Roles/ALM%20Accelerator%20Sample%20Role.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1629,9 +1527,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1652,9 +1547,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1675,9 +1567,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1700,7 +1589,7 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 67
                 }
               }
             }
@@ -1723,7 +1612,7 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 75
                 }
               }
             }
@@ -1746,7 +1635,7 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 59
                 }
               }
             }
@@ -1767,9 +1656,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1790,9 +1676,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1813,9 +1696,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1836,9 +1716,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1859,9 +1736,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1884,7 +1758,7 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 345
                 }
               }
             }
@@ -1907,7 +1781,7 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 715
                 }
               }
             }
@@ -1928,9 +1802,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/equipment-checkout/AppModules/equipment_checkout_a1a05935/AppModule.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1951,9 +1822,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/equipment-checkout/Roles/Front%20desk.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1974,9 +1842,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/equipment-checkout/Roles/IT%20staff.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -1997,9 +1862,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/equipment-checkout/Roles/Front%20desk.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2020,9 +1882,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/equipment-checkout/Roles/IT%20staff.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2045,7 +1904,7 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Quarterlycleanup-00000000-0000-0000-0000-000000000091.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 37
                 }
               }
             }
@@ -2068,7 +1927,7 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Quarterlycleanup-00000000-0000-0000-0000-000000000091.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 26
                 }
               }
             }
@@ -2091,7 +1950,7 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Quarterlycleanup-00000000-0000-0000-0000-000000000091.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 12
                 }
               }
             }
@@ -2114,7 +1973,7 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Requestlongapproval-00000000-0000-0000-0000-000000000092.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 31
                 }
               }
             }
@@ -2137,7 +1996,7 @@
                   "uri": "tests/fixtures/flow-navigation/Workflows/Reviewexpenses-00000000-0000-0000-0000-000000000061.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 57
                 }
               }
             }
@@ -2160,7 +2019,7 @@
                   "uri": "tests/fixtures/flow-navigation/Workflows/Reviewexpenses-00000000-0000-0000-0000-000000000061.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 41
                 }
               }
             }
@@ -2181,9 +2040,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/flow-secrets/environmentvariabledefinitions/demo_ApiToken/environmentvariabledefinition.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2206,7 +2062,7 @@
                   "uri": "tests/fixtures/flow-secrets/Workflows/Callpartnerapi-00000000-0000-0000-0000-000000000093.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 41
                 }
               }
             }
@@ -2229,7 +2085,7 @@
                   "uri": "tests/fixtures/flow-secrets/Workflows/Callpartnerapi-00000000-0000-0000-0000-000000000093.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 25
                 }
               }
             }
@@ -2250,9 +2106,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/flowtests/capture/solution/Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2275,7 +2128,7 @@
                   "uri": "tests/fixtures/flowtests/capture/solution/Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 1454
                 }
               }
             }
@@ -2298,7 +2151,7 @@
                   "uri": "tests/fixtures/flowtests/capture/solution/Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 1479
                 }
               }
             }
@@ -2321,7 +2174,7 @@
                   "uri": "tests/fixtures/flowtests/skipped-body/Workflows/Skippedbody-00000000-0000-0000-0000-000000000071.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 34
                 }
               }
             }
@@ -2342,9 +2195,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/powerops-seed-yaml/v2/connectionreferences/pops_SpareDataverse/connectionreference.yml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2365,9 +2215,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/powerops-seed-yaml/v2/modernflows/4c8dd007-dfcb-f111-a05c-0022480697a8/Stampworkitemstatus-4C8DD007-DFCB-F111-A05C-0022480697A8.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2388,9 +2235,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/powerops-seed-yaml/v2/canvasapps/pops_workitems_2af60/pops_workitems_2af60_DocumentUri/Src/Screen1.pa.yaml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2411,9 +2255,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/powerops-seed/v2/Other/Customizations.xml"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2434,9 +2275,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/powerops-seed/v2/Workflows/Stampworkitemstatus-4C8DD007-DFCB-F111-A05C-0022480697A8.json"
-                },
-                "region": {
-                  "startLine": 1
                 }
               }
             }
@@ -2457,9 +2295,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/zips/ColumnLevelSecuritySampleSolution.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -2485,9 +2320,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/zips/ColumnLevelSecuritySampleSolution_managed.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -2513,9 +2345,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/zips/Contoso_sample_1_0_0_1_managed.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -2541,9 +2370,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/zips/Contoso_sample_1_0_0_1_managed.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [
@@ -2569,9 +2395,6 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "tests/fixtures/zips/Contoso_sample_1_0_0_1_managed.zip"
-                },
-                "region": {
-                  "startLine": 1
                 }
               },
               "logicalLocations": [

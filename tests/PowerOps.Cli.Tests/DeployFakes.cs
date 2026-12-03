@@ -282,7 +282,7 @@ public abstract class DeployTestBase : IDisposable
     }
 
     /// <summary>The cases M114 refuses on a folder <see cref="Reviewed"/> wrote: five plans with no valid sign-off and a ready verify.md that lists an open High.</summary>
-    internal static readonly string[] Refusing = ["draft", "approved", "malformed", "changed", "null-hash", "open-high"];
+    internal static readonly string[] Refusing = ["draft", "approved", "malformed", "changed", "null-hash", "open-high", "indented-fence-high", "indented-resolution"];
 
     /// <summary>
     /// Makes one of the <see cref="Refusing"/> cases on <paramref name="folder"/> and returns the sentence that follows <c>docs/plans/&lt;plan&gt;: </c>,
@@ -311,6 +311,14 @@ public abstract class DeployTestBase : IDisposable
                 return "plan.md has no valid sign-off (signed without the tool)";
             case "open-high":
                 File.AppendAllText(Path.Combine(folder, "verify.md"), "\n## Findings\n\n### High\n\n#### V1. A High\n- Area: analyze\n- Finding: what is wrong\n- Suggested fix: what to change\n- Resolution: open\n\n### Medium\n\nNo findings.\n\n### Low\n\nNo findings.\n");
+                return "verify.md is ready but lists 1 open High finding";
+            case "indented-fence-high":
+                // CommonMark §4.5: a ``` indented 4 spaces is indented code, so it opens no fence that could hide the High below it.
+                File.AppendAllText(Path.Combine(folder, "verify.md"), "\n## Findings\n\nSome text.\n\n    ```\n\n### High\n\n#### V1. A High\n- Area: analyze\n- Resolution: open\n\n### Medium\n\nNo findings.\n");
+                return "verify.md is ready but lists 1 open High finding";
+            case "indented-resolution":
+                // A Resolution line indented 4 spaces is indented code, so it closes nothing.
+                File.AppendAllText(Path.Combine(folder, "verify.md"), "\n## Findings\n\n### High\n\n#### V1. A High\n- Area: analyze\n\n    - Resolution: fixed\n\n### Medium\n\nNo findings.\n");
                 return "verify.md is ready but lists 1 open High finding";
             default:
                 Assert.Equal("not-verified", kind);

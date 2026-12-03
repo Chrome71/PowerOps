@@ -114,10 +114,12 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"\$'[^']*\\")]
     private static partial Regex AnsiCEscape();
 
-    [GeneratedRegex(@"(?<!\w)pac(?:\.exe)?(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // pac, or the NuGet package that dnx runs as pac.
+    [GeneratedRegex(@"(?<!\w)(?:pac(?:\.exe)?|Microsoft\.PowerApps\.CLI(?:\.Tool)?)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PacWord();
 
-    // pac's write subcommands and powerops plan sign-off are common words elsewhere (docker plugin push, sf data import, a commit message), so they count only in text that names pac or powerops.
+    // pac's write subcommands and powerops plan sign-off are common words elsewhere (docker plugin push, sf data import, a commit message), so they count only in a segment that names pac or powerops,
+    // or whose command word the shell builds; in PowerShell, only in a command that names pac or powerops or holds a variable or subexpression.
     [GeneratedRegex($"(?<![\\w-])(?:solution{Gap1}(?:delete|publish)|plugin{Gap1}push|data{Gap1}import|connector{Gap1}create)(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PacWrites();
 
@@ -130,6 +132,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     // The Dataverse Web API actions that write outside any plan, wherever they are named.
     [GeneratedRegex("DeleteAndPromote|UninstallSolution|PublishAllXml|PublishXml", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WebApiActions();
+
+    // A PowerShell variable or subexpression ($x, ${x}, $(...), $env:x), which can hold pac or powerops.
+    [GeneratedRegex(@"\$[\w{(:]")]
+    private static partial Regex PowerShellVariable();
+
+    // A shell function definition, f() or f ( ), whose body can run pac under another name.
+    [GeneratedRegex(@"\(\s*\)")]
+    private static partial Regex FunctionDefinition();
 
     // A %XX escape, which a Web API URL decodes: Import%53olution is ImportSolution.
     [GeneratedRegex("%[0-9A-Fa-f]{2}")]
@@ -315,7 +325,8 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         {
             // String concatenation ('pa'+'c') and backtick escapes are joined first.
             var concatenated = Normalize(PowerShellJoiners().Replace(command, ""));
-            return HasMarker(command) || PacWord().IsMatch(command) || Marks(concatenated) || PacWord().IsMatch(concatenated)
+            var writes = PacWrites().IsMatch(command) || PacWrites().IsMatch(concatenated) || SignOff().IsMatch(command) || SignOff().IsMatch(concatenated);
+            return HasMarker(command) || PacWord().IsMatch(command) || Marks(concatenated) || PacWord().IsMatch(concatenated) || (writes && PowerShellVariable().IsMatch(command))
                 ? new ImportRead.Blocked(["imports are read only in Bash commands, not in PowerShell"], true)
                 : new ImportRead.NotImport();
         }
@@ -328,6 +339,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         var recognized = new HashSet<Segment>();
+        var built = new HashSet<Segment>();
         var imports = new List<Segment>();
         var applies = new List<Segment>();
         var rest = command.ToCharArray();
@@ -346,6 +358,12 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             var shellWords = words[assigned..];
             var runs = shellWords.Length > 0 ? FileName(Normalize(shellWords[0].Raw)).ToLowerInvariant() : "";
             wrapped |= Wrappers.Contains(runs.EndsWith(".exe", StringComparison.Ordinal) ? runs[..^4] : runs);
+
+            // A command word the shell builds ($CMD, ${P}c) or that follows a $(...) can be pac or powerops.
+            if (shellWords.Length > 0 && (!shellWords[0].Literal || Previous(command, segment.Start) == ')'))
+            {
+                built.Add(segment);
+            }
             if (program is "pac" or "pac.exe")
             {
                 candidate = true;
@@ -510,7 +528,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             Array.Fill(rest, ' ', segment.Start, segment.End - segment.Start);
         }
 
-        if (HasMarker(new string(rest)) || segments.Where(s => !recognized.Contains(s)).Any(s => HasMarker(Join(s))))
+        // A write word pairs with pac or powerops only in its own segment (cd ~/pac && sf data import is no pac call), unless a function or alias can run pac under another name.
+        var defines = FunctionDefinition().IsMatch(command) || segments.Any(s => s.Words[0].Value is "alias" or "function");
+        var left = new string(rest);
+        if (Markers().IsMatch(left) || Markers().IsMatch(Normalize(left)) || (defines && HasMarker(left))
+            || segments.Where(s => !recognized.Contains(s)).Any(s => SegmentMarked(command, s, built.Contains(s))))
         {
             lines.Add(CantRead);
         }
@@ -553,6 +575,16 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     }
 
     private static string Join(Segment segment) => string.Join(' ', segment.Words.Select(w => w.Value));
+
+    // A marker in the segment's words (the raw text is in the whole command's check), or a write word in its words or raw text with pac or powerops named there or a command word the shell builds.
+    private static bool SegmentMarked(string command, Segment segment, bool built)
+    {
+        var (text, raw) = (Join(segment), command[segment.Start..segment.End]);
+        string[] texts = [text, Normalize(text), raw, Normalize(raw)];
+        bool Has(Regex regex) => texts.Any(regex.IsMatch);
+        return Markers().IsMatch(texts[0]) || Markers().IsMatch(texts[1])
+            || (Has(PacWrites()) && (built || Has(PacWord()))) || (Has(SignOff()) && (built || Has(PowerOpsWord())));
+    }
 
     // Words of a powerops call, so a plan sign-off among them counts.
     private static bool Marked(IEnumerable<Word> words) => HasMarker("powerops " + string.Join(' ', words.Select(w => w.Value)));

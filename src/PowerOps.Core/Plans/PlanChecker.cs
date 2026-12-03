@@ -562,8 +562,23 @@ public static partial class PlanChecker
         var (open, high, finding) = (0, false, false);
         (char Char, int Length)? fence = null;
         bool? closed = null; // what the current finding's first Resolution line says; null until one is read
-        foreach (var line in Lines(text).Select(l => l.Trim()))
+        foreach (var raw in Lines(text))
         {
+            // CommonMark §2.2 and §4.4: a tab advances to the next multiple of 4 columns; 4 or more columns of indent is
+            // indented code (or content inside a fence), never a fence, heading or Resolution line.
+            var (cols, idx) = (0, 0);
+            for (; idx < raw.Length && raw[idx] is ' ' or '\t'; idx++)
+            {
+                cols += raw[idx] == '\t' ? 4 - (cols % 4) : 1;
+            }
+
+            if (cols >= 4)
+            {
+                continue;
+            }
+
+            var line = raw[idx..].TrimEnd();
+
             // CommonMark fences: a run of 3 or more ` or ~ opens one (a ` run only with no ` after it, else it's a code span);
             // only a run of the same character, at least as long, with nothing after it, closes it.
             var c = line.Length > 0 ? line[0] : '\0';

@@ -774,6 +774,59 @@ public class ImportCallTests
         Assert.Contains(CantRead, Blocked(Bash(command)).Lines);
     }
 
+    // ---- Wave G: write words scoped to their own segment ---------------------------------------------------------
+
+    [Theory]
+    [InlineData("cd ~/pac && sf data import tree --plan x.json")]
+    [InlineData("cd ~/pac; docker plugin push \"$TAG\"")]
+    [InlineData("docker plugin push \"$TAG\"")]
+    [InlineData("ls pac && echo plan sign-off")]
+    [InlineData("pac auth list && sf data import tree")]
+    [InlineData("powerops rules && git commit -m \"fix plan sign-off\"")]
+    public void A_write_word_in_another_segment_than_pac_or_powerops_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
+
+    [Theory]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool solution delete -sn x")]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool plugin push")]
+    [InlineData("dnx microsoft.powerapps.cli data import --data /x/d.zip")]
+    [InlineData("P=pa; ${P}c solution delete")]
+    [InlineData("P=pa; ${P}c plugin push")]
+    [InlineData("P=pa ${P}c plugin push")]
+    [InlineData("$CMD plugin push")]
+    [InlineData("$(echo pac) plugin push")]
+    [InlineData("$(echo powerops) plan sign-off docs/plans/x")]
+    [InlineData("f() { pac \"$@\"; }; f plugin push")]
+    [InlineData("function f { pac \"$@\"; }; f solution delete")]
+    public void A_write_word_with_pac_named_or_a_built_command_word_in_its_segment_is_blocked(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("$P = 'pa'; & \"${P}c\" plugin push")]
+    [InlineData("& $cmd solution delete --solution-name x")]
+    [InlineData("& $(Get-Command x) data import")]
+    [InlineData("& $env:TOOL plan sign-off docs/plans/x")]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool solution delete -sn x")]
+    public void A_write_word_with_a_powershell_variable_or_pac_named_is_blocked(string command)
+    {
+        Assert.Equal([PowerShellLine], Blocked(Bash(command, "PowerShell")).Lines);
+    }
+
+    [Theory]
+    [InlineData("docker plugin push x")]
+    [InlineData("Get-ChildItem $HOME")]
+    public void A_write_word_without_a_powershell_variable_or_a_variable_without_one_passes(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command, "PowerShell"));
+    }
+
     [Fact]
     public void A_flag_of_300_characters_with_a_control_character_is_printed_cleaned_and_cut()
     {

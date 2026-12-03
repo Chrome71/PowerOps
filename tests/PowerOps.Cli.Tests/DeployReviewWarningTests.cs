@@ -56,6 +56,8 @@ public class DeployReviewWarningTests : DeployTestBase
     [InlineData("security-blocked", "docs/plans/m: security-solution.md is blocked")]
     [InlineData("stale", "docs/plans/m: plan.md has no valid sign-off (changed since sign-off); verify.md was not written for the current plan; security-solution.md was not written for the current plan")]
     [InlineData("draft", "docs/plans/m: plan.md has no valid sign-off (status draft)")]
+    [InlineData("indented-fence-high", "docs/plans/m: verify.md is ready but lists 1 open High finding")]
+    [InlineData("indented-resolution", "docs/plans/m: verify.md is ready but lists 1 open High finding")]
     [InlineData("another-hash", NoneRecords)]
     public void A_report_that_does_not_cover_the_zip_gives_one_warning_and_the_same_plan(string kind, string sentence)
     {
@@ -75,7 +77,7 @@ public class DeployReviewWarningTests : DeployTestBase
             case "stale":
                 EditBody(plan, resign: false);
                 break;
-            case "draft":
+            case var unsigned when Refusing.Contains(unsigned):
                 Unsign(plan, kind);
                 break;
             default:
