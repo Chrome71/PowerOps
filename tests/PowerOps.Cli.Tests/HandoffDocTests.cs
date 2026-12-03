@@ -319,6 +319,34 @@ public partial class HandoffDocTests
             },
             s => Assert.Contains(s, always));
         Assert.StartsWith("What it doesn't do:\n\n- It sees only the agent's own tool calls that the hooks match, and only while the hooks are installed: not the person's terminal, the MCP tool `deploy_apply` (which always checks the reviews itself) or the Action.\n", doesnt);
-        Assert.All(new[] { "runs `pac` or `powerops` itself", "a shell function", "words after a `#` comment that holds a quote", "`bash -c '... settings ap\"\"ply ...'`" }, s => Assert.Contains(s, unseen));
+        Assert.All(new[] { "runs `pac` or `powerops` itself", "a shell function", "`xargs -0` fed escaped words", "PowerShell's `-join`" }, s => Assert.Contains(s, unseen));
+
+        // Wave C: what the gate now reads is no longer listed as unseen.
+        Assert.DoesNotContain("settings ap\"\"ply", unseen);
+        Assert.DoesNotContain("comment that holds a quote", unseen);
+    }
+
+    // Wave C: the new routes, the whole-command rule and the joined reading are on the page as the gate applies them.
+    [Fact]
+    public void The_gate_section_names_the_new_routes_the_whole_command_rule_and_the_joined_reading()
+    {
+        var always = Page().Split('\n').Single(l => l.StartsWith("What the gate blocks always:", StringComparison.Ordinal));
+
+        Assert.All(
+            new[]
+            {
+                "`pac plugin push`", "`pac data import`", "`pac solution delete`", "`pac solution publish`", "`pac connector create`", "`DeleteAndPromote`", "`powerops plan sign-off`",
+                "must each be the whole command", "`cp evil.zip a.zip; pac solution import ...`",
+                "joins quotes, backslashes and brace groups", "`sh -c 'pac org who'`", "`echo solution list | xargs pac`", "`& ('p'+'ac') solution list`",
+            },
+            s => Assert.Contains(s, always));
+        foreach (var command in new[] { "pac plugin push", "pac data import", "pac solution delete", "pac solution publish", "pac connector create", "powerops plan sign-off docs/plans/x", "sh -c 'pac org who'", "echo solution list | xargs pac", "cp evil.zip a.zip; pac solution import" })
+        {
+            var hook = new JsonObject { ["tool_name"] = "Bash", ["tool_input"] = new JsonObject { ["command"] = command } };
+            Assert.IsType<ImportRead.Blocked>(ImportCall.Read(System.Text.Encoding.UTF8.GetBytes(hook.ToJsonString())));
+        }
+
+        var powershell = new JsonObject { ["tool_name"] = "PowerShell", ["tool_input"] = new JsonObject { ["command"] = "& ('p'+'ac') solution list" } };
+        Assert.IsType<ImportRead.Blocked>(ImportCall.Read(System.Text.Encoding.UTF8.GetBytes(powershell.ToJsonString())));
     }
 }

@@ -223,6 +223,12 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("Bash", "msagent agent deploy and agent package upload send an agent that no plan holds to an environment", "msagent agent deploy --deployment-name production --publish")]
     [InlineData("Bash", "powerops settings apply --apply imports a zip that no review check covers", "powerops settings apply /x/s.zip --settings /x/s.json --apply --target \"Contoso Test\"")]
     [InlineData("Bash", "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip", "powerops deploy apply /x/p.json --target " + TargetIdText + " --apply")]
+    [InlineData("Bash", "pac plugin push updates a plug-in that no plan holds", "pac plugin push --pluginId x")]
+    [InlineData("Bash", "pac data import writes records that no plan holds", "pac data import --data /x/data.zip")]
+    [InlineData("Bash", "pac solution delete deletes a solution, which no plan holds", "pac solution delete --solution-name Seed")]
+    [InlineData("Bash", "pac solution publish publishes customizations that no plan holds", "pac solution publish")]
+    [InlineData("Bash", "pac connector create creates a connector that no plan holds", "pac connector create --api-definition-file /x/a.json")]
+    [InlineData("Bash", "powerops plan sign-off records the person's sign-off, which an agent never gives", "powerops plan sign-off docs/plans/x")]
     public void A_write_route_with_no_plan_file_is_blocked_with_its_line_and_the_target_is_not_read(string tool, string line, string? command = null)
     {
         var test = SeedTarget();
@@ -233,6 +239,25 @@ public class DeployGateCommandTests : DeployTestBase
         Assert.Equal(2, r.Code);
         Assert.Equal("", r.Out);
         Assert.Equal($"{Prefix}{line}\n{ImportGuidance}\n", r.Err);
+        Assert.Equal(0, test.Calls);
+    }
+
+    // Wave C: a sibling command could swap the zip or the reviews around a call the gate passes, so such a call must stand alone.
+    [Theory]
+    [InlineData("cp /x/evil.zip /x/a.zip; pac solution import --path /x/a.zip --environment " + TargetIdText)]
+    [InlineData("powerops deploy apply /x/p.json --target " + TargetIdText + " --apply --require-reviews && echo done")]
+    [InlineData("powerops deploy apply /x/p.json --target " + TargetIdText + " | tee /x/out.txt")]
+    public void A_chained_import_or_apply_is_blocked_before_anything_is_read(string command)
+    {
+        var test = SeedTarget();
+        var pac = new FakePac();
+
+        var r = Gate(Environments(test), Hook("Bash", new JsonObject { ["command"] = command }), pac);
+
+        Assert.Equal(2, r.Code);
+        Assert.Equal("", r.Out);
+        Assert.Contains($"{Prefix}an import, or a deploy apply or settings apply call, must be the only command (no ;, &&, ||, &, |, newline or parentheses)", r.Err.Split('\n'));
+        Assert.Empty(pac.Calls);
         Assert.Equal(0, test.Calls);
     }
 

@@ -913,12 +913,13 @@ public static class DeployCommand
     // True when the file's SHA-256 is not `expected`, or it cannot be read, or it is now over the cap the first read had.
     private static bool Changed(string path, string? expected, long maxBytes) => HashRegularFile(path, maxBytes) is not { } hash || hash != expected;
 
-    // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::".
+    // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::"; its URLs are redacted, as a CI log may be public.
+    // shortcut: InventoryReport.Redact (ids and addresses too) is internal to Core, outside this change; use it here once it is public.
     internal static void Forward(TextWriter error, string? text)
     {
         if (!string.IsNullOrEmpty(text))
         {
-            text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList().ForEach(l => error.WriteLine("  | " + Clean(l)));
+            text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList().ForEach(l => error.WriteLine("  | " + Redaction.Text(Clean(l))));
         }
     }
 
@@ -1066,11 +1067,20 @@ public static class DeployCommand
         {
             var bytes = BoundedRead.ReadAllBytes(path, BoundedRead.MaxZipBytes);
             var solution = SolutionLoader.Load(path, new LoadContext { IncludeStructure = true });
+
+            // shortcut: the loader reads only a path, so the zip is hashed again after the analysis and must still be the bytes hashed before it; a ZipReader overload for bytes (Readers, outside Wave C) would make this one read.
+            var hash = DeployPlan.Sha256Hex(bytes);
+            if (Changed(path, hash, BoundedRead.MaxZipBytes))
+            {
+                error.WriteLine($"error: {Clean(name)}: the zip changed while it was read");
+                return null;
+            }
+
             var settingsName = System.IO.Path.GetFileNameWithoutExtension(name) + SettingsSuffix;
             var settingsPath = System.IO.Path.Combine(folder, settingsName);
             if (!File.Exists(settingsPath))
             {
-                return new DeployZip(name, DeployPlan.Sha256Hex(bytes), solution, null, null, null);
+                return new DeployZip(name, hash, solution, null, null, null);
             }
 
             byte[] settings;
@@ -1085,7 +1095,7 @@ public static class DeployCommand
             }
 
             using var reader = new StreamReader(new MemoryStream(settings));
-            return new DeployZip(name, DeployPlan.Sha256Hex(bytes), solution, settingsName, DeployPlan.Sha256Hex(settings), reader.ReadToEnd());
+            return new DeployZip(name, hash, solution, settingsName, DeployPlan.Sha256Hex(settings), reader.ReadToEnd());
         }
         catch (InvalidDataException ex)
         {

@@ -43,13 +43,24 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private const string RouteMsagent = "msagent agent deploy and agent package upload send an agent that no plan holds to an environment";
     private const string RouteSettingsApply = "powerops settings apply --apply imports a zip that no review check covers";
     private const string RouteDeployApply = "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip";
+    private const string RoutePluginPush = "pac plugin push updates a plug-in that no plan holds";
+    private const string RouteDataImport = "pac data import writes records that no plan holds";
+    private const string RouteSolutionDelete = "pac solution delete deletes a solution, which no plan holds";
+    private const string RouteSolutionPublish = "pac solution publish publishes customizations that no plan holds";
+    private const string RouteConnectorCreate = "pac connector create creates a connector that no plan holds";
+    private const string RouteDeleteAndPromote = "DeleteAndPromote applies a staged upgrade that no plan holds";
+    private const string RoutePlanSignOff = "powerops plan sign-off records the person's sign-off, which an agent never gives";
 
     private const string CantRead = "the command holds an import that the gate can't read";
     private const string Stray = "the command has a word the gate doesn't read";
     private const string PathHint = "must be a literal absolute path (no $, backtick, escape, ~ or wildcard)";
     private const string AnsiC = "the command has a $'...' word with an escape, which the gate can't read";
+    private const string Alone = "an import, or a deploy apply or settings apply call, must be the only command (no ;, &&, ||, &, |, newline or parentheses)";
 
-    private static readonly string[] Routes = [RouteModelApps, RoutePowerPages, RoutePipeline, RouteTemplate, RoutePackage, RouteUpgrade, RoutePcf, RouteApplication, RouteCode, RouteCatalog, RouteAppPackage, RoutePaPush, RoutePagesUpload, RoutePagesCodeSite, RoutePagesMigrate, RouteGenpage, RouteCopilotPush, RouteCopilotPublish, RouteCopilotInit, RouteManageAgent, RouteMsagent, RouteSettingsApply, RouteDeployApply];
+    private static readonly string[] Routes = [RouteModelApps, RoutePowerPages, RoutePipeline, RouteTemplate, RoutePackage, RouteUpgrade, RoutePcf, RouteApplication, RouteCode, RouteCatalog, RouteAppPackage, RoutePaPush, RoutePagesUpload, RoutePagesCodeSite, RoutePagesMigrate, RouteGenpage, RouteCopilotPush, RouteCopilotPublish, RouteCopilotInit, RouteManageAgent, RouteMsagent, RouteSettingsApply, RouteDeployApply, RoutePluginPush, RouteDataImport, RouteSolutionDelete, RouteSolutionPublish, RouteConnectorCreate, RouteDeleteAndPromote, RoutePlanSignOff];
+
+    // Programs that run another command from their arguments or input: the gate can't read what they run, so a command holding one blocks when it names pac or holds a marker.
+    private static readonly string[] Wrappers = ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "xargs", "env", "sudo", "doas", "exec", "nohup", "time", "timeout", "nice", "stdbuf", "watch", "pwsh", "powershell", "cmd"];
 
     private static readonly Dictionary<string, string> Canonical = new(StringComparer.Ordinal)
     {
@@ -92,7 +103,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private sealed record Given(string Value, bool Literal);
 
     // settings apply and deploy apply mark PowerOps's own imports (decision 74): text the gate doesn't read as a powerops call blocks like a pac import.
-    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init)|(?<![\\w-])agent{Opts}{Gap}(?:deploy|package{Opts}{Gap}upload))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init)|(?<![\\w-])agent{Opts}{Gap}(?:deploy|package{Opts}{Gap}upload))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])|(?<![\\w-])(?:solution{Gap}(?:delete|publish)|plugin{Gap}push|data{Gap}import|connector{Gap}create|plan{Gap}sign-off)(?![\\w-])|DeleteAndPromote", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Markers();
 
     // An optional fd number and a redirection operator, then nothing, &digit or a plain target: a redirection that holds no word the shell would expand.
@@ -106,9 +117,29 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"(?<!\w)pac(?:\.exe)?(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PacWord();
 
+    [GeneratedRegex("DeleteAndPromote", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DeleteAndPromote();
+
+    // A brace group with no space in it, which the shell expands: {imp,}ort is import.
+    [GeneratedRegex(@"\{[^{}\s]*\}")]
+    private static partial Regex BraceGroup();
+
+    // What the shell drops when it joins a word: quotes (and the $ of $'...' and $"..."), backslashes and braces.
+    [GeneratedRegex(@"\$(?=['""])|[""'\\{}]")]
+    private static partial Regex Joiners();
+
+    // What PowerShell drops when it joins strings: + between them, quotes, backticks and parentheses.
+    [GeneratedRegex(@"\s*\+\s*|[""'`()]")]
+    private static partial Regex PowerShellJoiners();
+
     // NAME= or NAME+= in a word's raw text: a shell assignment, which a quoted or escaped name is not.
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\+?=")]
     private static partial Regex Assignment();
+
+    // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort); only for finding markers.
+    private static string Normalize(string text) => Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "");
+
+    private static bool HasMarker(string text) => Markers().IsMatch(text) || Markers().IsMatch(Normalize(text));
 
     // On Windows two slashes or backslashes in any mix (\\host, /\host, \\?\, \\.\) open another host or a device, which can send the user's NTLM credentials; on Unix // is / and /\x is a root file named \x, so nothing real is lost.
     public static bool IsNetworkPath(string value) => value.Length >= 2 && value[0] is '/' or '\\' && value[1] is '/' or '\\';
@@ -261,7 +292,9 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     {
         if (powershell)
         {
-            return Markers().IsMatch(command) || PacWord().IsMatch(command)
+            // String concatenation ('pa'+'c') and backtick escapes are joined first.
+            var concatenated = Normalize(PowerShellJoiners().Replace(command, ""));
+            return HasMarker(command) || PacWord().IsMatch(command) || Markers().IsMatch(concatenated) || PacWord().IsMatch(concatenated)
                 ? new ImportRead.Blocked(["imports are read only in Bash commands, not in PowerShell"], true)
                 : new ImportRead.NotImport();
         }
@@ -275,8 +308,9 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
         var recognized = new HashSet<Segment>();
         var imports = new List<Segment>();
+        var applies = new List<Segment>();
         var rest = command.ToCharArray();
-        var candidate = false;
+        var (candidate, wrapped) = (false, false);
         foreach (var segment in segments)
         {
             var words = segment.Words;
@@ -286,6 +320,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             var program = assigned == 0 ? FileName(words[0].Value).ToLowerInvariant() : "";
             var run = words.Take(assigned).All(w => w.Literal) ? words[assigned..] : [];
             var bin = run.Length > 0 ? Bin(FileName(run[0].Value).ToLowerInvariant()) : "";
+
+            // The word the shell runs, read as the shell would join it, whatever the assignments before it hold.
+            var shellWords = words[assigned..];
+            var runs = shellWords.Length > 0 ? FileName(Normalize(shellWords[0].Raw)).ToLowerInvariant() : "";
+            wrapped |= Wrappers.Contains(runs.EndsWith(".exe", StringComparison.Ordinal) ? runs[..^4] : runs);
             if (program is "pac" or "pac.exe")
             {
                 candidate = true;
@@ -343,15 +382,30 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     case "copilot init":
                         lines.Add(RouteCopilotInit);
                         break;
+                    case "plugin push":
+                        lines.Add(RoutePluginPush);
+                        break;
+                    case "data import":
+                        lines.Add(RouteDataImport);
+                        break;
+                    case "solution delete":
+                        lines.Add(RouteSolutionDelete);
+                        break;
+                    case "solution publish":
+                        lines.Add(RouteSolutionPublish);
+                        break;
+                    case "connector create":
+                        lines.Add(RouteConnectorCreate);
+                        break;
                     // A site-settings write of the preview group pac power-pages, unrouted by decision Q1 of M85; a pass must hold no marker.
-                    case "power-pages upload-certificate" when words.Length > 2 && !Markers().IsMatch(string.Join(' ', words.Skip(3).Select(w => w.Value))):
+                    case "power-pages upload-certificate" when words.Length > 2 && !HasMarker(string.Join(' ', words.Skip(3).Select(w => w.Value))):
                         break;
                     case "model genpage" when words.Length > 3 && (!words[3].Literal || words[3].Value.Equals("upload", StringComparison.OrdinalIgnoreCase)):
                         lines.Add(words[3].Literal ? RouteGenpage : CantRead);
                         break;
                     default:
                         // An option before the subcommand must not hide an import.
-                        if (Markers().IsMatch(Join(segment)))
+                        if (HasMarker(Join(segment)))
                         {
                             lines.Add(CantRead);
                         }
@@ -372,7 +426,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 var verb = words.Length >= 3 ? words[2].Value : "";
 
                 // A recognized segment's text is not scanned for markers, so a pass must hold none: a backtick in a word runs a command.
-                var clean = !Markers().IsMatch(string.Join(' ', words.Skip(2).Select(w => w.Value)));
+                var clean = !HasMarker(string.Join(' ', words.Skip(2).Select(w => w.Value)));
                 switch (FileName(words[1].Value).ToLowerInvariant())
                 {
                     case "solution-settings.js" when verb == "import":
@@ -417,6 +471,15 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 {
                     lines.Add(line);
                 }
+                else if (words.Length > 2 && words[1].Value.ToLowerInvariant() is "settings" or "deploy" && words[2].Value.Equals("apply", StringComparison.OrdinalIgnoreCase))
+                {
+                    applies.Add(segment);
+                }
+            }
+            else if (shellWords.Length > 0 && !shellWords[0].Literal && runs is "pac" or "pac.exe")
+            {
+                // A program word that the shell joins into pac, such as {pac,}, runs pac unread.
+                lines.Add(CantRead);
             }
         }
 
@@ -426,9 +489,27 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             Array.Fill(rest, ' ', segment.Start, segment.End - segment.Start);
         }
 
-        if (Markers().IsMatch(new string(rest)) || segments.Where(s => !recognized.Contains(s)).Any(s => Markers().IsMatch(Join(s))))
+        if (HasMarker(new string(rest)) || segments.Where(s => !recognized.Contains(s)).Any(s => HasMarker(Join(s))))
         {
             lines.Add(CantRead);
+        }
+
+        // sh -c, xargs, pwsh -c and the like run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere, joined as the shell or PowerShell would join it.
+        var joined = Normalize(PowerShellJoiners().Replace(command, ""));
+        if (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Markers().IsMatch(joined)))
+        {
+            lines.Add(CantRead);
+        }
+
+        if (DeleteAndPromote().IsMatch(Normalize(command)))
+        {
+            lines.Add(RouteDeleteAndPromote);
+        }
+
+        // A call the gate lets through must be the whole command: a sibling could change the zip, the plan or the reviews around it (cp evil.zip a.zip; pac solution import ...).
+        if (imports.Concat(applies).FirstOrDefault() is { } only && (segments.Count > 1 || !Blank(command[..only.Start]) || !Blank(command[only.End..])))
+        {
+            lines.Add(Alone);
         }
 
         if (unclosed && (candidate || lines.Contains(CantRead)))
@@ -447,7 +528,9 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private static string Join(Segment segment) => string.Join(' ', segment.Words.Select(w => w.Value));
 
-    private static bool Marked(IEnumerable<Word> words) => Markers().IsMatch(string.Join(' ', words.Select(w => w.Value)));
+    private static bool Marked(IEnumerable<Word> words) => HasMarker(string.Join(' ', words.Select(w => w.Value)));
+
+    private static bool Blank(string text) => string.IsNullOrWhiteSpace(text.Replace("\\\n", "", StringComparison.Ordinal));
 
     // The character after at, or before at, past spaces, tabs and backslash-newline pairs; '\0' at the end of the text.
     private static char Next(string s, int at)
@@ -483,6 +566,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         var group = words.Length > 1 ? words[1].Value.ToLowerInvariant() : "";
+        if (group == "plan" && words.Length > 2)
+        {
+            // An option before sign-off must not hide it either.
+            return !Plain(words[2]) ? CantRead
+                : words.Skip(2).Any(w => w.Value.Equals("sign-off", StringComparison.OrdinalIgnoreCase)) ? RoutePlanSignOff
+                : Marked(words.Skip(1)) ? CantRead : null;
+        }
+
         if (group is not ("settings" or "deploy") || words.Length < 3)
         {
             return Marked(words.Skip(1)) ? CantRead : null;

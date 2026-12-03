@@ -421,6 +421,21 @@ public class DeployCommandTests : IDisposable
         Assert.False(File.Exists(outFile));
     }
 
+    // Wave C: the tool's text is cleaned of escapes and its URLs are redacted before it reaches a CI log.
+    [Fact]
+    public void Forwarded_tool_text_is_cleaned_and_its_urls_redacted()
+    {
+        SmallZip(Folder, "Sol");
+        var fake = new FakeTarget { Fail = new DriftReadException("the read failed", "see https://contoso-test.crm.dynamics.com/api\u0007 now", 3) };
+
+        var r = Plan(fake);
+
+        Assert.Equal(3, r.Code);
+        Assert.Contains("  | see [redacted URL]", r.Err);
+        Assert.DoesNotContain("contoso-test", r.Err);
+        Assert.DoesNotContain('\u0007', r.Err);
+    }
+
     // ---- what the target read gets and what is written ---------------------------------------------------------
 
     [Fact]
