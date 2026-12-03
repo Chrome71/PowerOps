@@ -193,9 +193,22 @@ public partial class HandoffDocTests
         var section = page[page.IndexOf("What it doesn't do:", StringComparison.Ordinal)..page.IndexOf("\nSources: ", page.IndexOf("What it doesn't do:", StringComparison.Ordinal), StringComparison.Ordinal)];
 
         Assert.All(
-            new[] { "`copy_flow`", "`publish_flow`", "`update_flow`", "`pa app share`", "`pa connection create`", "`pa app add data-source`", "`manage_agents`", "`manage_workflows`", "`pac copilot quarantine`", "`merge-translation`", "Power BI Authoring MCP" },
+            new[] { "`copy_flow`", "`publish_flow`", "`update_flow`", "`pa app share`", "`pa connection create`", "`pa app add data-source`", "`manage_agents`", "`manage_workflows`", "`pac copilot quarantine`", "`merge-translation`", "Power BI Authoring MCP", "`agent delete`", "`agent share`", "`deployment connection`", "`agent eval run`" },
             item => Assert.Contains(item, section));
         Assert.All(PreviewGroups, group => Assert.Contains($"`{group}`", section));
+    }
+
+    // ECO-0023: the gate's msagent route, and the deny rules for msagent's other writes.
+    [Fact]
+    public void The_page_names_the_msagent_route_and_its_deny_rules()
+    {
+        var page = Page();
+        var always = page.Split('\n').Single(l => l.StartsWith("What the gate blocks always:", StringComparison.Ordinal));
+
+        Assert.Contains("`msagent agent deploy`", always);
+        Assert.Contains("`agent package upload`", always);
+        Assert.Contains("`\"Bash(msagent *)\"`", page);
+        Assert.Contains("`\"PowerShell(msagent *)\"`", page);
     }
 
     // M85: the deny rules to copy, the six gated tools and a glob for each preview group with writes, and Codex's allow-list.

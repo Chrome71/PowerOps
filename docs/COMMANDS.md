@@ -989,11 +989,12 @@ Everything else blocks:
   - `pac copilot publish`,
   - `pac copilot init` (with or without `--environment`),
   - `manage-agent.bundle.js push` and `publish` (the `copilot-studio` plugin's `manage-agent` skill; its other verbs pass when they are the word after the script, and any other call to the bundle is unreadable),
+  - `msagent agent deploy` and `msagent agent package upload` (the preview Copilot Studio CLI; with any options before or between the words, published or not, to any deployment, Dev included, its help too, and as `msagent.exe` or with a path; a msagent call that isn't the route is unreadable when a word isn't literal and plain, holding a variable, a backtick, a `~`, a wildcard, a `^` or `#`, a `~` after its first character, or a leading `@`, when a redirection isn't plain, or when a `(` follows it or a `)` precedes it; in PowerShell only the route's text blocks),
   - `Import-CrmSolution`,
   - any import in PowerShell,
   - an agent's `powerops settings apply --apply`, which checks no review,
   - `powerops deploy apply --apply` without `--require-reviews`,
-  - a command that holds an import or a route the gate cannot read (`sh -c`, `eval`, a variable, or a mention such as `grep "pac solution import" docs` or `git commit -m "... pa app push"`, or one that names the bundle, such as `ls scripts/manage-agent.bundle.js`, or a call holding an import or route marker led by other `NAME=value` words, or `dotnet run -- deploy apply ...`, a dry run with a variable such as `powerops deploy apply "$PLAN" --target <id>`, or `git commit -m "... deploy apply"`),
+  - a command that holds an import or a route the gate cannot read (`sh -c`, `eval`, a variable, or a mention such as `grep "pac solution import" docs` or `git commit -m "... pa app push"` or `git commit -m "... msagent agent deploy"`, or one that names the bundle, such as `ls scripts/manage-agent.bundle.js`, or a call holding an import or route marker led by other `NAME=value` words, or `dotnet run -- deploy apply ...`, a dry run with a variable such as `powerops deploy apply "$PLAN" --target <id>`, or `git commit -m "... deploy apply"`),
   - and a Bash command with a `$'...'` word that holds an escape.
 
 The gate passes `powerops deploy apply --apply --require-reviews` only as one plain `powerops` command with literal words, options the command has, no value after either switch, no option twice and no redirection but `2>&1` or `>&2`, and the program word literal too (`~/.dotnet/tools/powerops` blocks whatever it runs). It passes plain dry runs of `deploy apply` and `settings apply` (no `--apply`) without reading the plan, in a Bash or Monitor command, not in PowerShell.
@@ -1020,6 +1021,8 @@ The exit codes are `0` allowed and `2` blocked, for every other outcome.
 
 The gate blocks the routes it knows: a new pac command or MCP tool that installs, imports, uploads or publishes passes until the gate gets a route for it.
 For agents, it doesn't see Apply in the Copilot Studio extension for VS Code, the Copilot Studio MCP server's `manage_agents` and `manage_workflows`, FlowAgent's `copy_flow`, `publish_flow` and `update_flow`, or the Power BI Authoring MCP server, so those pass, and it has no route for `pa app share`, `pa connection create`, `pa app add data-source`, `pac copilot quarantine` or `pac copilot merge-translation`, or for the commands and MCP tools of pac's preview groups, which pass ([Hand-off](HANDOFF.md#gate-microsofts-imports)).
+It has no route for msagent's writes other than `agent deploy` and `agent package upload`, such as `agent delete`, `agent share` and `unshare`, `deployment delete` with the option that also deletes the cloud agent, the `deployment connection` writes and the `agent eval` writes, so those pass; the Hand-off page lists them.
+In the PowerShell tool the gate blocks only the text of the msagent route: msagent's other calls pass there, while every `pac` call blocks.
 
 With the hooks on, the gate blocks an agent's own `powerops settings apply --apply` and a `powerops deploy apply --apply` without `--require-reviews`; it sees only the agent's hooked tool calls, not the person's terminal, the MCP tool `deploy_apply` (which always checks the reviews) or the Action.
 A pass of an import shows that the call matches the plan file at the given path and the live target.

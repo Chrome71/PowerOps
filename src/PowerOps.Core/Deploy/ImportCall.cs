@@ -15,6 +15,10 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private const int MaxName = 100;
     private const string Gap = @"(?:[\s'""]|\\\r?\n)*";
+    private const string Gap1 = @"(?:[\s'""]|\\\r?\n)+";
+
+    // msagent's options, each after a gap, with the true or false its recursive bool switches take; atomic, so a long run of dashes can't backtrack.
+    private const string Opts = $@"(?>(?:{Gap1}-[^\s'""\\]*(?:{Gap1}(?:true|false)(?![\w-]))?)*)";
 
     private const string RouteModelApps = "model-apps' solution-settings.js import builds its own import request, so its options can't be checked";
     private const string RoutePowerPages = "power-pages' import-solution sends the zip in a request body, so its zip and environment can't be checked";
@@ -36,6 +40,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private const string RouteCopilotPublish = "pac copilot publish publishes an agent that no plan holds";
     private const string RouteCopilotInit = "pac copilot init may import a solution that no plan holds";
     private const string RouteManageAgent = "copilot-studio's manage-agent push and publish change an agent that no plan holds";
+    private const string RouteMsagent = "msagent agent deploy and agent package upload send an agent that no plan holds to an environment";
     private const string RouteSettingsApply = "powerops settings apply --apply imports a zip that no review check covers";
     private const string RouteDeployApply = "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip";
 
@@ -44,7 +49,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private const string PathHint = "must be a literal absolute path (no $, backtick, escape, ~ or wildcard)";
     private const string AnsiC = "the command has a $'...' word with an escape, which the gate can't read";
 
-    private static readonly string[] Routes = [RouteModelApps, RoutePowerPages, RoutePipeline, RouteTemplate, RoutePackage, RouteUpgrade, RoutePcf, RouteApplication, RouteCode, RouteCatalog, RouteAppPackage, RoutePaPush, RoutePagesUpload, RoutePagesCodeSite, RoutePagesMigrate, RouteGenpage, RouteCopilotPush, RouteCopilotPublish, RouteCopilotInit, RouteManageAgent, RouteSettingsApply, RouteDeployApply];
+    private static readonly string[] Routes = [RouteModelApps, RoutePowerPages, RoutePipeline, RouteTemplate, RoutePackage, RouteUpgrade, RoutePcf, RouteApplication, RouteCode, RouteCatalog, RouteAppPackage, RoutePaPush, RoutePagesUpload, RoutePagesCodeSite, RoutePagesMigrate, RouteGenpage, RouteCopilotPush, RouteCopilotPublish, RouteCopilotInit, RouteManageAgent, RouteMsagent, RouteSettingsApply, RouteDeployApply];
 
     private static readonly Dictionary<string, string> Canonical = new(StringComparer.Ordinal)
     {
@@ -87,7 +92,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private sealed record Given(string Value, bool Literal);
 
     // settings apply and deploy apply mark PowerOps's own imports (decision 74): text the gate doesn't read as a powerops call blocks like a pac import.
-    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init)|(?<![\\w-])agent{Opts}{Gap}(?:deploy|package{Opts}{Gap}upload))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Markers();
 
     // An optional fd number and a redirection operator, then nothing, &digit or a plain target: a redirection that holds no word the shell would expand.
@@ -354,6 +359,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                         break;
                 }
             }
+            else if (program is "msagent" or "msagent.exe")
+            {
+                recognized.Add(segment);
+                if (MsagentLine(command, segment) is { } line)
+                {
+                    lines.Add(line);
+                }
+            }
             else if (program is "node" or "node.exe" && words.Length >= 2)
             {
                 var verb = words.Length >= 3 ? words[2].Value : "";
@@ -539,6 +552,26 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             : group == "settings" ? RouteSettingsApply
             : given.Contains("--require-reviews") ? null
             : RouteDeployApply;
+    }
+
+    // msagent (ECO-0023): the route is read first, from the literal words; a call that isn't one passes only when every word is plain.
+    private static string? MsagentLine(string command, Segment segment)
+    {
+        var words = segment.Words;
+        var said = words.Skip(1).Where(w => w.Literal).Select(w => w.Value.ToLowerInvariant()).ToList();
+        var agent = said.IndexOf("agent");
+        var package = agent < 0 ? -1 : said.IndexOf("package", agent + 1);
+        if (words[0].Literal && agent >= 0 && (said.IndexOf("deploy", agent + 1) > 0 || (package > 0 && said.IndexOf("upload", package + 1) > 0)))
+        {
+            return RouteMsagent;
+        }
+
+        // A bare > or < takes the next word as its target; with none, the tokenizer cut the redirection off (>|, <&0).
+        var plain = words.Select((w, j) => w.Redirect
+            ? PlainRedirect().IsMatch(w.Raw) && (w.Raw[^1] is not ('>' or '<') || (j + 1 < words.Length && !words[j + 1].Redirect))
+            : Plain(w) && !w.Value.StartsWith('@')).All(ok => ok);
+        var cut = Next(command, segment.End) == '(' || Previous(command, segment.Start) == ')';
+        return !plain || cut || Markers().IsMatch(Join(segment)) ? CantRead : null;
     }
 
     private static string FileName(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];

@@ -220,6 +220,7 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("Bash", "pa app push publishes an app that no plan holds", "PA_CLI_ORIGIN=plugin/claude-code pa app push --solution-id x")]
     [InlineData("Bash", "pac copilot init may import a solution that no plan holds", "pac copilot init --environment 00000000-0000-0000-0000-000000000001")]
     [InlineData("Bash", "copilot-studio's manage-agent push and publish change an agent that no plan holds", "node ${CLAUDE_SKILL_DIR}/../../scripts/manage-agent.bundle.js publish --workspace /x/agent")]
+    [InlineData("Bash", "msagent agent deploy and agent package upload send an agent that no plan holds to an environment", "msagent agent deploy --deployment-name production --publish")]
     [InlineData("Bash", "powerops settings apply --apply imports a zip that no review check covers", "powerops settings apply /x/s.zip --settings /x/s.json --apply --target \"Contoso Test\"")]
     [InlineData("Bash", "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip", "powerops deploy apply /x/p.json --target " + TargetIdText + " --apply")]
     public void A_write_route_with_no_plan_file_is_blocked_with_its_line_and_the_target_is_not_read(string tool, string line, string? command = null)

@@ -23,6 +23,8 @@ public class ImportCallTests
     private const string CopilotPublish = "pac copilot publish publishes an agent that no plan holds";
     private const string CopilotInit = "pac copilot init may import a solution that no plan holds";
     private const string ManageAgent = "copilot-studio's manage-agent push and publish change an agent that no plan holds";
+    private const string Msagent = "msagent agent deploy and agent package upload send an agent that no plan holds to an environment";
+    private const string PowerShellLine = "imports are read only in Bash commands, not in PowerShell";
     private const string SettingsApply = "powerops settings apply --apply imports a zip that no review check covers";
     private const string DeployApply = "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip";
     private const string PlanCall = "powerops deploy apply /x/p.json --target " + Env;
@@ -856,9 +858,144 @@ public class ImportCallTests
     [Fact]
     public void The_new_always_blocked_routes_ask_for_the_plan_not_a_rewrite()
     {
-        foreach (var command in new[] { "pac pcf push", "pac application install --application-name x", "pac code push", "pac catalog install --catalog-item-id x", "pac app-management install-application-package --unique-name x", "pa app push", "npx --no-install pa app push", "power-apps push", "pac pages upload --path /x", "pac paportal upload-code-site --rootPath /x", "pac pages migrate-datamodel --webSiteId x", "pac model genpage upload --app-id x", "pac copilot push", "pac copilot publish --bot x", "pac copilot init", $"pac copilot init --environment {Env}", Bundle + " push --workspace /x/agent", Bundle + " publish --workspace /x/agent" })
+        foreach (var command in new[] { "pac pcf push", "pac application install --application-name x", "pac code push", "pac catalog install --catalog-item-id x", "pac app-management install-application-package --unique-name x", "pa app push", "npx --no-install pa app push", "power-apps push", "pac pages upload --path /x", "pac paportal upload-code-site --rootPath /x", "pac pages migrate-datamodel --webSiteId x", "pac model genpage upload --app-id x", "pac copilot push", "pac copilot publish --bot x", "pac copilot init", $"pac copilot init --environment {Env}", Bundle + " push --workspace /x/agent", Bundle + " publish --workspace /x/agent", "msagent agent deploy --deployment-name develop", "msagent agent package upload --project /x" })
         {
             Assert.False(Blocked(Bash(command)).Unreadable);
+        }
+    }
+
+    // ---- msagent's deploy and package upload (ECO-0023) ----------------------------------------------------------
+
+    [Theory]
+    // The deploy line of Microsoft's msagent-assistant plugin (AgentHosting.Cli at 6a13efe), and Learn's forms.
+    [InlineData("msagent agent deploy --project '/x/agent' --agent-id 'x' --deployment-id 'x' --json --non-interactive")]
+    [InlineData("msagent agent deploy --deployment-name develop")]
+    [InlineData("msagent agent deploy --deployment-name production --publish")]
+    // The recursive switches --json and --non-interactive can sit before or between the command words, with an optional true or false.
+    [InlineData("msagent --json agent deploy")]
+    [InlineData("msagent agent --json deploy")]
+    [InlineData("msagent agent --non-interactive deploy --publish")]
+    [InlineData("msagent --non-interactive agent --json deploy --publish")]
+    [InlineData("msagent agent --json true deploy")]
+    [InlineData("msagent agent deploy --help")]
+    [InlineData("msagent agent package upload --project /x")]
+    // The route is read first, whatever else the call holds.
+    [InlineData("msagent agent deploy --project \"$ROOT\" --deployment-name develop")]
+    [InlineData("msagent agent deploy --json 2>&1")]
+    [InlineData("msagent agent 2>&1 deploy")]
+    // A standalone workflow deploys through the same command (Learn's form).
+    [InlineData("msagent agent deploy --project '/x/wf' --agent-name 'Visitor notification' --deployment-name develop --publish")]
+    [InlineData("msagent.exe agent deploy")]
+    [InlineData("\"C:\\x\\msagent.exe\" agent deploy")]
+    [InlineData("/usr/local/bin/msagent agent deploy")]
+    [InlineData("cd /x && msagent agent deploy")]
+    public void A_msagent_deploy_or_package_upload_gives_its_route(string command)
+    {
+        foreach (var tool in new[] { "Bash", "Monitor" })
+        {
+            var blocked = Blocked(Bash(command, tool));
+
+            Assert.Equal([Msagent], blocked.Lines);
+            Assert.False(blocked.Unreadable);
+        }
+    }
+
+    [Theory]
+    [InlineData("msagent agent \"$V\"")]
+    [InlineData("msagent agent --json \"$V\"")]
+    [InlineData("~/.dotnet/tools/msagent agent show")]
+    // System.CommandLine reads a word that starts with @ as a response file.
+    [InlineData("msagent @args.rsp")]
+    [InlineData("msagent agent show --project \"`pac solution import --path /x.zip`\"")]
+    [InlineData("msagent agent show --name 'pac solution import'")]
+    [InlineData("sh -c 'msagent agent deploy'")]
+    [InlineData("X=1 msagent agent deploy")]
+    [InlineData("dotnet msagent agent deploy")]
+    [InlineData("dotnet tool run msagent agent deploy")]
+    [InlineData("git commit -m \"msagent agent deploy\"")]
+    [InlineData("grep -r \"agent package upload\" .")]
+    // Unquoted, the backslashes are escapes, so the program word is not msagent.exe.
+    [InlineData("C:\\x\\msagent.exe agent deploy")]
+    [InlineData("msagent agent show > \"$F\"")]
+    [InlineData("msagent agent show (x)")]
+    // The tokenizer cuts at | and &, so a bare > or < with no word after it is what blocks these.
+    [InlineData("msagent agent >| x deploy")]
+    [InlineData("msagent agent <&0 deploy")]
+    public void A_msagent_call_the_gate_cant_read_is_unreadable(string command)
+    {
+        foreach (var tool in new[] { "Bash", "Monitor" })
+        {
+            var blocked = Blocked(Bash(command, tool));
+
+            Assert.Contains(CantRead, blocked.Lines);
+            Assert.True(blocked.Unreadable);
+        }
+    }
+
+    [Theory]
+    // The plugin's read lines (AgentHosting.Cli at 6a13efe).
+    [InlineData("msagent agent pull --project '/x/agent' --agent-id 'x' --json --non-interactive")]
+    [InlineData("msagent agent show --project '/x/agent' --json --non-interactive")]
+    [InlineData("msagent agent list --environment-id '00000000-0000-0000-0000-000000000001' --limit 1000 --json --non-interactive")]
+    [InlineData("msagent agent --json show")]
+    [InlineData("msagent deployment create --agent-name 'Visitor Guide' --deployment-name develop --deployment-type dev --environment-id 00000000-0000-0000-0000-000000000001")]
+    [InlineData("msagent deployment show --agent-name 'Support agent' --deployment-name develop")]
+    [InlineData("cat agent-prod-deploy.yml")]
+    [InlineData("git add scripts/agent-e2e-deploy.sh")]
+    [InlineData("msagent env list --json 2>&1")]
+    [InlineData("msagent agent show --json > /x/out.json")]
+    [InlineData("msagent env list --json")]
+    [InlineData("msagent auth login")]
+    // Unrouted writes, by the owner's decision Q2.
+    [InlineData("msagent agent delete --deployment-name develop")]
+    [InlineData("msagent agent share --share-with-org")]
+    [InlineData("msagent deployment connection update --connection-reference x --connection-id y")]
+    [InlineData("msagent agent eval run --testset x")]
+    public void A_msagent_read_or_unrouted_write_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+        Assert.IsType<ImportRead.NotImport>(Bash(command, "Monitor"));
+    }
+
+    [Theory]
+    [InlineData("msagent agent --json deploy --publish")]
+    [InlineData("msagent agent package --json upload")]
+    [InlineData("msagent agent --json true deploy")]
+    public void A_msagent_route_in_the_powershell_tool_is_blocked(string command)
+    {
+        Assert.Contains(PowerShellLine, Blocked(Bash(command, "PowerShell")).Lines);
+    }
+
+    [Theory]
+    [InlineData("msagent agent show")]
+    [InlineData("msagent deployment show --agent-name 'Support agent' --deployment-name develop")]
+    [InlineData("cat agent-prod-deploy.yml")]
+    [InlineData("git add scripts/agent-e2e-deploy.sh")]
+    public void A_msagent_read_in_the_powershell_tool_passes(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command, "PowerShell"));
+    }
+
+    [Fact]
+    public void A_long_run_of_options_after_agent_reads_in_under_a_second()
+    {
+        var inputs = new[]
+        {
+            "echo agent " + new string('-', 100_000),
+            "msagent agent " + new string('-', 100_000),
+            "echo agent " + string.Concat(Enumerable.Repeat("-a", 50_000)),
+            string.Concat(Enumerable.Repeat("agent -a-a-a-a-a ", 8_000)),
+            string.Concat(Enumerable.Repeat("msagent agent -a -a -a ", 6_000)),
+        };
+        foreach (var command in inputs)
+        {
+            Assert.True(command.Length >= 100_000);
+            foreach (var tool in new[] { "Bash", "PowerShell" })
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.IsType<ImportRead.NotImport>(Bash(command, tool));
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{tool}, {command[..20]}: {watch.Elapsed}");
+            }
         }
     }
 
