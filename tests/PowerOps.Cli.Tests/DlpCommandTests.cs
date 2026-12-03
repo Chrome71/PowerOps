@@ -479,8 +479,12 @@ public class DlpCommandTests : IDisposable
         Assert.DoesNotContain("https://secret.example", stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Nonnumeric_workflow_category_exits_3_in_dlp()
+    [Theory]
+    [InlineData("<Category>not-a-number</Category>")]
+    [InlineData("<Category/>")]
+    [InlineData("<Category>  </Category>")]
+    [InlineData("")]
+    public void Unreadable_or_missing_workflow_category_with_json_exits_3_in_dlp(string categoryXml)
     {
         var zipPath = Path.Combine(_temp, $"bad-cat-{Guid.NewGuid():N}.zip");
         using (var archive = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
@@ -492,7 +496,7 @@ public class DlpCommandTests : IDisposable
             }
 
             Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>BadCat</UniqueName><LocalizedNames><LocalizedName description=\"BadCat\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents/><MissingDependencies/></SolutionManifest></ImportExportXml>");
-            Add(archive, "customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"HttpBadCat\"><JsonFileName>/Workflows/Http.json</JsonFileName><Category>not-a-number</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            Add(archive, "customizations.xml", $"<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{{11111111-1111-1111-1111-111111111111}}\" Name=\"HttpBadCat\"><JsonFileName>/Workflows/Http.json</JsonFileName>{categoryXml}<StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
             Add(archive, "Workflows/Http.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Request"}},"actions":{"Call":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}""");
         }
 

@@ -46,8 +46,8 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     [GeneratedRegex(@"@([a-z0-9-]+(?:\.[a-z0-9-]+)+)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex EmbeddedAtDomain();
 
-    // Matches documented OData v4 annotations (`@odata.count`, `@odata.id`, etc.) and Graph property annotations (`@microsoft.graph.downloadUrl`) while excluding email/domain names (`@odata.org`, `@microsoft.graph.com`).
-    [GeneratedRegex(@"^(?:[a-z0-9_]+)?@(?:odata\.(?:count|id|type|etag|context|nextLink|deltaLink|bind|media[a-z0-9_]*|associationLink|navigationLink|readLink|editLink|removed)|microsoft\.graph\.[a-z0-9_]+)$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    // Matches documented OData v4 annotations (`@odata.count`, `@odata.id`, etc.) and documented Microsoft Graph annotations (`@microsoft.graph.downloadUrl`, etc.), never arbitrary email/domain names.
+    [GeneratedRegex(@"^(?:[a-z0-9_]+)?@(?:odata\.(?:count|id|type|etag|context|nextLink|deltaLink|bind|media[a-z0-9_]*|associationLink|navigationLink|readLink|editLink|removed)|microsoft\.graph\.(?:downloadUrl|sourceUrl|conflictBehavior|decorator|tips|uploadUrl|hasPayloadLink))$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex GraphAnnotationToken();
 
     // Matches Graph findTenantInformationByDomainName(domainName='<domain>') function calls naming a specific tenant domain.
@@ -57,24 +57,6 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     // Strips nested `$select=` / `select=` / `$expand=` / `expand=` prefixes inside Graph `$expand` projections so field order does not matter.
     [GeneratedRegex(@"^\$?(?:select|expand)=", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex NestedGraphProjectionPrefix();
-
-    private static readonly HashSet<string> CommonDomainSuffixes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "com", "org", "net", "gov", "edu", "io", "co", "uk", "de", "us", "example",
-    };
-
-    private static bool IsGraphAnnotation(string token)
-    {
-        if (!GraphAnnotationToken().IsMatch(token))
-        {
-            return false;
-        }
-
-        var lastDot = token.LastIndexOf('.');
-        return !token.Contains("@microsoft.graph.", StringComparison.OrdinalIgnoreCase)
-            || lastDot < 0
-            || !CommonDomainSuffixes.Contains(token[(lastDot + 1)..]);
-    }
 
     // Matches tenant-specific SharePoint or Dataverse hosts embedded in a Graph/portal path or query (e.g. /sites/contoso.sharepoint.com:).
     [GeneratedRegex(@"\b[a-z0-9-]+\.(?:sharepoint\.(?:com|us|cn)|(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn))\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
@@ -119,6 +101,7 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
         }
 
         var isGraph = string.Equals(u.Host, "graph.microsoft.com", StringComparison.OrdinalIgnoreCase);
+        var isLogin = LoginHosts.Contains(u.Host);
         if (!string.IsNullOrEmpty(u.Query))
         {
             foreach (var part in u.Query[1..].Split('&', StringSplitOptions.RemoveEmptyEntries))
@@ -131,6 +114,11 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
                     return false;
                 }
 
+                if (isLogin && key.Equals("domain_hint", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(val) && val.Contains('.'))
+                {
+                    return false;
+                }
+
                 if (isGraph && (key.Equals("$select", StringComparison.OrdinalIgnoreCase)
                     || key.Equals("select", StringComparison.OrdinalIgnoreCase)
                     || key.Equals("$expand", StringComparison.OrdinalIgnoreCase)
@@ -139,7 +127,7 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
                     foreach (var rawToken in val.Split([',', '(', ')', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
                         var token = NestedGraphProjectionPrefix().Replace(rawToken, "");
-                        if (EmbeddedAtDomain().IsMatch(token) && !IsGraphAnnotation(token))
+                        if (EmbeddedAtDomain().IsMatch(token) && !GraphAnnotationToken().IsMatch(token))
                         {
                             return false;
                         }

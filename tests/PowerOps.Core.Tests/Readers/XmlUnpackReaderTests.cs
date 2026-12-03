@@ -207,14 +207,14 @@ public class XmlUnpackReaderTests
     }
 
     [Fact]
-    public void Reads_the_modern_flow_type_of_a_workflow_and_a_missing_or_bad_one_is_null()
+    public void Reads_the_modern_flow_type_of_a_workflow_and_an_absent_one_is_null()
     {
         using var t = new TempFolder()
             .Write("Other/Solution.xml", SolutionXml.Manifest())
             .Write("Workflows/Zero-AA.json.data.xml", "<Workflow WorkflowId=\"{AA-11}\" Name=\"Zero\"><Category>5</Category><ModernFlowType>0</ModernFlowType></Workflow>")
             .Write("Workflows/One-BB.json.data.xml", "<Workflow WorkflowId=\"{BB-22}\" Name=\"One\"><Category>5</Category><ModernFlowType>1</ModernFlowType></Workflow>")
             .Write("Workflows/Absent-CC.json.data.xml", "<Workflow WorkflowId=\"{CC-33}\" Name=\"Absent\"><Category>5</Category></Workflow>")
-            .Write("Workflows/Bad-DD.json.data.xml", "<Workflow WorkflowId=\"{DD-44}\" Name=\"Bad\"><Category>5</Category><ModernFlowType>x</ModernFlowType></Workflow>");
+            .Write("Workflows/Blank-DD.json.data.xml", "<Workflow WorkflowId=\"{DD-44}\" Name=\"Blank\"><Category>5</Category><ModernFlowType>  </ModernFlowType></Workflow>");
 
         var wfs = Read(t).Workflows;
 
@@ -222,6 +222,17 @@ public class XmlUnpackReaderTests
         Assert.Equal(1, Assert.Single(wfs, w => w.Id == "bb-22").ModernFlowType);
         Assert.Null(Assert.Single(wfs, w => w.Id == "cc-33").ModernFlowType);
         Assert.Null(Assert.Single(wfs, w => w.Id == "dd-44").ModernFlowType);
+    }
+
+    [Fact]
+    public void Non_integer_modern_flow_type_throws_InvalidDataException()
+    {
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Workflows/Bad-DD.json.data.xml", "<Workflow WorkflowId=\"{DD-44}\" Name=\"Bad\"><Category>5</Category><ModernFlowType>unknown</ModernFlowType></Workflow>");
+
+        var e = Assert.Throws<InvalidDataException>(() => Read(t));
+        Assert.Contains("ModernFlowType", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]

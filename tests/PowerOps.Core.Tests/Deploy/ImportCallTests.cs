@@ -1502,7 +1502,13 @@ public class ImportCallTests
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | A=${B:-;} sh")]
     [InlineData("env --split='eval \"$X\"' solution delete -sn x")]
     [InlineData("env -S'eval \"$X\"' solution delete -sn x")]
+    [InlineData("env -vS 'eval \"$X\"' solution delete -sn x")]
     [InlineData("bash -O extglob -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { echo } ; sh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" `echo #` | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" `true #` | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | A=${B:-;} 2>/dev/null sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" ${Y/a/`echo #`} | sh")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1608,6 +1614,7 @@ public class ImportCallTests
     [InlineData("N=$(git log | wc -l); bash build.sh; git commit -m \"plan sign-off notes\"")]
     [InlineData("(git log | head); sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
     [InlineData("{ git log | head; }; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("{ git log | head; } 2>/dev/null; git commit -m \"plan sign-off notes\"")]
     [InlineData("if true; then git log | head; fi; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
     [InlineData("sh -c 'true' 2>/dev/null \"$FILE\"; git log --grep='plan sign-off'")]
     [InlineData("sh -c 'true' </dev/null; git log --grep='plan sign-off' -- \"$FILE\"")]

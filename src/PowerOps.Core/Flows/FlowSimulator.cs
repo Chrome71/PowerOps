@@ -346,7 +346,7 @@ public static class FlowSimulator
 
         private bool TriggerSkipsRun()
         {
-            if (!definition.TryGetPropertyValue("triggers", out var triggersNode) || triggersNode is null)
+            if (!definition.TryGetPropertyValue("triggers", out var triggersNode))
             {
                 return false;
             }

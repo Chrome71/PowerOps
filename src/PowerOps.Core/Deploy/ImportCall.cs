@@ -375,7 +375,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
             // A command word the shell builds ($CMD, ${P}c, `}` split out of `${...}`, or after shell prefixes `if`/`while`/`until`/`then`/`do`/`!`/`builtin`/`setsid`/`command`/`{`/wrappers) can be pac or powerops. Bare `[`, `[[` and `{` are shell syntax tokens, not dynamic words.
             var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
-            if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')' || (shellWords.Length > 1 && shellWords[0].Raw.StartsWith('}') && !shellWords[1].Redirect)))
+            if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')' || (shellWords.Length > 1 && shellWords[0].Raw.StartsWith('}') && shellWords.Skip(1).Any(w => !w.Redirect))))
                 || (progIdx < words.Length && !words[progIdx].Literal && !IsBracketTest(words[progIdx]))
                 || (progUnsure && wrapperStart >= 0 && words.Skip(wrapperStart + 1).Any(w => !w.Literal && !IsBracketTest(w))))
             {
@@ -612,7 +612,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private static bool IsEnvSplitStringOption(string opt)
     {
-        if (opt.StartsWith("-S", StringComparison.Ordinal))
+        if (opt.Length >= 2 && opt[0] == '-' && opt[1] != '-' && opt.Contains('S', StringComparison.Ordinal))
         {
             return true;
         }
@@ -1034,11 +1034,36 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     scopes.Add("{");
                     atCommandPos = true;
                     break;
-                case '}' when (i == 0 || command[i - 1] is ' ' or '\t' or '\n' or ';' or '&' or ')')
-                    && (i + 1 >= end || command[i + 1] is ' ' or '\t' or '\n' or ';' or '&' or '|' or '<' or '>' or ')')
-                    && scopes.LastOrDefault() == "{":
-                    PopScope("{");
+                case '}':
+                    if (atCommandPos
+                        && (i + 1 >= end || command[i + 1] is ' ' or '\t' or '\n' or ';' or '&' or '|' or '<' or '>' or ')')
+                        && scopes.LastOrDefault() == "{")
+                    {
+                        PopScope("{");
+                        atCommandPos = false;
+                    }
+                    else
+                    {
+                        MarkRhsToken();
+                        atCommandPos = false;
+                    }
+
+                    break;
+                case '`':
+                    MarkRhsToken();
                     atCommandPos = false;
+                    for (i++; i < end; i++)
+                    {
+                        if (command[i] == '\\' && i + 1 < end)
+                        {
+                            i++;
+                        }
+                        else if (command[i] == '`')
+                        {
+                            break;
+                        }
+                    }
+
                     break;
                 case '>':
                     if (i + 1 < end && command[i + 1] is '|' or '&')
@@ -1141,6 +1166,20 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                                         i++;
                                     }
                                     else if (command[i] == '"')
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            else if (ch == '`')
+                            {
+                                for (i++; i < end; i++)
+                                {
+                                    if (command[i] == '\\' && i + 1 < end)
+                                    {
+                                        i++;
+                                    }
+                                    else if (command[i] == '`')
                                     {
                                         break;
                                     }

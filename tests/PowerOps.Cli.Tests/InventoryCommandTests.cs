@@ -193,5 +193,20 @@ public class InventoryCommandTests : IDisposable
         Assert.Equal(0, nbCode);
         Assert.Contains("MissingDefFlow", nbOut, StringComparison.Ordinal);
         Assert.Contains("\"notRead\":", nbOut, StringComparison.Ordinal);
+
+        var badMftDir = Path.Combine(_temp, "badmft");
+        Directory.CreateDirectory(Path.Combine(badMftDir, "Other"));
+        File.WriteAllText(Path.Combine(badMftDir, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>BadMft</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(badMftDir, "Other", "Customizations.xml"), """
+            <ImportExportXml><Workflows><Workflow WorkflowId="{AA-14}" Name="BadMft"><Category>5</Category><ModernFlowType>unknown</ModernFlowType><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>
+            """);
+
+        var (bmCode, bmOut, bmErr) = Run("inventory", badMftDir);
+        Assert.Equal(3, bmCode);
+        Assert.Equal("", bmOut);
+        Assert.Contains("ModernFlowType", bmErr, StringComparison.Ordinal);
     }
 }

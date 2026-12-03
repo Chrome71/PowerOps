@@ -121,11 +121,6 @@ public static partial class InventoryReport
             notRead.Add(YamlNotRead);
         }
 
-        foreach (var w in s.Workflows.Where(w => w.Category == 5 && w.ClientData is null))
-        {
-            notRead.Add($"cloud flow '{N(string.IsNullOrEmpty(w.Name) ? w.File : w.Name)}': its definition is not present, so its connectors and drivers are not reported");
-        }
-
         var apps = new List<CanvasAppMeta>();
         foreach (var app in s.CanvasApps)
         {
@@ -249,6 +244,20 @@ public static partial class InventoryReport
         var triggers = new List<InventoryRequestTrigger>();
         var children = new List<InventoryChildFlow>();
         var desktopUnclassified = false;
+        foreach (var w in s.Workflows.Where(w => w.Category == 5 && w.ClientData is null))
+        {
+            var label = N(string.IsNullOrEmpty(w.Name) ? w.File : w.Name);
+            notRead.Add($"cloud flow '{label}': its definition is not present, so its connectors and body-derived drivers are not reported");
+            if (w.ModernFlowType == 1)
+            {
+                agentFlows.Add($"flow '{N(w.Name)}'");
+            }
+            else if (w.ModernFlowType is not (null or 0))
+            {
+                notRead.Add($"flow '{N(w.Name)}' has modern flow type {w.ModernFlowType}, which is neither a cloud flow nor a Copilot Studio agent flow and whose licensing no source states, so its drivers are not reported");
+            }
+        }
+
         foreach (var (w, f) in flows)
         {
             // Data row 3: 0 or null is a Power Automate flow, 1 an agent flow (no Power Automate licence, no desktop flow); any other value fires nothing.

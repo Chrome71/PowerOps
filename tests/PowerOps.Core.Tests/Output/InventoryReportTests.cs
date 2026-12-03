@@ -1200,13 +1200,17 @@ public class InventoryReportTests
     }
 
     [Fact]
-    public void Category_5_workflow_without_client_data_adds_not_read_note()
+    public void Category_5_workflow_without_client_data_adds_not_read_note_and_keeps_agent_flow_driver()
     {
         var missingBody = new Workflow(G1, "NoBodyFlow", 5, 1, "Other/Customizations.xml", null);
+        var missingAgentBody = new Workflow("22222222-2222-4333-8444-955566677788", "NoBodyAgentFlow", 5, 1, "Other/Customizations.xml", null, ModernFlowType: 1);
 
-        var report = One(B.Empty() with { Workflows = [missingBody] });
+        var report = One(B.Empty() with { Workflows = [missingBody, missingAgentBody] });
 
-        Assert.Empty(report.LicenceDrivers);
         Assert.Contains(report.NotRead, n => n.Contains("NoBodyFlow", StringComparison.Ordinal));
+        Assert.Contains(report.NotRead, n => n.Contains("NoBodyAgentFlow", StringComparison.Ordinal));
+        var driver = Assert.Single(report.LicenceDrivers);
+        Assert.Equal("agent-flow", driver.Id);
+        Assert.Equal(["flow 'NoBodyAgentFlow'"], driver.Where);
     }
 }

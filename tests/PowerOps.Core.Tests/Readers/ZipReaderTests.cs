@@ -302,4 +302,20 @@ public class ZipReaderTests
         var wf = Assert.Single(ZipReader.Read(zip).Workflows);
         Assert.Equal(0, wf.Category);
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<Category/>")]
+    [InlineData("<Category>   </Category>")]
+    public void Json_workflow_without_category_is_refused(string categoryXml)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                "<Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"MissingCat\">" + categoryXml + "<JsonFileName>/Workflows/Http.json</JsonFileName></Workflow></Workflows>")),
+            ("Workflows/Http.json", "{}"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("Category", e.Message, StringComparison.Ordinal);
+    }
 }

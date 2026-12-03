@@ -990,11 +990,28 @@ internal static partial class SolutionParser
         int category;
         if (categoryText is null)
         {
+            if (jsonName is not null)
+            {
+                throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' declares JsonFileName '{jsonName}' without a Category.");
+            }
+
             category = 0;
         }
         else if (!int.TryParse(categoryText, NumberStyles.Integer, CultureInfo.InvariantCulture, out category))
         {
             throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer Category '{categoryText}'.");
+        }
+
+        var modernText = Opt(Text(e, "ModernFlowType"));
+        int? modern = null;
+        if (modernText is not null)
+        {
+            if (!int.TryParse(modernText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedModern))
+            {
+                throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer ModernFlowType '{modernText}'.");
+            }
+
+            modern = parsedModern;
         }
 
         if (category == 5 && jsonName is not null && jsonPath is null)
@@ -1010,7 +1027,7 @@ internal static partial class SolutionParser
             jsonPath ?? jsonName ?? definedIn,
             jsonPath is null ? null : files.ReadText(jsonPath),
             Text(e, "PrimaryEntity") is { } entity && !entity.Equals("none", StringComparison.OrdinalIgnoreCase) ? entity : null,
-            int.TryParse(Text(e, "ModernFlowType"), out var modern) ? modern : null);
+            modern);
     }
 
     private static EnvironmentVariable ReadEnvironmentVariable(SolutionFiles files, Dictionary<string, string> paths, string path)
