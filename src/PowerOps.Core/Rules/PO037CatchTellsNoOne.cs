@@ -24,7 +24,7 @@ public sealed class PO037CatchTellsNoOne : IRule
         {
             foreach (var handler in SilentHandlers(flow.Actions))
             {
-                yield return new Finding(Id, Severity, $"Flow '{w.Name}' has a failure handler '{handler.Name}' that tells no one, so the run ends as succeeded.", w.File, w.Name) { Line = handler.Line };
+                yield return new Finding(Id, Severity, $"Flow '{w.Name}' has a failure handler '{handler.Name}' that tells no one, so the run may end as succeeded.", w.File, w.Name) { Line = handler.Line };
             }
         }
     }
@@ -64,15 +64,15 @@ public sealed class PO037CatchTellsNoOne : IRule
             tells[i + 1] = tells[i] + (Tells(actions[i]) ? 1 : 0);
         }
 
-        // runAfter names a sibling, so an edge is keyed on the container and the name: the same name in another container is another action.
-        var next = new Dictionary<(int Parent, string Name), List<int>>();
+        // runAfter names a sibling, so an edge is keyed on the container, the branch and the name: the same name in another container or branch is another action.
+        var next = new Dictionary<(int Parent, string? Branch, string Name), List<int>>();
         for (var i = 0; i < actions.Count; i++)
         {
             foreach (var r in actions[i].RunAfter.Where(r => Has(r, "Succeeded")))
             {
-                if (!next.TryGetValue((parent[i], r.Action), out var list))
+                if (!next.TryGetValue((parent[i], actions[i].Branch, r.Action), out var list))
                 {
-                    next[(parent[i], r.Action)] = list = [];
+                    next[(parent[i], actions[i].Branch, r.Action)] = list = [];
                 }
 
                 list.Add(i);
@@ -82,10 +82,10 @@ public sealed class PO037CatchTellsNoOne : IRule
         // What runs next on Succeeded; an action with no successor in its container ends that container, so the path goes on after the container (and after its own, while each ends there).
         List<int> After(int i)
         {
-            var after = next.GetValueOrDefault((parent[i], actions[i].Name));
+            var after = next.GetValueOrDefault((parent[i], actions[i].Branch, actions[i].Name));
             for (; after is null && parent[i] >= 0; i = parent[i])
             {
-                after = next.GetValueOrDefault((parent[parent[i]], actions[parent[i]].Name));
+                after = next.GetValueOrDefault((parent[parent[i]], actions[parent[i]].Branch, actions[parent[i]].Name));
             }
 
             return after ?? [];

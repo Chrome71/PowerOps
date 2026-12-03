@@ -235,7 +235,7 @@
     {
       "id": "PO034",
       "severity": "warning",
-      "title": "Security role can create or write a table that no component in the solution uses",
+      "title": "Security role can create or write a table that no component PowerOps reads in the solution uses",
       "fix": "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md"
     },

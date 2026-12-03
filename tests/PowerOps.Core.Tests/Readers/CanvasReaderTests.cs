@@ -67,12 +67,47 @@ public class CanvasReaderTests
 
         Assert.Equal(
             [
-                new CanvasFormula("Work Items", "App", "OnStart", "=Set(counter, 1)", Msapp, "App"),
-                new CanvasFormula("Work Items", "Screen1", "Fill", "=Color.Red", Msapp, "Screen1"),
-                new CanvasFormula("Work Items", "Button1", "OnSelect", "=Launch(\"https://contoso.sharepoint.com/sites/ops\")", Msapp, "Screen1"),
+                new CanvasFormula("Work Items", "App", "OnStart", "=Set(counter, 1)", Msapp, "App") { Member = "Src/App.pa.yaml", ControlPath = "App" },
+                new CanvasFormula("Work Items", "Screen1", "Fill", "=Color.Red", Msapp, "Screen1") { Member = "Src/App.pa.yaml", ControlPath = "Screen1" },
+                new CanvasFormula("Work Items", "Button1", "OnSelect", "=Launch(\"https://contoso.sharepoint.com/sites/ops\")", Msapp, "Screen1") { Member = "Src/App.pa.yaml", ControlPath = "Screen1/Button1" },
             ],
             s.CanvasFormulas);
         Assert.Empty(s.CanvasAppsWithoutSource);
+    }
+
+    [Fact]
+    public void Each_formula_carries_its_msapp_member_and_the_path_of_controls_down_to_it()
+    {
+        const string Nested = """
+            Screens:
+              Screen1:
+                Children:
+                  - galOrders:
+                      Control: Gallery@2.15.0
+                      Children:
+                        - lblName:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Name
+                  - galItems:
+                      Control: Gallery@2.15.0
+                      Children:
+                        - lblName:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Name
+            """;
+        using var t = Folder().Write("CanvasApps/x.meta.xml", Meta());
+        SolutionZip.Msapp(MsappPath(t), ("Src/App.pa.yaml", AppYaml), ("Src/Screen1.pa.yaml", Nested));
+
+        var s = Read(t);
+
+        Assert.Equal(
+            [
+                ("Src/App.pa.yaml", "App"), ("Src/App.pa.yaml", "Screen1"), ("Src/App.pa.yaml", "Screen1/Button1"),
+                ("Src/Screen1.pa.yaml", "Screen1/galOrders/lblName"), ("Src/Screen1.pa.yaml", "Screen1/galItems/lblName"),
+            ],
+            s.CanvasFormulas.Select(f => (f.Member, f.ControlPath)));
     }
 
     [Fact]

@@ -46,6 +46,35 @@ public class FlowDefinitionTests
     }
 
     [Fact]
+    public void Dataverse_actions_resolve_their_connector_through_the_connection_reference_and_keep_their_operation()
+    {
+        var refs = """{"cds":{"api":{"name":"shared_commondataserviceforapps"}},"sql":{"api":{"name":"shared_sql"}}}""";
+        static string Host(string host) => "{\"type\":\"OpenApiConnection\",\"inputs\":{\"host\":" + host + ",\"parameters\":{\"entityName\":\"accounts\"}}}";
+        var json = Flow(refs, "{\"actions\":{"
+            + "\"Direct\":" + Host("""{"apiId":"/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps","operationId":"ListRecords"}""")
+            + ",\"Modern\":" + Host("""{"connectionName":"cds","operationId":"CreateRecord"}""")
+            + ",\"EmptyApis\":" + Host("""{"apiId":"/providers/Microsoft.PowerApps/apis/","connectionName":"cds","operationId":"GetItem"}""")
+            + ",\"Classic\":" + Host("""{"connection":{"name":"@parameters('$connections')['cds']['connectionId']"},"operationId":"UpdateRecord"}""")
+            + ",\"Sql\":" + Host("""{"connectionName":"sql","operationId":"GetItems"}""")
+            + "}}");
+
+        var flow = FlowDefinition.Parse(json);
+
+        Assert.Equal(["Direct:ListRecords", "Modern:CreateRecord", "EmptyApis:GetItem", "Classic:UpdateRecord"], flow.DataverseActions.Select(a => $"{a.Name}:{a.OperationId}"));
+    }
+
+    [Fact]
+    public void Each_action_records_the_branch_of_its_container_it_sits_in()
+    {
+        var flow = FlowDefinition.Parse(Flow("{}", """
+            {"actions":{"If":{"type":"If","actions":{"A":{"type":"Compose"}},"else":{"actions":{"B":{"type":"Compose"}}}},
+            "Switch":{"type":"Switch","cases":{"One":{"actions":{"C":{"type":"Compose"}}}},"default":{"actions":{"D":{"type":"Compose"}}}}}}
+            """));
+
+        Assert.Equal(["If:", "A:", "B:else", "Switch:", "D:default", "C:case:One"], flow.Actions.Select(a => $"{a.Name}:{a.Branch}"));
+    }
+
+    [Fact]
     public void Dataverse_actions_are_read_at_any_depth_in_walk_order_with_their_literal_entity_set_expand_and_binds()
     {
         var flow = FlowDefinition.Parse(Flow("{}", "{\"actions\":{"

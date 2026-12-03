@@ -334,7 +334,7 @@ public class YamlReaderTests
 
         var f = Assert.Single(Formulas(t));
 
-        Assert.Equal(new CanvasFormula("Contoso Tracker", "Gallery1", "Items", "='Work Items'", SrcDir + "Screen1.pa.yaml", "Screen1"), f);
+        Assert.Equal(new CanvasFormula("Contoso Tracker", "Gallery1", "Items", "='Work Items'", SrcDir + "Screen1.pa.yaml", "Screen1") { ControlPath = "Screen1/Gallery1" }, f);
     }
 
     [Fact]

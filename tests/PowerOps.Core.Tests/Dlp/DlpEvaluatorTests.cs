@@ -278,6 +278,28 @@ public class DlpEvaluatorTests
     }
 
     [Fact]
+    public void A_request_trigger_of_kind_ApiConnection_is_judged_by_its_connector_when_it_resolves()
+    {
+        var resolved = CustomFlow(
+            name: "Resolved",
+            connectionReferences: new() { ["k"] = new { api = new { name = "shared_office365" } } },
+            triggers: new Dictionary<string, object> { ["When"] = new { type = "Request", kind = "apiconnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/", connectionName = "k" } } } });
+        var unresolved = CustomFlow(
+            id: "22222222-2222-2222-2222-222222222222",
+            name: "Unresolved",
+            triggers: new Dictionary<string, object> { ["When"] = new { type = "Request", kind = "ApiConnection" } });
+
+        var result = Eval(Snapshot(policies: Policy(business: ["shared_office365"])), Loaded(B.Empty() with { Workflows = [resolved, unresolved] }));
+
+        var r = Assert.Single(result.Resources, x => x.Name == "Resolved");
+        Assert.Equal("permitted", r.Result);
+        Assert.Equal(["shared_office365"], r.Connectors);
+        var u = Assert.Single(result.Resources, x => x.Name == "Unresolved");
+        Assert.Equal("incomplete", u.Result);
+        Assert.Contains("flow uses a Request trigger (kind: ApiConnection) whose classic data-policy classification is not evaluated offline", u.Reasons);
+    }
+
+    [Fact]
     public void Action_apiId_outside_connectionReferences_and_logical_name_resolution_are_evaluated()
     {
         var flow = CustomFlow(
@@ -555,7 +577,7 @@ public class DlpEvaluatorTests
         var a = Assert.Single(result.Resources, r => r.Name == "FlowA");
         Assert.Equal("incomplete", a.Result);
         Assert.Empty(a.Connectors);
-        Assert.Contains(a.Reasons, r => r.Contains("no readable connector id: its host names no /apis/ path and no connection reference backs it"));
+        Assert.Contains(a.Reasons, r => r.Contains("no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it"));
         var t = Assert.Single(result.Resources, r => r.Name == "TriggerOnly");
         Assert.Equal("prohibited", t.Result);
         Assert.Equal(["shared_twitter"], t.Connectors);
@@ -608,7 +630,7 @@ public class DlpEvaluatorTests
     [InlineData("shared_teams")]
     [InlineData("shared_sharepointonline")]
     [InlineData("shared_cloudappsecurity")]
-    [InlineData("shared_microsoftcopilotstudio")]
+    [InlineData("shared_powervirtualagents")]
     [InlineData("shared_yammer")]
     public void An_unblockable_connector_is_non_business_under_a_blocked_default_unless_the_policy_blocks_it_by_name(string connector)
     {
@@ -618,10 +640,12 @@ public class DlpEvaluatorTests
         Assert.Equal("prohibited", Eval(Snapshot(policies: Policy(defaultGroup: "blocked", nonBusiness: [connector], blocked: [connector])), Loaded(s)).Result);
     }
 
-    [Fact]
-    public void A_connector_learn_does_not_list_as_unblockable_is_blocked_by_a_blocked_default()
+    [Theory]
+    [InlineData("shared_microsoftdefenderforcloudapps")]
+    [InlineData("shared_microsoftcopilotstudio")]
+    public void A_connector_learn_does_not_list_as_unblockable_is_blocked_by_a_blocked_default(string connector)
     {
-        var s = B.Empty() with { Workflows = [CustomFlow(connectionReferences: new() { ["r"] = new { api = new { name = "shared_microsoftdefenderforcloudapps" } } })] };
+        var s = B.Empty() with { Workflows = [CustomFlow(connectionReferences: new() { ["r"] = new { api = new { name = connector } } })] };
 
         Assert.Equal("prohibited", Eval(Snapshot(policies: Policy(defaultGroup: "blocked")), Loaded(s)).Result);
     }

@@ -186,7 +186,7 @@ public static partial class InventoryReport
                 }
                 else if (unresolved)
                 {
-                    notRead.Add($"flow '{N(w.Name)}' step '{N(step)}' has no readable connector id: its host names no /apis/ path and no connection reference backs it, so that connector is not reported");
+                    notRead.Add($"flow '{N(w.Name)}' step '{N(step)}' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported");
                 }
             }
         }
@@ -266,7 +266,7 @@ public static partial class InventoryReport
                     aiBuilder.Add($"flow '{N(w.Name)}' action '{N(a.Name)}'");
                 }
 
-                var callsDesktop = a.ApiId?.EndsWith("/" + DesktopFlow, StringComparison.OrdinalIgnoreCase) == true;
+                var callsDesktop = string.Equals(HostConnector(a.Type, a.ApiId, a.ConnectionName, f, out _), DesktopFlow, StringComparison.OrdinalIgnoreCase);
                 if (powerAutomate && callsDesktop
                     && (string.Equals(a.OperationId, "RunUIFlow_V2", StringComparison.OrdinalIgnoreCase) || string.Equals(a.OperationId, "ExecuteDesktopUIFlow", StringComparison.OrdinalIgnoreCase)))
                 {
@@ -337,17 +337,21 @@ public static partial class InventoryReport
 
     /// <summary>
     /// The connector an action's or trigger's <c>inputs.host</c> names: the lower-case last segment of an <paramref name="apiId"/> under <c>/apis/</c>.
-    /// Another path, such as the built-in operation group <c>providers/Microsoft.ProcessSimple/operationGroups/aibuilder</c>, and a connector step of
-    /// <paramref name="type"/> with no apiId, name it by <paramref name="connectionName"/>, a key of the flow's connection references (they name the connector):
+    /// Another path, such as the built-in operation group <c>providers/Microsoft.ProcessSimple/operationGroups/aibuilder</c>, an <c>/apis/</c> path with an empty last segment,
+    /// and a connector step of <paramref name="type"/> with no apiId, name it by <paramref name="connectionName"/>, a key of the flow's connection references (they name the connector):
     /// the connector of the matching reference, else null with <paramref name="unresolved"/> true, rather than reading the path's last segment as a custom connector.
     /// Null, and not unresolved, for any other step with no apiId (Recurrence, Compose, Scope ...).
     /// </summary>
-    internal static string? HostConnector(string? type, string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved)
+    internal static string? HostConnector(string? type, string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved) =>
+        ResolveHostConnector(type, apiId, connectionName, flow.ConnectionReferences, out unresolved);
+
+    /// <summary><see cref="HostConnector"/> against the flow's <paramref name="connections"/>, so the flow parser resolves each step before the <see cref="FlowDefinition"/> exists.</summary>
+    internal static string? ResolveHostConnector(string? type, string? apiId, string? connectionName, IReadOnlyList<FlowConnectionReference> connections, out bool unresolved)
     {
         unresolved = false;
-        if (!string.IsNullOrEmpty(apiId) && apiId.Contains("/apis/", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(apiId) && apiId.Contains("/apis/", StringComparison.OrdinalIgnoreCase) && Segment(apiId) is { } direct)
         {
-            return Segment(apiId);
+            return direct;
         }
 
         if (string.IsNullOrEmpty(apiId) && (type is null || !ConnectorStepTypes.Contains(type)))
@@ -357,7 +361,7 @@ public static partial class InventoryReport
 
         var target = Segment(connectionName);
         var api = string.IsNullOrEmpty(connectionName) ? null
-            : flow.ConnectionReferences.Select(r => (r.Key, Api: Segment(r.ApiName)))
+            : connections.Select(r => (r.Key, Api: Segment(r.ApiName)))
                 .FirstOrDefault(r => r.Api is not null && (string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase) || r.Api == target)).Api;
         unresolved = api is null;
         return api;

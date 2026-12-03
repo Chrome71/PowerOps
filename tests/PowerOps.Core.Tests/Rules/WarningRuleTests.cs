@@ -244,6 +244,41 @@ public class WarningRuleTests
     }
 
     [Theory]
+    [InlineData("https://graph.microsoft.com/v1.0/me")]
+    [InlineData("https://LOGIN.microsoftonline.com/common/oauth2/v2.0/token")]
+    [InlineData("https://login.windows.net/common")]
+    [InlineData("https://manage.office.com/api/v1.0")]
+    [InlineData("https://make.powerapps.com/")]
+    [InlineData("https://make.powerautomate.com")]
+    [InlineData("https://flow.microsoft.com/manage/environments/")]
+    [InlineData("https://us.flow.microsoft.com/manage/environments/")]
+    [InlineData("http://powerusers.microsoft.com/t5/forums")]
+    public void PO007_quiet_for_a_tenant_independent_microsoft_endpoint(string value)
+    {
+        var s = B.Empty() with { EnvironmentVariables = [B.Env("demo_a", def: value)] };
+
+        Assert.Empty(Run(new PO007EnvironmentSpecificDefaultValue(), s));
+        Assert.True(PO007EnvironmentSpecificDefaultValue.IsPublicMicrosoftEndpoint(value));
+    }
+
+    [Theory]
+    [InlineData("https://make.powerapps.com/environments/my-env")]
+    [InlineData("https://make.powerautomate.com/environments/Default-x/flows")]
+    [InlineData("https://gcc.powerva.microsoft.us/environments/YOURENV/bots")]
+    [InlineData("https://graph.microsoft.com/v1.0/groups/11111111-2222-3333-4444-555555555555")]
+    [InlineData("https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/oauth2/token")]
+    [InlineData("https://user:pw@graph.microsoft.com/v1.0/me")]
+    [InlineData("https://graph.microsoft.com.contoso.com/v1.0")]
+    [InlineData("https://contoso.sharepoint.com/sites/x")]
+    [InlineData("https://gov.flow.microsoft.us/")]
+    public void PO007_still_fires_for_a_microsoft_url_that_names_a_tenant_or_environment_and_for_other_hosts(string value)
+    {
+        var s = B.Empty() with { EnvironmentVariables = [B.Env("demo_a", def: value)] };
+
+        Assert.EndsWith("looks like a URL.", Assert.Single(Run(new PO007EnvironmentSpecificDefaultValue(), s)).Message);
+    }
+
+    [Theory]
     [InlineData("hello")]
     [InlineData("42")]
     [InlineData(null)]
@@ -2218,17 +2253,18 @@ public class WarningRuleTests
     }
 
     [Fact]
-    public void PO034_fires_once_per_table_with_the_verbs_that_table_has_in_table_order()
+    public void PO034_fires_once_per_role_listing_each_table_with_its_verbs_in_table_order()
     {
-        var s = WithRoles(B.SecurityRole("Front desk", CustomRole, "prvWriteZeta", "prvCreateAlpha", "prvWriteALPHA", "prvCreateBeta"));
+        var s = WithRoles(
+            B.SecurityRole("Front desk", CustomRole, "prvWriteZeta", "prvCreateAlpha", "prvWriteALPHA", "prvCreateBeta"),
+            B.SecurityRole("Back office", B.Guid(0x60a2), "prvWriteGamma"));
 
         Assert.Equal(
             [
-                "Role 'Front desk' has Create and Write on 'Alpha', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
-                "Role 'Front desk' has Create on 'Beta', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
-                "Role 'Front desk' has Write on 'Zeta', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
+                "Role 'Back office' has Write on 'Gamma', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
+                "Role 'Front desk' can create or write 3 tables that no component PowerOps reads in the solution uses (Alpha (Create and Write), Beta (Create), Zeta (Write)), so it may grant more than the solution needs.",
             ],
-            Run(new PO034RoleWritesUnusedTable(), s).Select(f => f.Message));
+            Run(new PO034RoleWritesUnusedTable(), s).Select(f => f.Message).Order(StringComparer.Ordinal));
     }
 
     // A cloud flow with one Microsoft Dataverse connector action on `entitySet` and, when given, a row trigger on `triggerTable`; any other text goes in a Compose.
@@ -2350,6 +2386,35 @@ public class WarningRuleTests
     }
 
     [Fact]
+    public void PO034_reads_a_dataverse_action_named_by_its_connection_reference_as_a_dataverse_action()
+    {
+        var rule = new PO034RoleWritesUnusedTable();
+        var role = B.SecurityRole("Front desk", CustomRole, "prvWritepops_a");
+        Solution With(object entity, object host) => WithRoles(role) with
+        {
+            Workflows =
+            [
+                B.Flow(name: "Sync") with
+                {
+                    ClientData = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        properties = new
+                        {
+                            connectionReferences = new { cds = new { api = new { name = "shared_commondataserviceforapps" } } },
+                            definition = new { actions = new Dictionary<string, object> { ["Update"] = new { type = "OpenApiConnection", inputs = new { host, parameters = new Dictionary<string, object> { ["entityName"] = entity } } } } },
+                        },
+                    }),
+                },
+            ],
+        };
+
+        Assert.Empty(Run(rule, With("pops_as", new { connectionName = "cds", operationId = "UpdateRecord" })));
+        Assert.Empty(Run(rule, With("pops_as", new { apiId = "/providers/Microsoft.PowerApps/apis/", connectionName = "cds", operationId = "UpdateRecord" })));
+        Assert.Empty(Run(rule, With("@parameters('Table')", new { connection = new { name = "@parameters('$connections')['cds']['connectionId']" }, operationId = "UpdateRecord" })));
+        Assert.Contains("flow 'Sync' action 'Update' (a Dataverse action whose entityName is an expression)", Assert.Single(rule.NotChecked(With("@parameters('Table')", new { connectionName = "cds", operationId = "UpdateRecord" }))), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void PO034_skips_the_platform_tables_a_copied_basic_user_role_holds_and_keeps_business_tables()
     {
         var platform = new[]
@@ -2360,8 +2425,8 @@ public class WarningRuleTests
         var s = WithRoles(B.SecurityRole("Front desk", CustomRole, [.. platform.Select(t => "prvWrite" + t), "prvWriteAccount", "prvWriteContact", "prvWriteSharePointData", "prvWriteWorkflow", "prvWritemsdyn_project", "prvWritenew_thing"]));
 
         Assert.Equal(
-            ["Account", "Contact", "msdyn_project", "new_thing", "SharePointData", "Workflow"],
-            Run(new PO034RoleWritesUnusedTable(), s).Select(f => f.Message.Split('\'')[3]));
+            "Role 'Front desk' can create or write 6 tables that no component PowerOps reads in the solution uses (Account (Write), Contact (Write), msdyn_project (Write), new_thing (Write), SharePointData (Write), and 1 more), so it may grant more than the solution needs.",
+            Assert.Single(Run(new PO034RoleWritesUnusedTable(), s)).Message);
     }
 
     [Fact]
@@ -2781,6 +2846,29 @@ public class WarningRuleTests
     }
 
     [Fact]
+    public void PO036_counts_nested_controls_of_one_name_in_two_sub_containers_of_a_screen_as_two_places()
+    {
+        var text = Repeated(80);
+        CanvasFormula At(string path) => B.Formula(text, path.Split('/')[^1], "Text") with { Container = "Screen1", ControlPath = path };
+
+        var f = Assert.Single(Repeats(At("Screen1/galOrders/lblName"), At("Screen1/galItems/lblName"), At("Screen1/lblTitle")));
+
+        Assert.Equal("Canvas app 'Demo' has the same formula in 3 places (Screen1.galItems.lblName.Text, Screen1.galOrders.lblName.Text, lblTitle.Text); a change must be made in each.", f.Message);
+        Assert.Empty(Repeats(At("Screen1/galOrders/lblName"), At("Screen1/galOrders/lblName"), At("Screen1/lblTitle")));
+    }
+
+    [Fact]
+    public void PO036_names_the_msapp_member_when_two_members_hold_the_same_control_path()
+    {
+        var text = Repeated(80);
+        CanvasFormula In(string member, string control) => B.Formula(text, control) with { Container = "Screen1", ControlPath = "Screen1/" + control, Member = member };
+
+        var f = Assert.Single(Repeats(In("Src/Screen1.pa.yaml", "btnOpen"), In("Src/Copy.pa.yaml", "btnOpen"), In("Src/Screen1.pa.yaml", "btnSave")));
+
+        Assert.Equal("Canvas app 'Demo' has the same formula in 3 places (Screen1.btnOpen.OnSelect (Src/Copy.pa.yaml), Screen1.btnOpen.OnSelect (Src/Screen1.pa.yaml), btnSave.OnSelect); a change must be made in each.", f.Message);
+    }
+
+    [Fact]
     public void PO036_counts_a_place_read_twice_once()
     {
         var text = Repeated(80);
@@ -2824,7 +2912,7 @@ public class WarningRuleTests
 
         var f = Assert.Single(Run(new PO037CatchTellsNoOne(), s));
 
-        Assert.Equal("Flow 'Flow' has a failure handler 'Catch' that tells no one, so the run ends as succeeded.", f.Message);
+        Assert.Equal("Flow 'Flow' has a failure handler 'Catch' that tells no one, so the run may end as succeeded.", f.Message);
         Assert.Equal(("PO037", Severity.Warning, "Flow", s.Workflows[0].File), (f.RuleId, f.Severity, f.Component, f.File));
     }
 
@@ -2866,7 +2954,7 @@ public class WarningRuleTests
         var silent = "\"Catch_Silent\":" + """{"type":"Scope","runAfter":{"Other":["Failed"]},"actions":{"Set":{"type":"SetVariable"}}}""";
         var other = "\"Other\":" + """{"type":"Scope","actions":{}}""";
 
-        Assert.Equal("Flow 'Flow' has a failure handler 'Catch_Silent' that tells no one, so the run ends as succeeded.", Assert.Single(Po037("{" + Try + "," + other + "," + alerting + "," + silent + "}")).Message);
+        Assert.Equal("Flow 'Flow' has a failure handler 'Catch_Silent' that tells no one, so the run may end as succeeded.", Assert.Single(Po037("{" + Try + "," + other + "," + alerting + "," + silent + "}")).Message);
     }
 
     [Fact]
@@ -2876,7 +2964,7 @@ public class WarningRuleTests
         var final = "\"Finally\":" + """{"type":"Scope","runAfter":{"Catch":["Succeeded","Failed","Skipped","TimedOut"]},"actions":{}}""";
 
         Assert.Empty(Po037("{" + Try + "," + catchWithMail + "," + final + "}"));
-        Assert.Equal("Flow 'Flow' has a failure handler 'Catch' that tells no one, so the run ends as succeeded.", Assert.Single(Po037("{" + Try + "," + Catch() + "," + final + "}")).Message);
+        Assert.Equal("Flow 'Flow' has a failure handler 'Catch' that tells no one, so the run may end as succeeded.", Assert.Single(Po037("{" + Try + "," + Catch() + "," + final + "}")).Message);
     }
 
     [Fact]
@@ -2886,6 +2974,24 @@ public class WarningRuleTests
         var later = "\"Later\":" + """{"type":"Scope","actions":{"Catch":{"type":"Compose"},"Mail":""" + Mail("""{"Catch":["Succeeded"]}""") + "}}";
 
         Assert.Single(Po037("{" + Try + "," + Catch() + "," + later + "}"));
+    }
+
+    [Fact]
+    public void PO037_follows_run_after_only_within_a_branch_so_a_then_arm_mail_does_not_answer_an_else_arm_catch()
+    {
+        // Then: Try_A, then a mail after a Catch_A that sends. Else: the same names, but Catch_A only sets a variable and Notify there is a Compose.
+        var then = """{"Try_A":{"type":"Compose"},"Catch_A":{"type":"Scope","runAfter":{"Try_A":["Failed"]},"actions":{"Mail":""" + Mail() + """}},"Notify":""" + Mail("""{"Catch_A":["Succeeded"]}""") + "}";
+        var orElse = """{"Try_A":{"type":"Compose"},"Catch_A":{"type":"Scope","runAfter":{"Try_A":["Failed"]},"actions":{"Set":{"type":"SetVariable"}}},"Notify":{"type":"Compose","runAfter":{"Catch_A":["Succeeded"]}}}""";
+        var branchy = "{\"If\":{\"type\":\"If\",\"actions\":" + then + ",\"else\":{\"actions\":" + orElse + "}}}";
+
+        var f = Assert.Single(Po037(branchy));
+        Assert.Equal("Flow 'Flow' has a failure handler 'Catch_A' that tells no one, so the run may end as succeeded.", f.Message);
+
+        // The then arm alone, with its own sending catch, is quiet; a silent then-arm catch whose mail sits only in else still fires.
+        Assert.Empty(Po037("{\"If\":{\"type\":\"If\",\"actions\":" + then + "}}"));
+        var silentThen = then.Replace("\"Mail\":" + Mail(), "\"Set\":{\"type\":\"SetVariable\"}", StringComparison.Ordinal).Replace("\"Notify\":" + Mail("""{"Catch_A":["Succeeded"]}"""), "\"Notify\":{\"type\":\"Compose\",\"runAfter\":{\"Catch_A\":[\"Succeeded\"]}}", StringComparison.Ordinal);
+        var mailInElse = "{\"Catch_A\":{\"type\":\"Compose\"},\"Mail\":" + Mail("""{"Catch_A":["Succeeded"]}""") + "}";
+        Assert.Single(Po037("{\"If\":{\"type\":\"If\",\"actions\":" + silentThen + ",\"else\":{\"actions\":" + mailInElse + "}}}"));
     }
 
     [Fact]
@@ -2941,7 +3047,7 @@ public class WarningRuleTests
         var nested = """{"Outer":{"type":"Scope","actions":{"Inner":{"type":"Scope","actions":{"Get":{"type":"Http","inputs":{"method":"GET"}},"Flag":{"type":"SetVariable","runAfter":{"Get":["Failed"]}},"Log":{"type":"Compose","runAfter":{"Flag":["Succeeded"]}}}}}},""";
 
         Assert.Empty(Po037(nested + "\"Stop\":" + """{"type":"Terminate","runAfter":{"Outer":["Succeeded"]},"inputs":{"runStatus":"Failed"}}}"""));
-        Assert.Equal("Flow 'Flow' has a failure handler 'Flag' that tells no one, so the run ends as succeeded.", Assert.Single(Po037(nested + "\"Done\":" + """{"type":"Compose","runAfter":{"Outer":["Succeeded"]}}}""")).Message);
+        Assert.Equal("Flow 'Flow' has a failure handler 'Flag' that tells no one, so the run may end as succeeded.", Assert.Single(Po037(nested + "\"Done\":" + """{"type":"Compose","runAfter":{"Outer":["Succeeded"]}}}""")).Message);
     }
 
     [Fact]

@@ -41,13 +41,14 @@ public static class DlpEvaluator
     private const string DataverseConnector = "shared_commondataserviceforapps";
 
     /// <summary>
-    /// Connectors that a data policy can't block (Learn, <c>power-platform/admin/dlp-connector-classification</c>, verified: 2026-12-02): under <c>defaultGroup: "blocked"</c> an unlisted one is Non-Business.
+    /// The 25 connectors that a data policy can't block, by the ids their Learn connector pages name (Learn, <c>power-platform/admin/dlp-connector-classification</c>, verified: 2026-12-02;
+    /// Microsoft Copilot Studio links to <c>connectors/powervirtualagents</c>): under <c>defaultGroup: "blocked"</c> an unlisted one is Non-Business.
     /// An explicit <c>blocked</c> entry of the policy is still checked before this set.
     /// </summary>
     private static readonly HashSet<string> Unblockable = new(StringComparer.Ordinal)
     {
         "shared_approvals", "shared_cloudappsecurity", "shared_commondataservice", "shared_commondataserviceforapps", "shared_excelonlinebusiness", "shared_flowpush",
-        "shared_kaizala", "shared_microsoftcopilotstudio", "shared_microsoftformspro", "shared_office365", "shared_office365groups", "shared_office365groupsmail",
+        "shared_kaizala", "shared_microsoftformspro", "shared_office365", "shared_office365groups", "shared_office365groupsmail",
         "shared_office365users", "shared_onedriveforbusiness", "shared_onenote", "shared_planner", "shared_powerappsnotification", "shared_powerappsnotificationv2",
         "shared_powerbi", "shared_powervirtualagents", "shared_sharepointonline", "shared_shifts", "shared_skypeforbiz", "shared_teams", "shared_todo", "shared_yammer",
     };
@@ -215,7 +216,7 @@ public static class DlpEvaluator
                 }
                 else if (unresolved)
                 {
-                    unreadable.Add("flow action or trigger has no readable connector id: its host names no /apis/ path and no connection reference backs it");
+                    unreadable.Add("flow action or trigger has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it");
                 }
             }
 
@@ -223,6 +224,9 @@ public static class DlpEvaluator
                 || f.Triggers.Any(t => string.Equals(t.Type, "Http", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(t.Type, "HttpWebhook", StringComparison.OrdinalIgnoreCase));
             var requests = f.Triggers.Where(t => string.Equals(t.Type, "Request", StringComparison.OrdinalIgnoreCase)).ToList();
+            // A Request trigger of kind ApiConnection whose connector resolves is judged by that connector, already in rawSet; an unresolved one stays a gap.
+            requests.RemoveAll(t => string.Equals(t.Kind, "ApiConnection", StringComparison.OrdinalIgnoreCase)
+                && InventoryReport.HostConnector(t.Type, t.ApiId, t.ConnectionName, f, out _) is not null);
             IReadOnlyList<string>? requestKinds = requests.Count == 0 ? null
                 : [.. requests.Where(t => !string.IsNullOrEmpty(t.Kind)).Select(t => DisplayRedact(t.Kind)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 

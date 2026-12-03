@@ -18,15 +18,27 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
 
     public Severity Severity => Severity.Warning;
 
-    public string Title => "Security role can create or write a table that no component in the solution uses";
+    public string Title => "Security role can create or write a table that no component PowerOps reads in the solution uses";
 
     public string Fix => "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.";
 
     public IEnumerable<Finding> Evaluate(Solution solution)
     {
         var reason = Unreadable(solution);
-        return reason is not null ? [] : Left(solution).SelectMany(x => x.Tables.Select(t =>
-            new Finding(Id, Severity, $"Role '{x.Role.Name}' has {t.Verbs} on '{t.Table}', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.", x.Role.File, x.Role.Name)));
+        return reason is not null ? [] : Left(solution).Select(x => new Finding(Id, Severity, Message(x.Role, x.Tables), x.Role.File, x.Role.Name));
+    }
+
+    // One finding per role: a role with many unused tables gave one finding per table, which buried the rest of the report.
+    private static string Message(Role role, List<(string Table, string Verbs)> tables)
+    {
+        if (tables.Count == 1)
+        {
+            var t = tables[0];
+            return $"Role '{role.Name}' has {t.Verbs} on '{t.Table}', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.";
+        }
+
+        var list = string.Join(", ", tables.Take(5).Select(t => $"{t.Table} ({t.Verbs})")) + (tables.Count > 5 ? $", and {tables.Count - 5} more" : "");
+        return $"Role '{role.Name}' can create or write {tables.Count} tables that no component PowerOps reads in the solution uses ({list}), so it may grant more than the solution needs.";
     }
 
     // Plugin code, classic workflows and agent parts it can't place can write any table, so a finding there could be wrong. A business rule counts for its primary table and a Dataverse tool for the table it names (M74).
@@ -54,13 +66,11 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
     {
         foreach (var (w, flow) in RuleHelpers.CloudFlows(s))
         {
-            // DataverseActions holds the Dataverse connector's actions in the same walk order as Actions.
-            var connector = flow.Actions.Where(a => a.ApiId?.EndsWith("/shared_commondataserviceforapps", StringComparison.OrdinalIgnoreCase) == true);
-            foreach (var (action, dataverse) in connector.Zip(flow.DataverseActions))
+            foreach (var dataverse in flow.DataverseActions)
             {
-                if (dataverse.EntitySet is null && action.OperationId is { } op && TableOperations.Contains(op))
+                if (dataverse.EntitySet is null && dataverse.OperationId is { } op && TableOperations.Contains(op))
                 {
-                    return $"flow '{Cut(w.Name)}' action '{Cut(action.Name)}' (a Dataverse action whose entityName is an expression)";
+                    return $"flow '{Cut(w.Name)}' action '{Cut(dataverse.Name)}' (a Dataverse action whose entityName is an expression)";
                 }
             }
         }

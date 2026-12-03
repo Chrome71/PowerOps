@@ -136,7 +136,14 @@ public sealed record EnvironmentVariable(
     string? ValuesFile = null);
 
 /// <summary>One Power Fx formula (a property value starting with `=`) of a canvas app; `Control` is the app, screen, component or control that holds it, and `Container` the App, screen or component definition it sits in (null when not known).</summary>
-public sealed record CanvasFormula(string App, string Control, string Property, string Formula, string File, string? Container = null);
+public sealed record CanvasFormula(string App, string Control, string Property, string Formula, string File, string? Container = null)
+{
+    /// <summary>The `Src/*.pa.yaml` entry of an `.msapp` the formula was read from; null for a formula read from a file of its own.</summary>
+    internal string? Member { get; init; }
+
+    /// <summary>The `/`-separated names from <see cref="Container"/> down to <see cref="Control"/> (a `/` or `%` in a name escaped as `%2F` or `%25`); null when not known.</summary>
+    internal string? ControlPath { get; init; }
+}
 
 /// <summary>
 /// `PrimaryEntity` is the `PrimaryEntity` text, null when missing, empty or `none` (cloud flows export `none`); a business rule (category 2) acts on that table (M74).

@@ -22,6 +22,16 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     [GeneratedRegex(@"^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$", RegexOptions.IgnoreCase)]
     private static partial Regex Guid();
 
+    [GeneratedRegex(@"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex GuidAnywhere();
+
+    // Microsoft hosts that are the same in every tenant and environment; a sovereign-cloud or tenant host stays flagged.
+    private static readonly HashSet<string> PublicMicrosoftHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "graph.microsoft.com", "login.microsoftonline.com", "login.windows.net", "manage.office.com", "make.powerapps.com", "make.powerautomate.com",
+        "flow.microsoft.com", "us.flow.microsoft.com", "powerusers.microsoft.com",
+    };
+
     // NonBacktracking: the backtracking engine took quadratic time on a long value of dots (R-3).
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.NonBacktracking)]
     private static partial Regex Email();
@@ -31,10 +41,26 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     {
         value = value?.Trim();
         return string.IsNullOrEmpty(value) ? null
-            : Url().IsMatch(value) ? "a URL"
+            : Url().IsMatch(value) ? (IsPublicMicrosoftEndpoint(value) ? null : "a URL")
             : Guid().IsMatch(value) ? "a GUID"
             : Email().IsMatch(value) ? "an email address"
             : null;
+    }
+
+    /// <summary>
+    /// True for an http(s) URL with no user info on a <see cref="PublicMicrosoftHosts"/> host that names no GUID and no environment (a non-empty segment after <c>/environments/</c>),
+    /// so it is valid in every environment.
+    /// </summary>
+    internal static bool IsPublicMicrosoftEndpoint(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)
+            || u.UserInfo.Length > 0 || !PublicMicrosoftHosts.Contains(u.Host) || GuidAnywhere().IsMatch(u.AbsoluteUri))
+        {
+            return false;
+        }
+
+        var at = u.AbsolutePath.IndexOf("/environments/", StringComparison.OrdinalIgnoreCase);
+        return at < 0 || u.AbsolutePath.Length == at + "/environments/".Length;
     }
 
     public IEnumerable<Finding> Evaluate(Solution solution)

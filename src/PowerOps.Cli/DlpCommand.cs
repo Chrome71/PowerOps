@@ -35,10 +35,16 @@ public static class DlpCommand
         };
         format.AcceptOnlyFromAmong("text", "json");
         var outFile = new Option<string?>("--out") { Description = "Write the report to this file instead of stdout." };
+        var failOn = new Option<string>("--fail-on")
+        {
+            Description = "Fail (exit 1) at or above this verdict: prohibited, or incomplete (default).",
+            DefaultValueFactory = _ => "incomplete",
+        };
+        failOn.AcceptOnlyFromAmong("prohibited", "incomplete");
 
         var command = new Command("dlp", "Evaluate dated DLP policies offline against solution connectors and coverage limits (read-only).")
         {
-            paths, policies, environment, format, outFile,
+            paths, policies, environment, format, outFile, failOn,
         };
         command.SetAction(parse => Execute(
             parse.GetValue(paths)!,
@@ -46,12 +52,13 @@ public static class DlpCommand
             parse.GetValue(environment),
             parse.GetValue(format)!,
             parse.GetValue(outFile),
+            parse.GetValue(failOn)!,
             output,
             new Redaction.Writer(error)));
         return command;
     }
 
-    private static int Execute(string[] paths, string? policiesPath, string? envOption, string format, string? outFile, TextWriter output, TextWriter error)
+    private static int Execute(string[] paths, string? policiesPath, string? envOption, string format, string? outFile, string failOn, TextWriter output, TextWriter error)
     {
         if (string.IsNullOrWhiteSpace(policiesPath))
         {
@@ -164,6 +171,7 @@ public static class DlpCommand
             }
         }
 
-        return evaluation.Result == "permitted" ? 0 : 1;
+        // The report keeps the verdict; --fail-on only decides whether incomplete fails the run.
+        return evaluation.Result == "prohibited" || (evaluation.Result == "incomplete" && failOn == "incomplete") ? 1 : 0;
     }
 }

@@ -173,6 +173,20 @@ public class DlpCommandTests : IDisposable
     }
 
     [Fact]
+    public void Fail_on_prohibited_lets_incomplete_exit_0_but_keeps_prohibited_at_1_and_the_verdict_in_the_report()
+    {
+        var (incompleteCode, incomplete, _) = Run("dlp", FlowLimits, "--policies", AcpPresentSnapshot, "--format", "json", "--fail-on", "prohibited");
+        var (prohibitedCode, _, _) = Run("dlp", V2, "--policies", SplitGroupsSnapshot, "--fail-on", "prohibited");
+        var (badCode, _, badErr) = Run("dlp", V1, "--policies", PermittedSnapshot, "--fail-on", "permitted");
+
+        Assert.Equal(0, incompleteCode);
+        Assert.Equal("incomplete", JsonNode.Parse(incomplete)!["result"]!.GetValue<string>());
+        Assert.Equal(1, prohibitedCode);
+        Assert.Equal(2, badCode);
+        Assert.NotEqual("", badErr);
+    }
+
+    [Fact]
     public void Incomplete_text_prints_solutions_resource_reasons_notes_and_summary()
     {
         var (code, output, err) = Run("dlp", FlowLimits, "--policies", AcpPresentSnapshot, "--format", "text");

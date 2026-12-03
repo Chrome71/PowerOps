@@ -27,21 +27,31 @@ public sealed class PO036CanvasRepeatedFormula : IRule
             // The formula's text stays out of the message: it can hold tenant values.
             .Select(places => new Finding(Id, Severity, $"Canvas app '{places[0].Formula.App}' has the same formula in {places.Count} places ({string.Join(", ", places.Take(3).Select(p => p.Name))}{(places.Count > 3 ? $", and {places.Count - 3} more" : "")}); a change must be made in each.", places[0].Formula.File, places[0].Name));
 
-    /// <summary>Each distinct location once, named `Control.Property`, or `Container.Control.Property` when that name is held in more than one container, in ordinal name order.</summary>
+    /// <summary>
+    /// Each distinct location once, in ordinal name order, named `Control.Property`, or `Container.Control.Property` when that name is held in more than one container.
+    /// Names that still clash take the control's path (`Screen1.Gallery1.Label1.Property`), then the `.msapp` member it was read from, so no location is dropped.
+    /// </summary>
     private static List<(CanvasFormula Formula, string Name)> Places(IEnumerable<CanvasFormula> formulas)
     {
-        var distinct = formulas.DistinctBy(f => (f.File, f.Container, f.Control, f.Property)).ToList();
+        var distinct = formulas.DistinctBy(f => (f.File, f.Member, f.ControlPath ?? f.Container, f.Control, f.Property)).ToList();
         var shared = distinct.GroupBy(Place, StringComparer.Ordinal)
             .Where(g => g.Select(f => f.Container).Distinct(StringComparer.Ordinal).Count() > 1)
             .Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
-        return [.. distinct
-            .Select(f => (f, Name: shared.Contains(Place(f)) && f.Container is not null ? $"{f.Container}.{Place(f)}" : Place(f)))
-            .DistinctBy(p => p.Name, StringComparer.Ordinal)
-            .OrderBy(p => p.Name, StringComparer.Ordinal)];
+        var named = distinct.Select(f => (Formula: f, Name: shared.Contains(Place(f)) && f.Container is not null ? $"{f.Container}.{Place(f)}" : Place(f))).ToList();
+        foreach (var longer in new Func<CanvasFormula, string>[] { Path, f => f.Member is null ? Path(f) : $"{Path(f)} ({f.Member})" })
+        {
+            var clash = named.GroupBy(p => p.Name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+            named = [.. named.Select(p => clash.Contains(p.Name) ? (p.Formula, longer(p.Formula)) : p)];
+        }
+
+        return [.. named.OrderBy(p => p.Name, StringComparer.Ordinal)];
     }
 
     private static string Place(CanvasFormula f) => $"{f.Control}.{f.Property}";
+
+    private static string Path(CanvasFormula f) =>
+        $"{f.ControlPath?.Replace('/', '.') ?? (f.Container is null ? f.Control : $"{f.Container}.{f.Control}")}.{f.Property}";
 
     /// <summary>The formula without its leading `=`, each run of whitespace outside a string or quoted name as one space, trimmed; case and the text inside quotes are kept.</summary>
     internal static string Normalise(string formula)

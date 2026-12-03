@@ -2,6 +2,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
+using PowerOps.Core.Output;
+
 namespace PowerOps.Core.Flows;
 
 /// <summary>A connection reference entry of a cloud flow. <paramref name="LogicalName"/> is null for embedded/direct connections.</summary>
@@ -48,6 +50,9 @@ public sealed record NestedLoop(string Outer, string Inner)
 /// </summary>
 public sealed record DataverseAction(string Name, string? EntitySet, string? Expand, IReadOnlyList<string> Binds)
 {
+    /// <summary><c>inputs.host.operationId</c> when it is a string, else null.</summary>
+    public string? OperationId { get; init; }
+
     /// <summary>The 1-based line of the action's name in the flow's JSON.</summary>
     public int? Line { get; init; }
 }
@@ -86,6 +91,9 @@ public sealed record FlowAction(string Name, string? Type, string? ApiId, string
 
     /// <summary>The 1-based line of the action's name in the flow's JSON.</summary>
     public int? Line { get; init; }
+
+    /// <summary>The branch of its container the action sits in: null for <c>actions</c>, <c>else</c>, <c>default</c>, or <c>case:</c> and the case's name; <c>runAfter</c> names a sibling in the same branch.</summary>
+    internal string? Branch { get; init; }
 }
 
 /// <summary>The string <c>defaultValue</c> of a flow parameter bound to the environment variable <paramref name="SchemaName"/>, as written in the flow.</summary>
@@ -106,7 +114,7 @@ public sealed partial record FlowDefinition(
     int Depth,
     IReadOnlyList<NestedLoop> NestedLoops)
 {
-    /// <summary>Every action of the Microsoft Dataverse connector (<c>inputs.host.apiId</c> ending in <c>/shared_commondataserviceforapps</c>, ignoring case), at any depth, in walk order.</summary>
+    /// <summary>Every action of the Microsoft Dataverse connector (its host resolves to <c>shared_commondataserviceforapps</c> by <c>apiId</c>, <c>connectionName</c> or a classic <c>connection.name</c>, as inventory reads it), at any depth, in walk order.</summary>
     public IReadOnlyList<DataverseAction> DataverseActions { get; init; } = [];
 
     /// <summary>Every action under <c>definition.actions</c>, at any depth, in walk order: an action, then its own <c>actions</c>, its <c>else</c>, its <c>default</c> and each of its <c>cases</c>.</summary>
@@ -115,6 +123,7 @@ public sealed partial record FlowDefinition(
     /// <summary>The string default of each parameter under <c>definition.parameters</c> bound to an environment variable, in key order.</summary>
     public IReadOnlyList<EnvironmentVariableDefault> EnvironmentVariableDefaults { get; init; } = [];
 
+    private const string DataverseConnector = "shared_commondataserviceforapps";
     private const string EndpointLiteral = "literal";
     private const string EndpointVariable = "variable";
     private const string EndpointExpression = "expression";
@@ -248,7 +257,7 @@ public sealed partial record FlowDefinition(
                     }
                 }
 
-                WalkActions(definition, DefinitionKey, lines, 0, null, ref actionCount, ref maxDepth, nestedLoops, dataverse, all);
+                WalkActions(definition, DefinitionKey, null, lines, 0, null, connections, ref actionCount, ref maxDepth, nestedLoops, dataverse, all);
                 Walk(definition, 0, false, false, children, literals);
             }
 
@@ -262,7 +271,7 @@ public sealed partial record FlowDefinition(
     }
 
     /// <summary>Counts and records the actions under <paramref name="holder"/>'s <c>actions</c> object, at <paramref name="depth"/>, and everything nested in them. A holder or <c>actions</c> value that is not an object is skipped.</summary>
-    private static void WalkActions(JsonElement? holder, ulong holderKey, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<FlowAction> all)
+    private static void WalkActions(JsonElement? holder, ulong holderKey, string? branch, Dictionary<ulong, int> lines, int depth, string? enclosingLoop, IReadOnlyList<FlowConnectionReference> connections, ref int count, ref int maxDepth, List<NestedLoop> nested, List<DataverseAction> dataverse, List<FlowAction> all)
     {
         if (Get(holder, "actions") is not { ValueKind: JsonValueKind.Object } actions)
         {
@@ -307,9 +316,11 @@ public sealed partial record FlowDefinition(
                 Host = endpointHost,
                 ConnectionName = ConnectionName(host),
                 Line = lines.TryGetValue(path, out var line) ? line : null,
+                Branch = branch,
             });
 
-            if (all[index].ApiId is { } api && api.EndsWith("/shared_commondataserviceforapps", StringComparison.OrdinalIgnoreCase))
+            var added = all[index];
+            if (InventoryReport.ResolveHostConnector(added.Type, added.ApiId, added.ConnectionName, connections, out _) == DataverseConnector)
             {
                 var parameters = Get(inputs, "parameters");
                 dataverse.Add(new DataverseAction(
@@ -319,19 +330,19 @@ public sealed partial record FlowDefinition(
                     parameters is { ValueKind: JsonValueKind.Object } p
                         ? [.. p.EnumerateObject().Select(x => BindKey().Match(x.Name)).Where(m => m.Success).Select(m => m.Groups[1].Value)]
                         : [])
-                { Line = all[index].Line });
+                { Line = added.Line, OperationId = added.OperationId });
             }
 
             // Whatever the action's type, these hold the next level: its own actions, a Condition's else, a Switch's default and cases.
             var loop = isLoop ? a.Name : enclosingLoop;
-            WalkActions(a.Value, path, lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
-            WalkActions(Get(a.Value, "else"), Key(path, "else"), lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
-            WalkActions(Get(a.Value, "default"), Key(path, "default"), lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
+            WalkActions(a.Value, path, null, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
+            WalkActions(Get(a.Value, "else"), Key(path, "else"), "else", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
+            WalkActions(Get(a.Value, "default"), Key(path, "default"), "default", lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
             if (Get(a.Value, "cases") is { ValueKind: JsonValueKind.Object } cases)
             {
                 foreach (var c in cases.EnumerateObject())
                 {
-                    WalkActions(c.Value, Key(path, "cases", c.Name), lines, depth + 1, loop, ref count, ref maxDepth, nested, dataverse, all);
+                    WalkActions(c.Value, Key(path, "cases", c.Name), "case:" + c.Name, lines, depth + 1, loop, connections, ref count, ref maxDepth, nested, dataverse, all);
                 }
             }
 

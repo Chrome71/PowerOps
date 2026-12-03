@@ -328,6 +328,23 @@ public class InventoryReportTests
     }
 
     [Fact]
+    public void A_desktop_flow_call_named_only_by_its_connection_reference_fires_desktop_flow_call()
+    {
+        var s = B.Empty() with
+        {
+            Workflows =
+            [
+                Flow(
+                    "Desk",
+                    new() { ["Run"] = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "shared_uiflow" } } } },
+                    refs: [("shared_uiflow", "demo_ui", "shared_uiflow")]),
+            ],
+        };
+
+        Assert.Equal(["flow 'Desk' action 'Run'"], Assert.Single(One(s).LicenceDrivers, d => d.Id == "desktop-flow-call").Where);
+    }
+
+    [Fact]
     public void A_desktop_flow_call_fires_desktop_flow_call_and_shared_uiflow_is_classified()
     {
         static object Ui(string op) => new { type = "OpenApiConnection", inputs = new { host = new { apiId = Apis + "shared_uiflow", operationId = op, connectionName = "x" } } };
@@ -869,7 +886,7 @@ public class InventoryReportTests
         Assert.Equal(["shared_commondataserviceforapps"], r.Connectors.Select(c => c.Id));
         Assert.Empty(r.CustomConnectors);
         Assert.DoesNotContain("custom-connector", Ids(r));
-        Assert.Equal(["flow 'Unbacked' step 'Predict' has no readable connector id: its host names no /apis/ path and no connection reference backs it, so that connector is not reported"], r.NotRead);
+        Assert.Equal(["flow 'Unbacked' step 'Predict' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported"], r.NotRead);
     }
 
     [Fact]
@@ -898,8 +915,8 @@ public class InventoryReportTests
         Assert.Equal(["shared_office365", "shared_teams"], r.Connectors.Select(c => c.Id));
         Assert.Equal(
             [
-                "flow 'Lost' step 'Post' has no readable connector id: its host names no /apis/ path and no connection reference backs it, so that connector is not reported",
-                "flow 'Lost' step 'Send' has no readable connector id: its host names no /apis/ path and no connection reference backs it, so that connector is not reported",
+                "flow 'Lost' step 'Post' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported",
+                "flow 'Lost' step 'Send' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported",
             ],
             r.NotRead.Order(StringComparer.Ordinal));
     }
@@ -927,7 +944,7 @@ public class InventoryReportTests
         });
 
         Assert.Equal(["shared_office365", "shared_sharepointonline", "shared_sql", "shared_teams"], r.Connectors.Select(c => c.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["flow 'Expression' step 'Send' has no readable connector id: its host names no /apis/ path and no connection reference backs it, so that connector is not reported"], r.NotRead);
+        Assert.Equal(["flow 'Expression' step 'Send' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported"], r.NotRead);
     }
 
     [Theory]
@@ -942,6 +959,9 @@ public class InventoryReportTests
     [InlineData("OpenApiConnectionWebhook", null, null, null, true)]
     [InlineData("OpenApiConnection", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "k", "shared_sql", false)]
     [InlineData("Compose", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "nope", null, true)]
+    [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/", "k", "shared_sql", false)]
+    [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/", null, null, true)]
+    [InlineData("Compose", "/providers/Microsoft.PowerApps/apis/", "nope", null, true)]
     public void HostConnector_reads_apis_paths_and_backs_connector_steps_by_their_reference(string? type, string? apiId, string? connectionName, string? expected, bool unresolved)
     {
         var flow = FlowDefinition.Parse("""{"properties":{"connectionReferences":{"k":{"api":{"name":"shared_sql"}}},"definition":{}}}""");

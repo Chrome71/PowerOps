@@ -9,8 +9,11 @@ namespace PowerOps.Core.Readers;
 /// <summary>The formulas of a canvas app's `Src/*.pa.yaml` files, from a `Src` folder (YAML layout) or from inside an `.msapp` (XML layouts).</summary>
 internal static class CanvasSource
 {
-    /// <summary>The formulas of one `.pa.yaml` file converted by <see cref="YamlXml"/>: the property values starting with `=` of the app, each screen, each component and their nested controls.</summary>
-    public static IEnumerable<CanvasFormula> Formulas(XElement top, string app, string file)
+    /// <summary>
+    /// The formulas of one `.pa.yaml` file converted by <see cref="YamlXml"/>: the property values starting with `=` of the app, each screen, each component and their nested controls,
+    /// each with the path of controls down to it and the <paramref name="member"/> of an `.msapp` it came from.
+    /// </summary>
+    public static IEnumerable<CanvasFormula> Formulas(XElement top, string app, string file, string? member = null)
     {
         var holders = new[] { top.Element("App") }
             .Concat(top.Element("Screens")?.Elements() ?? [])
@@ -18,22 +21,29 @@ internal static class CanvasSource
         foreach (var root in holders.OfType<XElement>())
         {
             var container = XmlConvert.DecodeName(root.Name.LocalName);
-            foreach (var holder in Controls(root))
+            foreach (var (holder, path) in Controls(root, PathName(root)))
             {
                 foreach (var property in holder.Element("Properties")?.Elements() ?? [])
                 {
                     if (!property.HasElements && property.Value.StartsWith('='))
                     {
-                        yield return new CanvasFormula(app, XmlConvert.DecodeName(holder.Name.LocalName), XmlConvert.DecodeName(property.Name.LocalName), property.Value.TrimEnd(), file, container);
+                        yield return new CanvasFormula(app, XmlConvert.DecodeName(holder.Name.LocalName), XmlConvert.DecodeName(property.Name.LocalName), property.Value.TrimEnd(), file, container)
+                        {
+                            Member = member,
+                            ControlPath = path,
+                        };
                     }
                 }
             }
         }
     }
 
-    /// <summary>The element itself, then its nested controls (each `Children` item holds one control element), in document order.</summary>
-    private static IEnumerable<XElement> Controls(XElement control) =>
-        control.Elements("Children").SelectMany(c => c.Elements()).SelectMany(Controls).Prepend(control);
+    /// <summary>The element itself, then its nested controls (each `Children` item holds one control element), in document order, each with its path from the root.</summary>
+    private static IEnumerable<(XElement Control, string Path)> Controls(XElement control, string path) =>
+        control.Elements("Children").SelectMany(c => c.Elements()).SelectMany(c => Controls(c, path + "/" + PathName(c))).Prepend((control, path));
+
+    // The decoded name, escaped so that a `/` in it can't make two paths read the same.
+    private static string PathName(XElement e) => XmlConvert.DecodeName(e.Name.LocalName).Replace("%", "%25", StringComparison.Ordinal).Replace("/", "%2F", StringComparison.Ordinal);
 
     /// <summary>
     /// The formulas of the `Src/*.pa.yaml` entries of an `.msapp` held in memory, or null when it has none or is not a zip (no `PK` signature: an empty file, a Git LFS pointer). Only those entries are opened, in memory, in ordinal name order;
@@ -66,7 +76,7 @@ internal static class CanvasSource
             {
                 var doc = ReadEntry(entry, $"{path}: {name}", budget);
                 source?.Invoke(name, doc);
-                formulas.AddRange(Formulas(doc, app, path));
+                formulas.AddRange(Formulas(doc, app, path, name));
             }
 
             return formulas;
