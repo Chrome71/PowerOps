@@ -126,9 +126,25 @@ public class WarningRuleTests
     [Fact]
     public void PO006_quiet_for_other_urls()
     {
-        var s = B.Empty() with { Workflows = [B.Flow(literals: ["https://example.com/a", "https://contoso.sharepoint.com/"])] };
+        var s = B.Empty() with { Workflows = [B.Flow(literals: ["https://example.com/a", "https://contoso.sharepoint.com/", "https://learn.microsoft.com/power-apps/", "https://globaldisco.crm.microsoftdynamics.us/api/discovery"])] };
 
         Assert.Empty(Run(new PO006HardCodedEnvironmentUrl(), s));
+    }
+
+    [Theory]
+    [InlineData("https://contoso.api.crm.dynamics.com/api/data/v9.2", "https://contoso.api.crm.dynamics.com")]
+    [InlineData("https://contoso.api.crm4.dynamics.com/api/data/v9.2", "https://contoso.api.crm4.dynamics.com")]
+    [InlineData("https://contoso.crm9.dynamics.com/main.aspx", "https://contoso.crm9.dynamics.com")]
+    [InlineData("https://contoso.crm.microsoftdynamics.us/main.aspx", "https://contoso.crm.microsoftdynamics.us")]
+    [InlineData("https://contoso.api.crm.microsoftdynamics.us/api/data", "https://contoso.api.crm.microsoftdynamics.us")]
+    [InlineData("https://contoso.crm.appsplatform.us/", "https://contoso.crm.appsplatform.us")]
+    [InlineData("https://contoso.crm.dynamics.cn/", "https://contoso.crm.dynamics.cn")]
+    [InlineData("https://contoso.sharepoint.us/sites/hr/list", "https://contoso.sharepoint.us/sites/hr")]
+    [InlineData("https://contoso.sharepoint.cn/teams/ops", "https://contoso.sharepoint.cn/teams/ops")]
+    public void PO006_and_PO014_find_api_and_sovereign_hosts(string literal, string url)
+    {
+        Assert.Equal(url, Assert.Single(Run(new PO006HardCodedEnvironmentUrl(), B.Empty() with { Workflows = [B.Flow(literals: [literal])] })).Component);
+        Assert.Equal(url, Assert.Single(Run(new PO014CanvasHardCodedUrl(), B.Empty() with { CanvasFormulas = [B.Formula($"=Launch(\"{literal}\")")] })).Component);
     }
 
     private const string Site = "https://contoso.sharepoint.com/sites/ops";
@@ -341,6 +357,55 @@ public class WarningRuleTests
         Assert.Equal($"Environment variable '{definitionSchema}' has a default value that looks like an email address.", f.Message);
     }
 
+    [Theory]
+    [InlineData("Url (demo_Url)", "https://Contoso.CRM.dynamics.com/api/Data", "https://contoso.crm.dynamics.com/api/Data")]
+    [InlineData("Tenant (demo_Tenant)", "{9F3C2A7E-5B41-4D8A-A6C0-7E12B3D4F5A6}", "9f3c2a7e-5b41-4d8a-a6c0-7e12b3d4f5a6")]
+    public void PO007_leaves_a_flow_default_equal_for_its_kind_to_the_definitions_to_the_definitions_finding(string key, string flowDefault, string definitionDefault)
+    {
+        var s = B.Empty() with
+        {
+            Workflows = [FlowWithParam(key, null, Quote(flowDefault))],
+            EnvironmentVariables = [B.Env(SchemaOf(key, null), def: definitionDefault)],
+        };
+
+        Assert.Empty(FlowFindings(s));
+    }
+
+    [Fact]
+    public void PO007_flow_default_whose_url_path_differs_in_case_from_the_definitions_still_fires()
+    {
+        var s = B.Empty() with
+        {
+            Workflows = [FlowWithParam("Url (demo_Url)", null, Quote("https://contoso.crm.dynamics.com/api/Data"))],
+            EnvironmentVariables = [B.Env("demo_Url", def: "https://contoso.crm.dynamics.com/api/data")],
+        };
+
+        Assert.Single(FlowFindings(s));
+    }
+
+    [Fact]
+    public void PO007_gives_one_finding_for_a_default_that_several_flows_repeat_and_one_per_other_default()
+    {
+        var flows = new[]
+        {
+            FlowWithParam("Url (demo_Url)", null, Quote("https://contoso.crm.dynamics.com/")) with { Name = "First", File = "Workflows/First.json" },
+            FlowWithParam("Url (demo_Url)", null, Quote("https://CONTOSO.crm.dynamics.com/")) with { Name = "Second", File = "Workflows/Second.json" },
+            FlowWithParam("Url (DEMO_URL)", null, Quote(" https://contoso.crm.dynamics.com/ ")) with { Name = "Third", File = "Workflows/Third.json" },
+            FlowWithParam("Url (demo_Url)", null, Quote("https://fabrikam.crm.dynamics.com/")) with { Name = "Other", File = "Workflows/Other.json" },
+        };
+
+        var f = FlowFindings(B.Empty() with { Workflows = flows });
+
+        Assert.Equal(
+            [
+                "Flow 'First' and 2 other flows hold a default for environment variable 'demo_Url' that looks like a URL.",
+                "Flow 'Other' holds a default for environment variable 'demo_Url' that looks like a URL.",
+            ],
+            f.Select(x => x.Message));
+        Assert.Equal(["Workflows/First.json", "Workflows/Other.json"], f.Select(x => x.File));
+        Assert.Equal("Flow 'First' and 1 other flow hold a default for environment variable 'demo_Url' that looks like a URL.", Assert.Single(FlowFindings(B.Empty() with { Workflows = flows[..2] })).Message);
+    }
+
     [Fact]
     public void PO007_flow_default_differing_only_in_case_from_the_definitions_still_fires()
     {
@@ -394,6 +459,24 @@ public class WarningRuleTests
         };
 
         Assert.Empty(Run(new PO009ForeignPrefix(), s));
+    }
+
+    [Fact]
+    public void PO009_quiet_for_a_table_declared_as_a_dependency_or_added_as_an_extension()
+    {
+        var s = B.Empty() with
+        {
+            RootComponents =
+            [
+                new RootComponent("1", "msdyn_project", null, Behavior: 1),
+                new RootComponent("1", "govcdm_case", null, Behavior: 2),
+                new RootComponent("1", "other_declared", null),
+                new RootComponent("1", "other_full", null, Behavior: 0),
+            ],
+            MissingDependencies = [B.Dep("1", "OTHER_declared")],
+        };
+
+        Assert.Equal("other_full", Assert.Single(Run(new PO009ForeignPrefix(), s)).Component);
     }
 
     [Theory]
@@ -784,6 +867,57 @@ public class WarningRuleTests
         Assert.Empty(Run(new PO022ChildPermissionRoles(), s));
     }
 
+    [Fact]
+    public void A_cycle_with_no_role_gives_the_same_notes_whichever_permission_comes_first()
+    {
+        var a = B.Permission(B.Guid(1), "A", parent: B.Guid(2), create: true);
+        var b = B.Permission(B.Guid(2), "B", parent: B.Guid(1));
+        var child = B.Permission(B.Guid(3), "Child", roles: [Anon], parent: B.Guid(1), create: true);
+        string[] expected =
+        [
+            "PO022 not checked for table permission 'A': its chain of parents loops back on itself with no web role on it.",
+            "PO022 not checked for table permission 'B': its chain of parents loops back on itself with no web role on it.",
+            "PO022 not checked for table permission 'Child': its chain of parents loops back on itself with no web role on it.",
+            "PO023 not checked for table permission 'A': its chain of parents loops back on itself with no web role on it.",
+        ];
+
+        foreach (var s in new[] { Pages(a, b, child, AnonRole(Anon)), Pages(child, b, a, AnonRole(Anon)) })
+        {
+            Assert.Empty(Run(new PO022ChildPermissionRoles(), s));
+            Assert.Equal("Child", Assert.Single(Run(new PO023AnonymousWrite(), s)).Component);
+            Assert.Equal(expected, Analyzer.NotChecked(s).Where(n => n.StartsWith("PO022", StringComparison.Ordinal) || n.StartsWith("PO023", StringComparison.Ordinal)));
+        }
+    }
+
+    [Fact]
+    public void A_cycle_with_roles_gives_each_member_the_roles_of_the_next_member_up_that_has_some_whichever_comes_first()
+    {
+        // A -> B -> C -> A: B has no roles, so it takes C's.
+        var a = B.Permission(B.Guid(1), "A", roles: [Auth], parent: B.Guid(2));
+        var b = B.Permission(B.Guid(2), "B", parent: B.Guid(3), create: true);
+        var c = B.Permission(B.Guid(3), "C", roles: [Anon], parent: B.Guid(1));
+        Solution[] orders = [Pages(a, b, c, AnonRole(Anon), AuthRole(Auth)), Pages(c, b, a, AnonRole(Anon), AuthRole(Auth)), Pages(b, c, a, AnonRole(Anon), AuthRole(Auth))];
+
+        foreach (var s in orders)
+        {
+            Assert.Equal(["A", "C"], Run(new PO022ChildPermissionRoles(), s).Select(f => f.Component).Order(StringComparer.Ordinal));
+            Assert.Equal("B", Assert.Single(Run(new PO023AnonymousWrite(), s)).Component);
+            Assert.Empty(Analyzer.NotChecked(s));
+        }
+    }
+
+    [Fact]
+    public void An_inactive_member_takes_the_whole_cycle_out_of_effect()
+    {
+        var a = B.Permission(B.Guid(1), "A", roles: [Anon], parent: B.Guid(2), create: true);
+        var b = B.Permission(B.Guid(2), "B", roles: [Anon], parent: B.Guid(1), active: false);
+
+        foreach (var s in new[] { Pages(a, b, AnonRole(Anon)), Pages(b, a, AnonRole(Anon)) })
+        {
+            Assert.Empty(Run(new PO023AnonymousWrite(), s));
+        }
+    }
+
     [Theory]
     [InlineData(true, false, false, "create")]
     [InlineData(false, true, false, "write")]
@@ -887,6 +1021,8 @@ public class WarningRuleTests
     [InlineData("=ForAll (a, Patch (c, d))")]
     [InlineData("=X.ForAll(a, Patch(c, d))")]
     [InlineData("=ForAll(a, Patch(c, d)); Patch(e, f)")]
+    [InlineData("=ForAll(a.b, Patch(c, d))")]
+    [InlineData("=ForAll(a, Service.Send(b); Patch(c, d))")]
     public void PO018_fires_for_patch_inside_forall(string formula)
     {
         var f = Assert.Single(Canvas(formula));
@@ -931,6 +1067,10 @@ public class WarningRuleTests
     [InlineData("=a) ForAll(b, c) )) Patch(d, e)")]
     [InlineData("=MyForAll(a, Patch(c, d))")]
     [InlineData("=Patch(a, b)")]
+    [InlineData("=ForAll(a, CustomService.Patch(c, d))")]
+    [InlineData("=ForAll(a, CustomService . Patch (c, d))")]
+    [InlineData("=ForAll(a, CustomService./* x */Patch(c, d))")]
+    [InlineData("=ForAll(a, 'My Service'.Patch(c, d))")]
     public void PO018_is_quiet(string formula) => Assert.Empty(Canvas(formula));
 
     [Fact]
@@ -1150,13 +1290,45 @@ public class WarningRuleTests
     }
 
     [Fact]
-    public void Of_two_settings_with_one_key_in_one_site_the_first_is_used()
+    public void Two_settings_with_one_key_and_different_values_give_a_note_in_either_order()
     {
         var on = B.Setting("Webapi/demo_item/enabled", "true");
         var off = B.Setting("Webapi/demo_item/enabled", "false");
+        const string Note = "PO019 and PO020 not checked for table 'demo_item': two or more active site settings give 'enabled' different values.";
 
-        Assert.Single(Run(new PO020WebApiNoFields(), Pages(on, off)));
-        Assert.Empty(Run(new PO020WebApiNoFields(), Pages(off, on)));
+        foreach (var s in new[] { Pages(on, off), Pages(off, on) })
+        {
+            Assert.Empty(Run(new PO020WebApiNoFields(), s));
+            Assert.Empty(Run(new PO019WebApiWildcardFields(), s));
+            Assert.Equal([Note], Analyzer.NotChecked(s));
+        }
+    }
+
+    [Fact]
+    public void Two_settings_with_one_key_and_the_same_value_count_as_one()
+    {
+        var s = Pages(B.Setting("Webapi/demo_item/enabled", "true"), B.Setting("Webapi/demo_item/enabled", " TRUE "), B.Setting("Webapi/demo_item/fields", "*"), B.Setting("Webapi/demo_item/fields", "*"));
+
+        Assert.Single(Run(new PO019WebApiWildcardFields(), s));
+        Assert.Empty(Analyzer.NotChecked(s));
+    }
+
+    [Fact]
+    public void A_conflicting_fields_setting_is_noted_only_when_the_api_is_on_and_other_tables_stay_checked()
+    {
+        var s = Pages(
+            B.Setting("Webapi/demo_item/enabled", "true"),
+            B.Setting("Webapi/demo_item/fields", "*"),
+            B.Setting("Webapi/demo_item/fields", "demo_name"),
+            B.Setting("Webapi/demo_off/enabled", "false"),
+            B.Setting("Webapi/demo_off/fields", "*"),
+            B.Setting("Webapi/demo_off/fields", "demo_name"),
+            B.Setting("Webapi/demo_other/enabled", "true"),
+            B.Setting("Webapi/demo_item/enabled", "true", site: B.Guid(0xf2)));
+
+        Assert.Empty(Run(new PO019WebApiWildcardFields(), s));
+        Assert.Equal(["Webapi/demo_item/enabled", "Webapi/demo_other/enabled"], Run(new PO020WebApiNoFields(), s).Select(f => f.Component).Order(StringComparer.Ordinal));
+        Assert.Equal(["PO019 and PO020 not checked for table 'demo_item': two or more active site settings give 'fields' different values."], Analyzer.NotChecked(s));
     }
 
     private static (string Key, string Id)[] Conns(int keys, int connectors = int.MaxValue) =>
@@ -2038,6 +2210,62 @@ public class WarningRuleTests
     }
 
     [Fact]
+    public void PO034_counts_the_tables_of_a_model_driven_app_and_of_a_site_map_as_used()
+    {
+        var rule = new PO034RoleWritesUnusedTable();
+        var s = WithRoles(B.SecurityRole("Front desk", CustomRole, "prvWriteAccount", "prvWriteContact", "prvWritepops_x")) with
+        {
+            AppModules = [B.App() with { Tables = ["account"] }],
+            SiteMaps = [new SiteMap("demo_map", [], [], "AppModuleSiteMaps/demo_map/AppModuleSiteMap.xml") { Tables = ["contact"] }],
+        };
+
+        Assert.Equal("Role 'Front desk' has Write on 'pops_x', which no component in the solution uses, so it may grant more than the solution needs.", Assert.Single(Run(rule, s)).Message);
+    }
+
+    [Fact]
+    public void PO034_matches_a_table_in_a_flow_as_a_whole_word_only()
+    {
+        var rule = new PO034RoleWritesUnusedTable();
+        var role = B.SecurityRole("Front desk", CustomRole, "prvWriteReport");
+
+        Assert.Single(Run(rule, WithRoles(role) with { Workflows = [B.Flow() with { ClientData = """{"x":"ReportError","y":"myreports"}""" }] }));
+        Assert.Empty(Run(rule, WithRoles(role) with { Workflows = [B.Flow() with { ClientData = """{"entityName":"reports"}""" }] }));
+        Assert.Empty(Run(rule, WithRoles(role) with { Workflows = [B.Flow() with { ClientData = """{"x":"report"}""" }] }));
+    }
+
+    [Fact]
+    public void PO034_gives_a_note_instead_of_findings_for_a_flow_whose_dataverse_action_names_its_table_by_expression()
+    {
+        var rule = new PO034RoleWritesUnusedTable();
+        var role = B.SecurityRole("Front desk", CustomRole, "prvWritepops_a");
+        object Action(string operation, object? entity) => new
+        {
+            type = "OpenApiConnection",
+            inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps", operationId = operation }, parameters = entity is null ? new Dictionary<string, object>() : new Dictionary<string, object> { ["entityName"] = entity } },
+        };
+        Solution With(string operation, object? entity) => WithRoles(role) with { Workflows = [B.Flow(name: "Sync", actions: new Dictionary<string, object> { ["Update"] = Action(operation, entity) })] };
+
+        Assert.Empty(Run(rule, With("UpdateRecord", "@parameters('Table')")));
+        Assert.Equal(
+            ["PO034 not checked for role 'Front desk': 1 of the tables it can create or write are used by no component PowerOps reads, and the solution holds flow 'Sync' action 'Update' (a Dataverse action whose entityName is an expression), whose table use isn't read."],
+            rule.NotChecked(With("UpdateRecord", "@parameters('Table')")));
+        Assert.Single(Run(rule, With("UpdateRecord", "pops_others")));
+        Assert.Single(Run(rule, With("PerformUnboundAction", null)));
+        Assert.Empty(rule.NotChecked(With("PerformUnboundAction", null)));
+    }
+
+    [Fact]
+    public void PO034_skips_the_platform_tables_a_copied_basic_user_role_holds_and_keeps_business_tables()
+    {
+        var platform = new[] { "AsyncOperation", "WorkflowSession", "UserQuery", "UserSettings", "ImportFile", "MailboxTrackingFolder" };
+        var s = WithRoles(B.SecurityRole("Front desk", CustomRole, [.. platform.Select(t => "prvWrite" + t), "prvWriteAccount", "prvWriteContact", "prvWritemsdyn_project", "prvWritenew_thing"]));
+
+        Assert.Equal(
+            ["Account", "Contact", "msdyn_project", "new_thing"],
+            Run(new PO034RoleWritesUnusedTable(), s).Select(f => f.Message.Split('\'')[3]));
+    }
+
+    [Fact]
     public void PO034_is_quiet_for_user_entity_ui_settings_for_read_and_delete_and_for_a_template_role()
     {
         var rule = new PO034RoleWritesUnusedTable();
@@ -2428,6 +2656,41 @@ public class WarningRuleTests
     }
 
     [Fact]
+    public void PO036_keeps_whitespace_inside_strings_and_quoted_names()
+    {
+        var text = Repeated(80);
+        var spaced = text.Replace("\"x", "\" x", StringComparison.Ordinal);
+
+        Assert.Empty(Repeats(B.Formula(text, "a"), B.Formula(text, "b"), B.Formula(spaced, "c")));
+        Assert.Equal("Set(a, \"x  y\") & 'My  Name'", PO036CanvasRepeatedFormula.Normalise("=Set(a,\t \"x  y\")  &\n'My  Name'"));
+        Assert.Equal("a \"unclosed  b", PO036CanvasRepeatedFormula.Normalise("= a   \"unclosed  b"));
+        Assert.Equal("\"it\"\"s  x\" b", PO036CanvasRepeatedFormula.Normalise("\"it\"\"s  x\"   b"));
+    }
+
+    [Fact]
+    public void PO036_names_a_place_with_its_container_only_when_another_container_has_the_same_name()
+    {
+        var text = Repeated(80);
+
+        var f = Assert.Single(Repeats(
+            B.Formula(text, "btnOpen") with { Container = "Screen1" },
+            B.Formula(text, "btnOpen") with { Container = "cmpHeader" },
+            B.Formula(text, "galOrders") with { Container = "Screen1" }));
+
+        Assert.Equal("Canvas app 'Demo' has the same formula in 3 places (Screen1.btnOpen.OnSelect, cmpHeader.btnOpen.OnSelect, galOrders.OnSelect); a change must be made in each.", f.Message);
+        Assert.Equal("Screen1.btnOpen.OnSelect", f.Component);
+    }
+
+    [Fact]
+    public void PO036_counts_a_place_read_twice_once()
+    {
+        var text = Repeated(80);
+        var one = B.Formula(text, "btnOpen") with { Container = "Screen1" };
+
+        Assert.Empty(Repeats(one, one, B.Formula(text, "galOrders") with { Container = "Screen1" }));
+    }
+
+    [Fact]
     public void PO036_is_a_registered_warning_with_a_fix_sentence()
     {
         var rule = Assert.IsAssignableFrom<IRule>(Analyzer.Find("PO036"));
@@ -2489,11 +2752,50 @@ public class WarningRuleTests
         Assert.Single(Po037("{" + tryWithMail + "," + Catch("\"Notify\":" + """{"type":"Compose"}""") + "}"));
     }
 
-    [Theory]
-    [InlineData("""{"Try":["Succeeded"]}""")]
-    [InlineData("""{"Catch":["Succeeded"]}""")]
-    public void PO037_quiet_when_a_terminate_fails_the_run_anywhere(string runAfter) =>
-        Assert.Empty(Po037("{" + Try + "," + Catch() + ""","Stop":{"type":"Terminate","runAfter":""" + runAfter + ""","inputs":{"runStatus":"failed"}}}"""));
+    [Fact]
+    public void PO037_quiet_when_a_terminate_fails_the_run_after_the_catch() =>
+        Assert.Empty(Po037("{" + Try + "," + Catch() + ""","Stop":{"type":"Terminate","runAfter":{"Catch":["Succeeded"]},"inputs":{"runStatus":"failed"}}}"""));
+
+    [Fact]
+    public void PO037_fires_when_the_only_failing_terminate_is_on_the_success_path() =>
+        Assert.Single(Po037("{" + Try + "," + Catch() + ""","Stop":{"type":"Terminate","runAfter":{"Try":["Succeeded"]},"inputs":{"runStatus":"failed"}}}"""));
+
+    [Fact]
+    public void PO037_names_a_silent_handler_that_an_alerting_one_listed_first_would_have_hidden()
+    {
+        var alerting = "\"Catch_Notify\":" + """{"type":"Scope","runAfter":{"Try":["Failed"]},"actions":{"Mail":""" + Mail() + "}}";
+        var silent = "\"Catch_Silent\":" + """{"type":"Scope","runAfter":{"Other":["Failed"]},"actions":{"Set":{"type":"SetVariable"}}}""";
+        var other = "\"Other\":" + """{"type":"Scope","actions":{}}""";
+
+        Assert.Equal("Flow 'Flow' has a failure handler 'Catch_Silent' that tells no one, so the run ends as succeeded.", Assert.Single(Po037("{" + Try + "," + other + "," + alerting + "," + silent + "}")).Message);
+    }
+
+    [Fact]
+    public void PO037_counts_a_finally_that_runs_on_every_status_as_part_of_the_catchs_path()
+    {
+        var catchWithMail = "\"Catch\":" + """{"type":"Scope","runAfter":{"Try":["Failed"]},"actions":{"Mail":""" + Mail() + "}}";
+        var final = "\"Finally\":" + """{"type":"Scope","runAfter":{"Catch":["Succeeded","Failed","Skipped","TimedOut"]},"actions":{}}""";
+
+        Assert.Empty(Po037("{" + Try + "," + catchWithMail + "," + final + "}"));
+        Assert.Equal("Flow 'Flow' has a failure handler 'Catch' that tells no one, so the run ends as succeeded.", Assert.Single(Po037("{" + Try + "," + Catch() + "," + final + "}")).Message);
+    }
+
+    [Fact]
+    public void PO037_follows_run_after_only_to_siblings_so_a_name_in_another_container_is_another_action()
+    {
+        // Inside Later, a mail runs after a Compose named Catch: it is not the root Catch's next step.
+        var later = "\"Later\":" + """{"type":"Scope","actions":{"Catch":{"type":"Compose"},"Mail":""" + Mail("""{"Catch":["Succeeded"]}""") + "}}";
+
+        Assert.Single(Po037("{" + Try + "," + Catch() + "," + later + "}"));
+    }
+
+    [Fact]
+    public void PO037_does_not_count_a_mobile_notification_as_telling_someone()
+    {
+        var push = """{"type":"OpenApiConnection","inputs":{"host":{"apiId":"/providers/Microsoft.PowerApps/apis/shared_flowpush","operationId":"SendNotification"}}}""";
+
+        Assert.Single(Po037("{" + Try + "," + Catch("\"Push\":" + push) + "}"));
+    }
 
     [Fact]
     public void PO037_quiet_when_a_terminate_cancels_the_run() =>

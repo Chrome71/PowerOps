@@ -23,7 +23,7 @@ PO008 warning Environment variable ships a current value
   fix: Remove the current value before export, and supply per-environment values with deployment settings.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO008.md
 PO009 warning Component name does not use the publisher prefix
-  fix: Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.
+  fix: Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md
 PO010 warning Solution uses a default or generated publisher prefix
   fix: Create a publisher with a meaningful prefix and build the solution under it.

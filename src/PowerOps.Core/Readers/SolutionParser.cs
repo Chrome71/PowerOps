@@ -687,6 +687,9 @@ internal static partial class SolutionParser
         var siteMaps = Trimmed(e.Element("AppModuleComponents")?.Elements("AppModuleComponent")
             .Where(c => ((string?)c.Attribute("type"))?.Trim() == "62")
             .Select(c => (string?)c.Attribute("schemaName")));
+        var tables = Trimmed(e.Element("AppModuleComponents")?.Elements("AppModuleComponent")
+            .Where(c => ((string?)c.Attribute("type"))?.Trim() == "1")
+            .Select(c => (string?)c.Attribute("schemaName")));
         var pages = Trimmed(e.Element("appelements")?.Elements("appelement").Select(a => a.Element("canvasappid")?.Element("name")?.Value));
         var roles = (e.Element("AppModuleRoleMaps")?.Elements("Role") ?? []).Select(r => NormalizeId((string?)r.Attribute("id"))).OfType<string>().ToList();
         var (settingsDigest, digest) = CanonicalXml.AppModuleDigests(e, siteMaps, pages, roles);
@@ -697,6 +700,7 @@ internal static partial class SolutionParser
             file)
         {
             Roles = roles,
+            Tables = tables,
             SettingsDigest = settingsDigest,
             Digest = digest,
         };
@@ -722,6 +726,7 @@ internal static partial class SolutionParser
     {
         var pages = new List<string>();
         var genPageIds = new List<string>();
+        var tables = new List<string>();
         foreach (var area in e.Element("SiteMap")?.Descendants("SubArea") ?? [])
         {
             if (Opt((string?)area.Attribute("GenPageId")) is { } gen)
@@ -731,13 +736,20 @@ internal static partial class SolutionParser
                     genPageIds.Add(id);
                 }
             }
-            else if (Opt((string?)area.Attribute("Entity")) is null && Opt(((string?)area.Attribute("Page"))?.Trim()) is { } page)
+            else if (Opt((string?)area.Attribute("Entity")) is { } entity)
+            {
+                if (Opt(entity.Trim()) is { } table)
+                {
+                    tables.Add(table);
+                }
+            }
+            else if (Opt(((string?)area.Attribute("Page"))?.Trim()) is { } page)
             {
                 pages.Add(page);
             }
         }
 
-        return new SiteMap(Text(e, "SiteMapUniqueName") ?? throw new InvalidDataException($"{file}: missing SiteMapUniqueName element."), pages, genPageIds, file);
+        return new SiteMap(Text(e, "SiteMapUniqueName") ?? throw new InvalidDataException($"{file}: missing SiteMapUniqueName element."), pages, genPageIds, file) { Tables = tables };
     }
 
     private static CanvasAppMeta? ReadCanvasApp(XElement app, string file)

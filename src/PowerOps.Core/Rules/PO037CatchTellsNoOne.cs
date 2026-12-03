@@ -31,51 +31,94 @@ public sealed class PO037CatchTellsNoOne : IRule
 
     private static bool Has(FlowRunAfter r, string status) => r.Statuses.Contains(status, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The first handler in walk order when no action on the failure path, nor inside one, reaches anyone; null when there is no handler or the run can still end otherwise than succeeded.</summary>
+    /// <summary>
+    /// The first handler in walk order whose failure path tells no one: neither the handler, the actions that run after it on `Succeeded` (transitively), nor any action inside them is outward
+    /// or a Terminate with a failed or cancelled status. A Response anywhere in the flow leaves every handler alone: the flow answers a caller, and the rule doesn't judge what the caller is told.
+    /// Null when there is no silent handler.
+    /// </summary>
     private static string? FirstSilentHandler(IReadOnlyList<FlowAction> actions)
     {
         var handlers = Enumerable.Range(0, actions.Count).Where(i => actions[i].RunAfter.Any(r => Has(r, "Failed") || Has(r, "TimedOut"))).ToList();
-        if (handlers.Count == 0 || actions.Any(a =>
-            string.Equals(a.Type, "Response", StringComparison.OrdinalIgnoreCase)
-            || (string.Equals(a.Type, "Terminate", StringComparison.OrdinalIgnoreCase)
-                && (string.Equals(a.RunStatus, "Failed", StringComparison.OrdinalIgnoreCase) || string.Equals(a.RunStatus, "Cancelled", StringComparison.OrdinalIgnoreCase)))))
+        if (handlers.Count == 0 || actions.Any(a => string.Equals(a.Type, "Response", StringComparison.OrdinalIgnoreCase)))
         {
             return null;
         }
 
-        // outward[k] counts the outward actions among the first k, so a Descendants slice is checked in O(1).
-        var outward = new int[actions.Count + 1];
-        var next = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        // tells[k] counts the actions among the first k that tell someone, so a Descendants slice is checked in O(1).
+        var tells = new int[actions.Count + 1];
+        var parent = new int[actions.Count];
+        var open = new Stack<int>(); // the containers around the current action
         for (var i = 0; i < actions.Count; i++)
         {
-            outward[i + 1] = outward[i] + (actions[i].Type is { } t && OutwardTypes.Contains(t) ? 1 : 0);
+            while (open.Count > 0 && i > open.Peek() + actions[open.Peek()].Descendants)
+            {
+                open.Pop();
+            }
+
+            parent[i] = open.Count > 0 ? open.Peek() : -1;
+            if (actions[i].Descendants > 0)
+            {
+                open.Push(i);
+            }
+
+            tells[i + 1] = tells[i] + (Tells(actions[i]) ? 1 : 0);
+        }
+
+        // runAfter names a sibling, so an edge is keyed on the container and the name: the same name in another container is another action.
+        var next = new Dictionary<(int Parent, string Name), List<int>>();
+        for (var i = 0; i < actions.Count; i++)
+        {
             foreach (var r in actions[i].RunAfter.Where(r => Has(r, "Succeeded")))
             {
-                if (!next.TryGetValue(r.Action, out var list))
+                if (!next.TryGetValue((parent[i], r.Action), out var list))
                 {
-                    next[r.Action] = list = [];
+                    next[(parent[i], r.Action)] = list = [];
                 }
 
                 list.Add(i);
             }
         }
 
-        // runAfter names an action by name, so a name repeated in two containers is followed once, from either.
-        var expanded = new HashSet<string>(StringComparer.Ordinal);
-        var queue = new Queue<int>(handlers);
-        while (queue.TryDequeue(out var i))
-        {
-            if (outward[i + 1 + actions[i].Descendants] > outward[i])
-            {
-                return null;
-            }
+        List<int> After(int i) => next.GetValueOrDefault((parent[i], actions[i].Name)) ?? [];
 
-            if (expanded.Add(actions[i].Name) && next.TryGetValue(actions[i].Name, out var after))
+        // A handler that runs after another handler's path on Succeeded, such as a finally step that runs on every status, is part of that path and not walked on its own.
+        var onPath = new HashSet<int>();
+        var pending = new Queue<int>(handlers.SelectMany(After).Where(onPath.Add));
+        while (pending.TryDequeue(out var i))
+        {
+            foreach (var a in After(i).Where(onPath.Add))
             {
-                after.ForEach(queue.Enqueue);
+                pending.Enqueue(a);
             }
         }
 
-        return actions[handlers[0]].Name;
+        // Every other handler is walked on its own, so one that tells someone never hides a silent one: O(handlers x actions) at worst.
+        foreach (var h in handlers.Where(h => !onPath.Contains(h)))
+        {
+            var seen = new HashSet<int> { h };
+            var queue = new Queue<int>([h]);
+            var silent = true;
+            while (silent && queue.TryDequeue(out var i))
+            {
+                silent = tells[i + 1 + actions[i].Descendants] == tells[i];
+                foreach (var a in After(i).Where(seen.Add))
+                {
+                    queue.Enqueue(a);
+                }
+            }
+
+            if (silent)
+            {
+                return actions[h].Name;
+            }
+        }
+
+        return null;
     }
+
+    /// <summary>An outward action, except a Notifications connector call (deprecated, its mobile notification no longer delivered: ECO-0027), or a Terminate that ends the run as failed or cancelled.</summary>
+    private static bool Tells(FlowAction a) =>
+        (a.Type is { } t && OutwardTypes.Contains(t) && a.ApiId?.EndsWith("/shared_flowpush", StringComparison.OrdinalIgnoreCase) != true)
+        || (string.Equals(a.Type, "Terminate", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(a.RunStatus, "Failed", StringComparison.OrdinalIgnoreCase) || string.Equals(a.RunStatus, "Cancelled", StringComparison.OrdinalIgnoreCase)));
 }

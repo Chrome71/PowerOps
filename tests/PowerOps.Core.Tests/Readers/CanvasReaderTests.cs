@@ -67,9 +67,9 @@ public class CanvasReaderTests
 
         Assert.Equal(
             [
-                new CanvasFormula("Work Items", "App", "OnStart", "=Set(counter, 1)", Msapp),
-                new CanvasFormula("Work Items", "Screen1", "Fill", "=Color.Red", Msapp),
-                new CanvasFormula("Work Items", "Button1", "OnSelect", "=Launch(\"https://contoso.sharepoint.com/sites/ops\")", Msapp),
+                new CanvasFormula("Work Items", "App", "OnStart", "=Set(counter, 1)", Msapp, "App"),
+                new CanvasFormula("Work Items", "Screen1", "Fill", "=Color.Red", Msapp, "Screen1"),
+                new CanvasFormula("Work Items", "Button1", "OnSelect", "=Launch(\"https://contoso.sharepoint.com/sites/ops\")", Msapp, "Screen1"),
             ],
             s.CanvasFormulas);
         Assert.Empty(s.CanvasAppsWithoutSource);

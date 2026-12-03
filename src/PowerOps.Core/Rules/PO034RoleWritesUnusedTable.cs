@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 using PowerOps.Core.Diff;
 using PowerOps.Core.Model;
 
@@ -5,6 +7,14 @@ namespace PowerOps.Core.Rules;
 
 public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
 {
+    // Platform tables that hold a user's own runtime state, which a role copied from Basic User or App Opener grants: background jobs, process sessions, saved views and forms, settings, imports.
+    // UserEntityUISettings: Learn lists Create, Read and Write on it among the minimum privileges. Business tables (Account, Contact, SharePointData, msdyn_*) stay checked.
+    private static readonly string[] PlatformTables =
+    [
+        "UserEntityUISettings", "AsyncOperation", "WorkflowSession", "TranslationProcess", "NewProcess", "ExpiredProcess", "UserForm", "UserQuery", "UserQueryVisualizations",
+        "UserApplicationMetadata", "UserEntityInstanceData", "UserSettings", "TraceLog", "MailboxTrackingFolder", "CallbackRegistration", "ExchangeSyncIdMapping", "Import", "ImportFile", "ImportMap",
+    ];
+
     public string Id => "PO034";
 
     public Severity Severity => Severity.Warning;
@@ -30,9 +40,34 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
         s.RootComponents.Any(c => c.Type == "91") ? "a plugin assembly"
         : s.CanvasApps.Any(c => c.Tables is null) ? "a canvas app with no readable CdsDependencies"
         : s.Workflows.Any(w => w.ClientData is null && !IsBusinessRule(w)) ? "a workflow with no readable definition"
-        : AgentBlocker(s);
+        : DynamicTable(s) ?? AgentBlocker(s);
 
     private static bool IsBusinessRule(Workflow w) => w is { Category: 2, PrimaryEntity: not null };
+
+    // The Dataverse connector operations that act on the table their entityName parameter names.
+    private static readonly HashSet<string> TableOperations = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ListRecords", "GetItem", "CreateRecord", "UpdateRecord", "UpdateOnlyRecord", "DeleteRecord", "AssociateEntities", "DisassociateEntities", "PerformBoundAction",
+    };
+
+    // The first cloud flow action, in flow then walk order, whose table is an expression, so the table it writes isn't known.
+    private static string? DynamicTable(Solution s)
+    {
+        foreach (var (w, flow) in RuleHelpers.CloudFlows(s))
+        {
+            // DataverseActions holds the Dataverse connector's actions in the same walk order as Actions.
+            var connector = flow.Actions.Where(a => a.ApiId?.EndsWith("/shared_commondataserviceforapps", StringComparison.OrdinalIgnoreCase) == true);
+            foreach (var (action, dataverse) in connector.Zip(flow.DataverseActions))
+            {
+                if (dataverse.EntitySet is null && action.OperationId is { } op && TableOperations.Contains(op))
+                {
+                    return $"flow '{Cut(w.Name)}' action '{Cut(action.Name)}' (a Dataverse action whose entityName is an expression)";
+                }
+            }
+        }
+
+        return null;
+    }
 
     // The first agent, in order of its bot.xml, that has a part whose table use isn't read: an unread file, another component, a topic with an action node, then a tool.
     private static string? AgentBlocker(Solution s)
@@ -85,8 +120,10 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
     // Per custom role with known privileges: the tables it can Create or Write that nothing in the solution uses, sorted ordinal ignoring case, with the verbs named.
     private static IEnumerable<(Role Role, List<(string Table, string Verbs)> Tables)> Left(Solution s)
     {
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "UserEntityUISettings" }; // Learn lists Create, Read and Write on it among the minimum privileges.
+        var used = new HashSet<string>(PlatformTables, StringComparer.OrdinalIgnoreCase);
         used.UnionWith(s.RootComponents.Where(c => c.Type == "1" && c.SchemaName is not null).Select(c => c.SchemaName!));
+        used.UnionWith(s.AppModules.SelectMany(a => a.Tables));
+        used.UnionWith(s.SiteMaps.SelectMany(m => m.Tables));
         used.UnionWith(s.MissingDependencies.Where(d => d.Required.Type == "1" && d.Required.SchemaName is not null).Select(d => d.Required.SchemaName!));
         used.UnionWith(s.CanvasApps.SelectMany(c => c.Tables ?? []));
         used.UnionWith(s.Workflows.Where(IsBusinessRule).Select(w => w.PrimaryEntity!));
@@ -98,8 +135,10 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
         {
             if (!inFlow.TryGetValue(table, out var found))
             {
-                // shortcut: a case-insensitive substring of the flow's clientdata, which can only hide a finding, never add one; upgrade to reading the flow's table names if a missed finding is reported.
-                inFlow[table] = found = s.Workflows.Any(w => w.ClientData?.Contains(table, StringComparison.OrdinalIgnoreCase) == true);
+                // shortcut: the table's name, or its plural with s or es (an entity set name such as a Dataverse action's entityName), as a whole word anywhere in a flow's clientdata,
+                // which can only hide a finding, never add one; an entity set name that is not such a plural is missed, so upgrade to the tables' EntitySetName if that gives false findings.
+                var word = new Regex($@"\b{Regex.Escape(table)}(?:s|es)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                inFlow[table] = found = s.Workflows.Any(w => w.ClientData is { } data && word.IsMatch(data));
             }
 
             return found;

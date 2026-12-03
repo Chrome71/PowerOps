@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 
 using PowerOps.Core.Model;
+using PowerOps.Core.Readers;
 
 namespace PowerOps.Core.Rules;
 
@@ -45,18 +46,34 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
             }
         }
 
-        // A default held in a flow is left to the definition's finding when it is the definition's own. The finding never holds the value.
-        foreach (var (w, flow) in RuleHelpers.CloudFlows(solution))
+        // A default held in a flow is left to the definition's finding when it is the definition's own. Flows that repeat one default give one finding, on the first of them. The finding never holds the value.
+        var held = RuleHelpers.CloudFlows(solution)
+            .SelectMany(x => x.Flow.EnvironmentVariableDefaults.Select(d => (x.Workflow, d.SchemaName, Kind: Classify(d.Value), d.Value)))
+            .Where(x => x.Kind is not null
+                && !solution.EnvironmentVariables.Any(v => v.SchemaName.Equals(x.SchemaName, StringComparison.OrdinalIgnoreCase)
+                    && v.DefaultValue is { } def && Key(x.Kind, def) == Key(x.Kind, x.Value)))
+            .GroupBy(x => (Schema: x.SchemaName.ToUpperInvariant(), Key: Key(x.Kind!, x.Value)));
+        foreach (var g in held)
         {
-            foreach (var d in flow.EnvironmentVariableDefaults)
-            {
-                if (Classify(d.Value) is { } kind
-                    && !solution.EnvironmentVariables.Any(v => v.SchemaName.Equals(d.SchemaName, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(v.DefaultValue?.Trim(), d.Value.Trim(), StringComparison.Ordinal)))
-                {
-                    yield return new Finding(Id, Severity, $"Flow '{w.Name}' holds a default for environment variable '{d.SchemaName}' that looks like {kind}.", w.File, d.SchemaName);
-                }
-            }
+            var (w, schema, kind, _) = g.First();
+            var others = g.Select(x => x.Workflow.File).Distinct(StringComparer.Ordinal).Count() - 1;
+            var who = others == 0 ? $"Flow '{w.Name}' holds" : $"Flow '{w.Name}' and {others} other {(others == 1 ? "flow" : "flows")} hold";
+            yield return new Finding(Id, Severity, $"{who} a default for environment variable '{schema}' that looks like {kind}.", w.File, schema);
         }
+    }
+
+    /// <summary>
+    /// The trimmed value as compared for its kind: a URL's leading scheme and host ignore case and its path and query don't, a GUID is normalized,
+    /// and anything else, an email address included, compares as written.
+    /// </summary>
+    private static string Key(string kind, string value)
+    {
+        value = value.Trim();
+        return kind switch
+        {
+            "a URL" when Url().Match(value) is { Success: true, Index: 0 } m => m.Value.ToLowerInvariant() + value[m.Length..],
+            "a GUID" => SolutionParser.NormalizeId(value) ?? value,
+            _ => value,
+        };
     }
 }

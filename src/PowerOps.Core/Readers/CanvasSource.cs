@@ -15,13 +15,17 @@ internal static class CanvasSource
         var holders = new[] { top.Element("App") }
             .Concat(top.Element("Screens")?.Elements() ?? [])
             .Concat(top.Element("ComponentDefinitions")?.Elements() ?? []);
-        foreach (var holder in holders.OfType<XElement>().SelectMany(Controls))
+        foreach (var root in holders.OfType<XElement>())
         {
-            foreach (var property in holder.Element("Properties")?.Elements() ?? [])
+            var container = XmlConvert.DecodeName(root.Name.LocalName);
+            foreach (var holder in Controls(root))
             {
-                if (!property.HasElements && property.Value.StartsWith('='))
+                foreach (var property in holder.Element("Properties")?.Elements() ?? [])
                 {
-                    yield return new CanvasFormula(app, XmlConvert.DecodeName(holder.Name.LocalName), XmlConvert.DecodeName(property.Name.LocalName), property.Value.TrimEnd(), file);
+                    if (!property.HasElements && property.Value.StartsWith('='))
+                    {
+                        yield return new CanvasFormula(app, XmlConvert.DecodeName(holder.Name.LocalName), XmlConvert.DecodeName(property.Name.LocalName), property.Value.TrimEnd(), file, container);
+                    }
                 }
             }
         }

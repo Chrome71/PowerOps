@@ -11,8 +11,9 @@ internal static partial class RuleHelpers
     /// <summary>The Fix sentence shared by PO006 and PO014.</summary>
     public const string HardCodedUrlFix = "Remove the URL where the platform can use the current environment, otherwise read it from an environment variable whose value is set per environment at deployment.";
 
-    // The SharePoint alternative keeps the site, so two sites on one tenant are two findings.
-    [GeneratedRegex(@"https?://(?!globaldisco\.)[a-z0-9-]+\.crm\d*\.dynamics\.com|https?://[a-z0-9-]+\.sharepoint\.com/(?:sites|teams)/[^/""'\s?#]+", RegexOptions.IgnoreCase)]
+    // An org's Dataverse host (its Web API host `.api.` included) in the public cloud (`.dynamics.com`) and the sovereign ones (`.microsoftdynamics.us`, `.appsplatform.us`, `.dynamics.cn`),
+    // or a SharePoint site (`.sharepoint.com`, `.us`, `.cn`); the SharePoint alternative keeps the site, so two sites on one tenant are two findings.
+    [GeneratedRegex(@"https?://(?!globaldisco\.)[a-z0-9-]+\.(?:api\.)?crm\d*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn)|https?://[a-z0-9-]+\.sharepoint\.(?:com|us|cn)/(?:sites|teams)/[^/""'\s?#]+", RegexOptions.IgnoreCase)]
     public static partial Regex EnvironmentUrl();
 
     private static readonly ConditionalWeakTable<Solution, List<(Workflow Workflow, FlowDefinition Flow)>> Parsed = new();

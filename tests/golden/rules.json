@@ -61,7 +61,7 @@
       "id": "PO009",
       "severity": "warning",
       "title": "Component name does not use the publisher prefix",
-      "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+      "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
     },
     {

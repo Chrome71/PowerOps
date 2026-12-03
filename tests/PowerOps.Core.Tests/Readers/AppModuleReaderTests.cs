@@ -84,7 +84,17 @@ public class AppModuleReaderTests
         Assert.Equal("demo_app", app.UniqueName);
         Assert.Equal(["demo_map"], app.SiteMaps);
         Assert.Equal(["demo_pageone", "demo_pagetwo"], app.Pages);
+        Assert.Equal(["demo_item"], app.Tables);
         Assert.Equal(AppFile, app.File);
+    }
+
+    [Fact]
+    public void A_site_map_gives_the_entity_of_each_sub_area_not_typed_as_a_generative_page()
+    {
+        using var t = Full();
+
+        // s3 and s4 name demo_item; s5 is a generative page, s6 and s7 have an empty Entity.
+        Assert.Equal(["demo_item", "demo_item"], Assert.Single(SolutionLoader.Load(t.Path).SiteMaps).Tables);
     }
 
     [Fact]

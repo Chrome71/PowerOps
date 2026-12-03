@@ -24,8 +24,9 @@ public sealed class PO020WebApiNoFields : IRule, INotChecked
     // The view behind UseFieldsFromView is not read, so the table is neither a finding nor a pass.
     public IEnumerable<string> NotChecked(Solution solution) =>
         NoFields(solution).Where(t => t.UseFieldsFromView)
-            .Select(t => $"PO020 not checked for table '{t.Table}': UseFieldsFromView is True, and the view that holds the columns is not read.");
+            .Select(t => $"PO020 not checked for table '{t.Table}': UseFieldsFromView is True, and the view that holds the columns is not read.")
+            .Concat(PowerPages.WebApiTables(solution).Where(t => t.Unsure).Select(t => t.ConflictNote));
 
     private static IEnumerable<PowerPages.WebApiTable> NoFields(Solution solution) =>
-        PowerPages.WebApiTables(solution).Where(t => t.Enabled is not null && t.Fields is null);
+        PowerPages.WebApiTables(solution).Where(t => !t.Unsure && t.Enabled is not null && t.Fields is null);
 }

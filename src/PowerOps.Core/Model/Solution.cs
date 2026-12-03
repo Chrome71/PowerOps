@@ -132,8 +132,8 @@ public sealed record EnvironmentVariable(
     string File,
     string? ValuesFile = null);
 
-/// <summary>One Power Fx formula (a property value starting with `=`) of a canvas app; `Control` is the app, screen, component or control that holds it.</summary>
-public sealed record CanvasFormula(string App, string Control, string Property, string Formula, string File);
+/// <summary>One Power Fx formula (a property value starting with `=`) of a canvas app; `Control` is the app, screen, component or control that holds it, and `Container` the App, screen or component definition it sits in (null when not known).</summary>
+public sealed record CanvasFormula(string App, string Control, string Property, string Formula, string File, string? Container = null);
 
 /// <summary>
 /// `PrimaryEntity` is the `PrimaryEntity` text, null when missing, empty or `none` (cloud flows export `none`); a business rule (category 2) acts on that table (M74).
@@ -149,6 +149,9 @@ public sealed record AppModule(string UniqueName, IReadOnlyList<string> SiteMaps
 {
     /// <summary>The normalized ids of the roles in its `AppModuleRoleMaps` (role template ids or role ids), empty ones skipped; empty when it has no role map.</summary>
     public IReadOnlyList<string> Roles { get; init; } = [];
+
+    /// <summary>The `schemaName`s of its type-1 (table) components, empty ones skipped; read by PO034, not compared by diff (its digests cover them).</summary>
+    public IReadOnlyList<string> Tables { get; init; } = [];
 
     /// <summary>Canonical SHA-256 digest of app-module settings excluding `SiteMaps`, `Pages`, and `Roles`.</summary>
     public string SettingsDigest { get; init; } = "";
@@ -204,7 +207,11 @@ internal sealed record UnreadScope(string? Table, string? Kind, string? FileStem
 public sealed record UncomparedItem(string Kind, string Source, int Count);
 
 /// <summary>A site map: `Pages` are the `Page` targets of its `SubArea`s, `GenPageIds` the normalized `GenPageId` targets (generative pages).</summary>
-public sealed record SiteMap(string UniqueName, IReadOnlyList<string> Pages, IReadOnlyList<string> GenPageIds, string File);
+public sealed record SiteMap(string UniqueName, IReadOnlyList<string> Pages, IReadOnlyList<string> GenPageIds, string File)
+{
+    /// <summary>The `Entity` targets of its `SubArea`s, empty ones skipped; read by PO034.</summary>
+    public IReadOnlyList<string> Tables { get; init; } = [];
+}
 
 /// <summary>
 /// A canvas app named by its metadata (`File` is that metadata's path): `Type` is `CanvasAppType` (null when absent or not an integer; 2 is a custom page, 4 a code app),
