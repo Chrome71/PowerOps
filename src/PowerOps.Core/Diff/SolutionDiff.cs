@@ -27,7 +27,12 @@ public sealed record Change(ChangeKind Kind, string Component, string Key, strin
 
 public sealed record UnreadEntry(string Kind, string Key, string Side, string Reason);
 
-public sealed record UncomparedEntry(string Kind, string Source, string Side, int Count);
+public sealed record UncomparedEntry(string Kind, string Source, string Side, int Count)
+{
+    /// <summary>True when both versions hold the item and their content digests differ; never serialized.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool ContentDiffers { get; init; }
+}
 
 public sealed record DiffResult(Solution Old, Solution New, IReadOnlyList<Change> Changes)
 {
@@ -113,8 +118,10 @@ public static partial class SolutionDiff
         ["componentFamily"] = 4,
     };
 
-    // The kinds a Both folder holds in two flavours, in the order CompareStructure adds them (its last blocks).
-    private static readonly string[] FlavourKinds = ["role", "rolePrivilege", "form", "view", "appModule"];
+    // The structural blocks in the order CompareStructure adds them (its last blocks), and those whose managed flavour can differ:
+    // a table's own settings are one flavour, but an added or removed table's composite digest covers its forms and views.
+    private static readonly string[] StructureKinds = ["table", "column", "relationship", "role", "rolePrivilege", "form", "view", "appModule"];
+    private static readonly string[] FlavourKinds = ["table", "role", "rolePrivilege", "form", "view", "appModule"];
 
     /// <summary>`MetaBody` is the meta XML without AppVersion; `SourceDigest` the digest of the app's `.pa.yaml` source, null when the solution holds none it could read.</summary>
     private readonly record struct UnreadId(string Kind, string Reason, string Key, string? Table, string? FormKind, string? Stem);
@@ -139,9 +146,10 @@ public static partial class SolutionDiff
             throw new InvalidOperationException("SolutionDiff.Compare requires both solutions to be loaded with IncludeStructure = true.");
         }
 
-        // Two Both folders are compared in both flavours: the managed one only for the kinds that have one.
+        // Two Both folders are compared in both flavours (the managed one only for the kinds that have one), also when only one holds `_managed` overrides:
+        // the other's managed flavour is its unmanaged files.
         (Solution Old, Solution New)? variants = null;
-        if (old.ManagedVariant is not null && @new.ManagedVariant is not null)
+        if (old.Both && @new.Both && (old.ManagedVariant is not null || @new.ManagedVariant is not null) && !OverBudget(old) && !OverBudget(@new))
         {
             var (managedOld, managedNew) = (Flavour(old, true) with { Managed = true }, Flavour(@new, true) with { Managed = true });
             Families(ref managedOld, ref managedNew);
@@ -239,7 +247,7 @@ public static partial class SolutionDiff
         }
 
         var (agentNotes, agentUnread, agentUncompared) = AgentNotCompared(old, @new);
-        var (canvasNotes, canvasUncompared) = CanvasSourceNotCompared(oldCanvas, newCanvas);
+        var (canvasNotes, canvasUncompared) = CanvasSourceNotCompared(oldCanvas, newCanvas, old.CanvasAppsWithoutPackageKeys, @new.CanvasAppsWithoutPackageKeys);
         var structuralUnread = MergeUnread(oldStructUnread, newStructUnread);
         var structuralUncompared = MergeUncompared(old.Uncompared, @new.Uncompared).Concat(familyUncompared).ToList();
 
@@ -276,6 +284,8 @@ public static partial class SolutionDiff
         };
     }
 
+    private static bool OverBudget(Solution s) => s.Unread.Any(u => u.Reason == "read-budget");
+
     private static Solution Flavour(Solution s, bool managed) =>
         s.ManagedVariant is { } v && managed
             ? s with
@@ -306,7 +316,7 @@ public static partial class SolutionDiff
             return changes;
         }
 
-        var rank = (Change c) => Array.IndexOf(FlavourKinds, c.Component);
+        var rank = (Change c) => Array.IndexOf(StructureKinds, c.Component);
         return
         [
             .. changes.Where(c => rank(c) < 0),
@@ -359,6 +369,7 @@ public static partial class SolutionDiff
         List<UnreadItem> newUnread,
         List<Change> changes)
     {
+        var crossFlavour = old.Managed != @new.Managed;
         var budgetExceeded = oldUnread.Any(u => u.Kind == "structure" && u.Reason == "read-budget")
             || newUnread.Any(u => u.Kind == "structure" && u.Reason == "read-budget");
 
@@ -559,7 +570,7 @@ public static partial class SolutionDiff
                 oldForms.Where(f => bothTableNames.Contains(f.Table)),
                 newForms.Where(f => bothTableNames.Contains(f.Table)),
                 f => f.Id, f => $"{f.Table} {f.Kind}", null,
-                (a, b) => a.Digest == b.Digest ? null : "definition changed",
+                (a, b) => SameForm(a, b, crossFlavour) ? null : "definition changed",
                 (a, b) => ("canonical-structured", a?.Digest, b?.Digest)));
 
             changes.AddRange(KeyedWithDigests("view",
@@ -576,6 +587,26 @@ public static partial class SolutionDiff
             a => a.UniqueName, _ => null, null,
             AppModuleDetail,
             (a, b) => ("canonical-structured", a?.Digest, b?.Digest)));
+    }
+
+    /// <summary>
+    /// Two forms are alike when their digests are; across flavours also when they differ only in `label` descriptions that one side has empty,
+    /// because a managed export empties some (observed in an unmanaged and managed export of one version). A text that changed is still a change.
+    /// </summary>
+    private static bool SameForm(SolutionForm a, SolutionForm b, bool crossFlavour)
+    {
+        if (a.Digest == b.Digest)
+        {
+            return true;
+        }
+
+        if (!crossFlavour || a.StructureDigest is null || a.StructureDigest != b.StructureDigest
+            || a.LabelDescriptions is not { } x || b.LabelDescriptions is not { } y || x.Count != y.Count)
+        {
+            return false;
+        }
+
+        return x.Zip(y).All(p => p.First == p.Second || string.IsNullOrEmpty(p.First) || string.IsNullOrEmpty(p.Second));
     }
 
     private static string? AppModuleDetail(AppModule a, AppModule b)
@@ -716,21 +747,42 @@ public static partial class SolutionDiff
         return (raw ? "raw-text" : "canonical-structured", Digest(a), Digest(b));
     }
 
-    /// <summary>One `file` entry and sentence per canvas app in both versions whose readable `.pa.yaml` source only one of them holds, matched like the `canvasApp` block.</summary>
-    private static (List<string> Notes, List<UncomparedEntry> Uncompared) CanvasSourceNotCompared(List<CanvasParsed> old, List<CanvasParsed> @new)
+    /// <summary>
+    /// One `file` entry and sentence per canvas app in both versions whose readable `.pa.yaml` source only one of them holds, matched like the `canvasApp` block,
+    /// and per app that neither holds when a version's metadata names a package the solution doesn't hold (the side says which).
+    /// </summary>
+    private static (List<string> Notes, List<UncomparedEntry> Uncompared) CanvasSourceNotCompared(
+        List<CanvasParsed> old, List<CanvasParsed> @new, IReadOnlyList<string> oldWithoutPackage, IReadOnlyList<string> newWithoutPackage)
     {
         var notes = new List<string>();
         var uncompared = new List<UncomparedEntry>();
         var after = @new.DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
         foreach (var a in old.DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
         {
-            if (!after.TryGetValue(a.Name, out var b) || (a.SourceDigest is null) == (b.SourceDigest is null))
+            if (!after.TryGetValue(a.Name, out var b))
+            {
+                continue;
+            }
+
+            var shown = Truncate(a.Name, 100);
+            if (a.SourceDigest is null && b.SourceDigest is null)
+            {
+                var (oldMissing, newMissing) = (oldWithoutPackage.Contains(a.Name, StringComparer.OrdinalIgnoreCase), newWithoutPackage.Contains(a.Name, StringComparer.OrdinalIgnoreCase));
+                if (oldMissing || newMissing)
+                {
+                    uncompared.Add(new UncomparedEntry("file", $"CanvasApps/{shown} (source)", oldMissing == newMissing ? "both" : oldMissing ? "old" : "new", 1));
+                    notes.Add($"canvas app '{shown}' source: neither version holds readable .msapp source, so its formulas are not compared");
+                }
+
+                continue;
+            }
+
+            if (a.SourceDigest is not null && b.SourceDigest is not null)
             {
                 continue;
             }
 
             var (missing, holder) = a.SourceDigest is null ? ("old", "new") : ("new", "old");
-            var shown = Truncate(a.Name, 100);
             uncompared.Add(new UncomparedEntry("file", $"CanvasApps/{shown} (source)", missing, 1));
             notes.Add($"canvas app '{shown}' source: only the {holder} version holds readable .pa.yaml source, so its formulas are not compared");
         }
@@ -811,7 +863,7 @@ public static partial class SolutionDiff
                 (true, false) => ("old", a.Source, a.Count),
                 _ => ("new", b.Source, b.Count),
             };
-            result.Add(new UncomparedEntry(k.Kind, Truncate(source, 100), side, count));
+            result.Add(new UncomparedEntry(k.Kind, Truncate(source, 100), side, count) { ContentDiffers = side == "both" && Differs(a.Digests, b.Digests) });
         }
 
         return result
@@ -820,16 +872,34 @@ public static partial class SolutionDiff
             .ToList();
 
         // Matched by the whole source; only the shown source is cut.
-        static Dictionary<(string Kind, string Key), (string Source, int Count)> Sum(IReadOnlyList<UncomparedItem> items)
+        static Dictionary<(string Kind, string Key), (string Source, int Count, List<string?> Digests)> Sum(IReadOnlyList<UncomparedItem> items)
         {
-            var map = new Dictionary<(string Kind, string Key), (string Source, int Count)>();
+            var map = new Dictionary<(string Kind, string Key), (string Source, int Count, List<string?> Digests)>();
             foreach (var item in items)
             {
                 var k = (item.Kind, item.Source.ToLowerInvariant());
-                map[k] = map.TryGetValue(k, out var prev) ? (prev.Source, prev.Count + item.Count) : (item.Source, item.Count);
+                map[k] = map.TryGetValue(k, out var prev) ? (prev.Source, prev.Count + item.Count, [.. prev.Digests, item.ContentDigest]) : (item.Source, item.Count, [item.ContentDigest]);
             }
 
             return map;
+        }
+
+        // Content differs only when every part of both sides was digested the same way (the scheme before the `:`) and the combined digests differ.
+        static bool Differs(List<string?> a, List<string?> b)
+        {
+            if (a.Any(d => d is null) || b.Any(d => d is null))
+            {
+                return false;
+            }
+
+            static (string Schemes, string Digest) Combine(List<string?> parts)
+            {
+                var sorted = parts.Order(StringComparer.Ordinal).ToList();
+                return (string.Join("+", sorted.Select(d => d!.Split(':')[0])), CanonicalXml.Sha256(string.Join("\n", sorted)));
+            }
+
+            var (x, y) = (Combine(a), Combine(b));
+            return x.Schemes == y.Schemes && x.Digest != y.Digest;
         }
     }
 
@@ -851,7 +921,7 @@ public static partial class SolutionDiff
         "folder" => $"{u.Source}: {(u.Count == 1 ? "1 file" : $"{u.Count} files")} not compared by diff",
         "componentFamily" => $"{u.Source}: {u.Count} in the {u.Side} version not compared by diff: the other version's layout does not read them",
         _ => $"{u.Source}: 1 file not compared by diff",
-    };
+    } + (u.Side == "both" && u.ContentDiffers ? " (content differs)" : "");
 
     /// <summary>"field added", "field removed" or "field changed" for a value that is never printed; null when it is the same.</summary>
     private static string? Presence(string field, string? old, string? @new) =>

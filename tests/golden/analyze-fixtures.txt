@@ -44,6 +44,10 @@ tests/fixtures/alm-sample: ALMAcceleratorSampleSolution 0.0.0.0 (publisher catte
   warning PO011 Workflows/Smplerligforsk-37443C82-D03D-ED11-9DB0-0022482E56BE.json: Flow 'SÆmple Ø ærlig forsøk' is turned off.
   warning PO032 AppModules/cat_AlmAcceleratorSampleMda/AppModule.xml: App 'cat_AlmAcceleratorSampleMda' is shared only with System Administrator or System Customizer, so users without an admin role may not be able to open it.
   warning PO033 Roles/ALM Accelerator Sample Role.xml: Role 'ALM Accelerator Sample Role' has table privileges but none of prvReadAppModule, prvReadUser and prvReadUserQuery, so a user who holds only this role may not be able to open a model-driven app.
+tests/fixtures/both-pair/v1: BothPair 1.0.0.0 (publisher contosopub, prefix cnt)
+  no findings
+tests/fixtures/both-pair/v2: BothPair 1.0.0.1 (publisher contosopub, prefix cnt)
+  no findings
 tests/fixtures/coe-auditlogs: CenterofExcellenceAuditLogs 3.27.2 (publisher powerplatformadmin, prefix admin)
   requires CenterofExcellenceCoreComponents (4.4.1)
   warning PO005 Other/Customizations.xml: Connection reference 'admin_sharedadmin5foffice2036520management20api5f7fc9343cf45734fe_8f08c' is not used by any flow or app.
@@ -66,6 +70,10 @@ tests/fixtures/equipment-checkout: EquipmentCheckout 1.0.0.0 (publisher contoso,
   warning PO033 Roles/IT staff.xml: Role 'IT staff' has table privileges but none of prvReadAppModule, prvReadUser and prvReadUserQuery, so a user who holds only this role may not be able to open a model-driven app.
   warning PO034 Roles/Front desk.xml: Role 'Front desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.
   warning PO034 Roles/IT staff.xml: Role 'IT staff' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.
+tests/fixtures/flavour-pair/managed: FlavourPair 1.0.0.1 (publisher contosopub, prefix cnt)
+  no findings
+tests/fixtures/flavour-pair/unmanaged: FlavourPair 1.0.0.1 (publisher contosopub, prefix cnt)
+  no findings
 tests/fixtures/flow-credits: PowerOpsFlowCredits 1.0.0.0 (publisher demopub, prefix demo)
   no findings
 tests/fixtures/flow-limits: PowerOpsFlowLimits 1.0.0.0 (publisher demopub, prefix demo)
@@ -118,4 +126,4 @@ tests/fixtures/zips/Contoso_sample_1_0_0_1_managed.zip: Contoso_sample 1.0.0.1 (
   warning PO010 solution.xml: Publisher 'DefaultPublisherorg8a403877' (prefix 'new') is a default or generated publisher.
 tests/fixtures/zips/polymorphiclookupexamplesolution.zip: polymorphiclookupexamplesolution 1.0.0.0 (publisher examplepublisher, prefix sample)
   no findings
-27 solutions, 0 errors, 78 warnings
+31 solutions, 0 errors, 78 warnings

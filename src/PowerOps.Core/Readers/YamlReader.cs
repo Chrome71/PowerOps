@@ -483,7 +483,7 @@ public static partial class YamlReader
                     }
 
                     var id = StructuralReader.IdOrStem(SolutionParser.Text(sf, "formid"), stem);
-                    forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), formPath) { Stem = stem });
+                    forms.Add(StructuralReader.ReadForm(id, tableName, kind, sf, formPath) with { Stem = stem });
                 }
                 catch (InvalidDataException)
                 {
@@ -562,6 +562,24 @@ public static partial class YamlReader
             handled.Add(p);
         }
 
-        StructuralReader.AddFolderAndFileUncompared(solutionFiles.Where(p => !handled.Contains(p)), uncompared);
+        // Content digests are charged to what the diff budget has left without marking it exceeded.
+        string? HashFile(string p)
+        {
+            if (diffBudget.Exceeded)
+            {
+                return null;
+            }
+
+            try
+            {
+                return StructuralReader.HashStream(File.OpenRead(Path.Combine(root.Folder, p)), diffBudget);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        StructuralReader.AddFolderAndFileUncompared(solutionFiles.Where(p => !handled.Contains(p)), uncompared, HashFile);
     }
 }

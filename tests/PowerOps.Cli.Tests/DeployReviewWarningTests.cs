@@ -147,7 +147,7 @@ public class DeployReviewWarningTests : DeployTestBase
 
         Assert.Equal(0, r.Code);
         Assert.Equal(
-            $"warning: PowerOpsSeed.zip: {NoneRecords}\nnote: PowerOpsSeed.zip: docs/plans/m: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} besides the managed flag{Tail}\n",
+            $"warning: PowerOpsSeed.zip: {NoneRecords}\nnote: PowerOpsSeed.zip: docs/plans/m: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} besides the managed flag; 1 part not compared{Tail}\n",
             r.Err);
         Assert.DoesNotContain(_root, r.Err);
     }

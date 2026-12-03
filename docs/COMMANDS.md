@@ -200,7 +200,7 @@ A zip with two entries of the same name, and a flow file with a duplicate JSON k
 
 ## rules
 
-The rules, with a page for each: [docs/rules/](rules/README.md).
+`rules [--format text|json]` lists every rule with its severity, title, fix and docs link (`--json` is the older spelling of `--format json`, and wins over `--format text`). The rules, with a page for each: [docs/rules/](rules/README.md).
 
 ## diff
 
@@ -237,9 +237,11 @@ Environment variable current values are reported as changed, added or removed bu
 A canvas app whose `AppVersion` timestamp changed is reported as republished, since an edit changes the app package and the timestamp (two spellings of one instant are not a change).
 A canvas app's meta XML and its source are compared apart: the source is the `Src/*.pa.yaml` files inside its `.msapp` package (or the YAML layout's `Src` folder above), and its digest is compared only when both versions hold readable source.
 When only one version does, the app's formulas are not compared and that is not reported as `definition changed`: a `file` entry `CanvasApps/<app> (source)` in `uncompared` and a `canvas app '<app>' source: only the <old|new> version holds readable .pa.yaml source` line in `notCompared` say so.
+When neither does and a version's metadata names a `CanvasApps/<file>.msapp` package the solution doesn't hold (canvas packages are kept out of Git by default), the same `file` entry, on the side or sides that lack the package, and a `canvas app '<app>' source: neither version holds readable .msapp source` line say so.
+A form whose two versions differ only in `label` descriptions that one of them has empty is not changed when one solution is managed and the other unmanaged: a managed export empties some of them. A label text that changed, a label emptied between two solutions of one flavour, and any other edit are still `definition changed`.
 
 A solution exported as both flavours (`<Managed>2</Managed>` in `Solution.xml`, a folder with `_managed.xml` siblings) is compared in the flavour of its counterpart: its `_managed` files against a managed solution, its unmanaged files against an unmanaged one, and it differs from neither in the managed flag.
-Two such folders are compared in both flavours: the managed flavour of `form`, `view`, `appModule`, `role` and `rolePrivilege` too, and a change only that flavour holds is marked `(managed variant)`; an unreadable `_managed.xml` file is reported in `unread` like any other.
+Two such folders are compared in both flavours, also when only one of them holds `_managed.xml` files (the other's managed flavour is then its unmanaged files): the managed flavour of `form`, `view`, `appModule`, `role` and `rolePrivilege` too, and of an added or removed `table`, whose digest covers its forms and views; a change only that flavour holds is marked `(managed variant)`; an unreadable `_managed.xml` file is reported in `unread` like any other.
 
 A table of a segmented solution (a type 1 root component with behavior 1 or 2, an `Entity.xml` with no `EntityInfo`) is partial: its settings and columns are not compared and it gets no `missing-entity-info`, but its forms, views and ribbon are, so a form or view gained or lost is reported either way.
 
@@ -272,6 +274,7 @@ An empty `notCompared` (`complete: true`) therefore means every compared file an
 
 Remaining files, folders, uncompared `Customizations.xml` / `Other/*.xml` elements (including `WebResources/`, `PluginAssemblies/`, `AppModuleSiteMaps/`, binary `.msapp` packages, `Workflows/*.xaml`, and YAML `roles/` and `appmodules/`), unreadable or over-budget structural files (`unreadable-xml`, `missing-entity-info`, `read-budget`), duplicate structural keys (`duplicate-key`), and unreadable agent instructions or unsupported agent subcomponent kinds are reported in `notCompared` (as well as `unread` / `uncompared` in JSON, setting `complete: false`): one `note:` line on stderr per item (at most 20, then a count), and a `Not compared:` list in Markdown above the table.
 The exit code doesn't change, so `no changes in the parts compared; <n> not compared` means those parts were unread or not compared, not that they are equal.
+An uncompared folder, file or element that both versions hold carries a digest of its content (the files' bytes, or the canonical element and, in a zip, the web resource files it names), read within what the diff budget has left; when both digests were read the same way and differ, its `notCompared` line ends with ` (content differs)`. JSON keeps its shape: the flag is only in that line.
 When comparing an unpacked XML solution or exported zip directly against a Dataverse Git YAML solution, canonical/composite digests can report `definition changed` where exported XML includes elements or child ordering that YAML omits, and YAML `roles/` and `appmodules/` stay in `uncompared`.
 
 ## manifest
@@ -366,7 +369,7 @@ By default, URLs, GUIDs (with or without hyphens and braces) and email addresses
 
 ### Synopsis
 
-`dlp [path...] --policies <file> [--environment <id>] [--format text|json] [--fail-on prohibited|incomplete]` evaluates discovered solutions offline and read-only against one dated, closed-schema snapshot of the classic data policies covering an environment ([dlp-snapshot.schema.json](schemas/dlp-snapshot.schema.json)), taking the same `path` arguments as `analyze` and `inventory` (default `.`).
+`dlp [path...] --policies <file> [--environment <id>] [--format text|json] [--out <file>] [--fail-on prohibited|incomplete]` evaluates discovered solutions offline and read-only against one dated, closed-schema snapshot of the classic data policies covering an environment ([dlp-snapshot.schema.json](schemas/dlp-snapshot.schema.json)), taking the same `path` arguments as `analyze` and `inventory` (default `.`).
 
 ### Options
 
@@ -393,15 +396,15 @@ Policy and connector-group matching runs on raw connector ids before redaction. 
 ### Limits
 
 - **Snapshot only, no age gate:** `dlp` evaluates only the supplied snapshot and does not contact a live tenant (`pac admin` is not run). Callers check `capturedAt` to decide whether the snapshot is stale.
-- **Connectors a policy can't block:** Microsoft lists connectors that a classic data policy can't block, Dataverse and the Microsoft 365 standard ones among them (such as Office 365 Outlook, Office 365 Users, SharePoint, OneDrive for Business, Teams, Excel Online (Business), Approvals, Planner and Power BI) ([Connector classification](https://learn.microsoft.com/power-platform/admin/dlp-connector-classification)). Under `defaultGroup: "blocked"` such a connector that the policy doesn't list is read as Non-Business, not blocked. A connector the policy names in `blocked` is still blocked: the explicit entry is checked first.
+- **Connectors a policy can't block:** Microsoft lists connectors that a classic data policy can't block, Dataverse and the Microsoft 365 standard ones among them (such as Office 365 Outlook, Office 365 Users, SharePoint, OneDrive for Business, Teams, Excel Online (Business), Approvals, Planner and Power BI) ([Connector classification](https://learn.microsoft.com/power-platform/admin/dlp-connector-classification)). `dlp` holds the 25 connector ids that page names (verified against Learn on 2026-12-02). Under `defaultGroup: "blocked"` such a connector that the policy doesn't list is read as Non-Business, not blocked. A connector the policy names in `blocked` is still blocked: the explicit entry is checked first.
 - **Mistyped policy environments:** a mistyped environment id inside an `"only"` policy's `environments` list makes that policy not apply without warning. Always pass `--environment <id>` and verify snapshot inputs.
-- **Fail-closed offline coverage:** whenever at least one resource or overall gap exists, covered unverified surfaces report `incomplete` rather than `permitted` (unless an applicable policy already returns `prohibited`): `enumeration` not `"complete"`, `advancedConnectorPolicies` not `"none"`, applicable policy `scope: "unknown"`, an unlisted standard connector when `defaultGroup` is `null`, an unlisted custom connector (in that policy's own verdict too), an applicable `unsupported` restriction (such as endpoint filtering or connector action rules), an unreadable connector id, a non-business-rule workflow without readable cloud-flow `ClientData`, an `Http` or `HttpWebhook` flow action or trigger, a `Request` flow trigger, a declared or undeclared custom connector (unlisted custom connectors skip `policy.defaultGroup` offline because snapshots do not expose tenant URL-pattern rules vs environment-level rules), Copilot Studio agents or `agentTool` references, `notRead` items (so YAML-layout solutions always report `incomplete`), or symbolic links skipped inside a solution folder.
+- **Fail-closed offline coverage:** whenever at least one resource or overall gap exists, covered unverified surfaces report `incomplete` rather than `permitted` (unless an applicable policy already returns `prohibited`): `enumeration` not `"complete"`, `advancedConnectorPolicies` not `"none"`, applicable policy `scope: "unknown"`, an unlisted standard connector when `defaultGroup` is `null`, an unlisted custom connector (in that policy's own verdict too), an applicable `unsupported` restriction (such as endpoint filtering or connector action rules), an unreadable connector id, a desktop flow or non-server-side workflow (outside categories 0–4) without readable cloud-flow `ClientData`, an `Http` or `HttpWebhook` flow action or trigger, a `Request` flow trigger, a declared or undeclared custom connector (unlisted custom connectors skip `policy.defaultGroup` offline because snapshots do not expose tenant URL-pattern rules vs environment-level rules), Copilot Studio agents or `agentTool` references, `notRead` items (so YAML-layout solutions always report `incomplete`), or symbolic links skipped inside a solution folder.
 - **Discovery skip rules (`SolutionDiscovery`):** matching `analyze` and `inventory`, symbolic links (reparse points) and inaccessible directories encountered while scanning folders are skipped without appearing in `solutions`, `bin`, `obj`, `.git`, and `node_modules` folders are ignored, folder descent stops once a solution root is found, hitting the 100,000-folder cap exits `3`, and inside a scanned folder a `.zip` without the zip signature or with no root `solution.xml` entry is skipped (whereas an unreadable/over-cap real zip exits `3`, and an explicitly named `.zip` argument is taken as given). Inspect `solutions` (`solution:` lines) to verify every expected solution was loaded.
 - **Unmodeled component types:** readers inspect modeled solution components (cloud flows, canvas/custom-page/code-app metadata, agent `McpTool` references, declared custom connectors, and solution connection references); other solution components are not evaluated.
 
 ## test
 
-`test` runs offline flow tests: [Flow tests](FLOW-TESTS.md).
+`test [path] [--tests <dir>] [--format text|json|markdown] [--out <file>]` runs offline flow tests: [Flow tests](FLOW-TESTS.md).
 
 ## settings generate and settings validate
 
@@ -1004,8 +1007,8 @@ Everything else blocks:
   - `manage-agent.bundle.js push` and `publish` (the `copilot-studio` plugin's `manage-agent` skill; its other verbs pass when they are the word after the script, and any other call to the bundle is unreadable),
   - `msagent agent deploy` and `msagent agent package upload` (the preview Copilot Studio CLI; with any options before or between the words, published or not, to any deployment, Dev included, its help too, and as `msagent.exe` or with a path; a msagent call that isn't the route is unreadable when a word isn't literal and plain, holding a variable, a backtick, a `~`, a wildcard, a `^` or `#`, a `~` after its first character, or a leading `@`, when a redirection isn't plain, or when a `(` follows it or a `)` precedes it; in PowerShell only the route's text blocks),
   - `Import-CrmSolution`,
-  - `pac plugin push`, `pac data import`, `pac solution delete`, `pac solution publish` and `pac connector create`,
-  - any command that names the Dataverse message `DeleteAndPromote`,
+  - `pac plugin push`, `pac data import`, `pac solution delete`, `pac solution publish` and `pac connector create`, counted only in a command segment that names `pac` (or `Microsoft.PowerApps.CLI` or `Microsoft.PowerApps.CLI.Tool`, which `dnx` runs as pac) or whose command word the shell builds (`$CMD`, `${P}c`, after a `$(...)`), and in any segment once the command defines a function or alias, so `cd ~/pac && sf data import` passes,
+  - any command that names the Dataverse message `DeleteAndPromote`, or the Web API actions `UninstallSolution` (routed like `pac solution delete`), `PublishAllXml` or `PublishXml` (routed like `pac solution publish`), also percent-encoded once or twice (`Import%53olution`, `Delete%2541ndPromote`),
   - an agent's `powerops plan sign-off`, which records the person's sign-off,
   - any import in PowerShell, where `+` between strings, backticks and parentheses are joined first (`& ('p'+'ac') solution list`),
   - an agent's `powerops settings apply --apply`, which checks no review,

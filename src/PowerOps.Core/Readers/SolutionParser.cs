@@ -274,7 +274,8 @@ internal static partial class SolutionParser
             PowerPageComponents = powerPageComponents,
             CanvasFormulas = canvasFormulas,
             CanvasAppsWithoutSource = canvasWithoutSource,
-            CanvasAppsWithoutPackage = canvasWithoutPackage,
+            CanvasAppsWithoutPackage = [.. canvasWithoutPackage.Select(a => (a.Name, a.Path))],
+            CanvasAppsWithoutPackageKeys = [.. canvasWithoutPackage.Select(a => a.Key)],
             AppModules = appModules,
             SiteMaps = siteMaps,
             CanvasApps = canvasApps,
@@ -1109,7 +1110,7 @@ internal static partial class SolutionParser
     /// With structure, receives each app's canonical source digest keyed by its metadata `Name`, computed as the YAML layout computes it (the non-`_EditorState` `Src/*.pa.yaml` in ordinal order).
     /// The package itself stays uncompared: its other files (data sources, hosts, properties) are not read.
     /// </param>
-    private static (List<CanvasFormula> Formulas, List<string> WithoutSource, List<(string Name, string Path)> WithoutPackage) ReadMsapps(
+    private static (List<CanvasFormula> Formulas, List<string> WithoutSource, List<(string Name, string Path, string Key)> WithoutPackage) ReadMsapps(
         SolutionFiles files, Dictionary<string, string> paths, IEnumerable<XElement?> metadata, Dictionary<string, string>? digests = null)
     {
         var apps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1127,10 +1128,10 @@ internal static partial class SolutionParser
 
         var formulas = new List<CanvasFormula>();
         var withoutSource = new List<string>();
-        var withoutPackage = new List<(string Name, string Path)>();
+        var withoutPackage = new List<(string Name, string Path, string Key)>();
         if (files.OpenRead is { } open)
         {
-            withoutPackage.AddRange(apps.Where(a => MsappPath().IsMatch(a.Key) && !paths.ContainsKey(a.Key)).OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => (a.Value, a.Key)));
+            withoutPackage.AddRange(apps.Where(a => MsappPath().IsMatch(a.Key) && !paths.ContainsKey(a.Key)).OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => (a.Value, a.Key, keys[a.Key])));
             foreach (var msapp in paths.Values.Where(p => MsappPath().IsMatch(p)).Order(StringComparer.Ordinal))
             {
                 var name = apps.GetValueOrDefault(msapp) ?? FileName(msapp);
@@ -1452,7 +1453,7 @@ internal static partial class SolutionParser
                         }
                         else
                         {
-                            forms.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), customizationsPath!));
+                            forms.Add(StructuralReader.ReadForm(id, tableName, kind, sf, customizationsPath!));
                         }
                     }
                 }
@@ -1511,7 +1512,7 @@ internal static partial class SolutionParser
                     foreach (var sf in systemForms)
                     {
                         var id = StructuralReader.IdOrStem(Text(sf, "formid"), stem);
-                        into.Add(new SolutionForm(id, tableName, kind, CanonicalXml.Sha256(CanonicalXml.CanonicalText(sf)), chosen.Path) { Stem = stem });
+                        into.Add(StructuralReader.ReadForm(id, tableName, kind, sf, chosen.Path) with { Stem = stem });
                     }
                 }
                 catch (InvalidDataException)
@@ -1601,9 +1602,8 @@ internal static partial class SolutionParser
             tables.AddRange(StructuralReader.PartialTables(shells, forms, views, segmented));
         }
 
-        // Uncompared customizations elements + unpacked Other/<Name>.xml normalization + remaining folders/files.
-        StructuralReader.AddCustomizationsUncompared(customizations, uncompared);
-
+        // Unpacked Other/<Name>.xml normalization, uncompared customizations elements, then remaining folders/files. Content digests come last,
+        // charged to what the diff budget has left without ever marking it exceeded, so they change nothing that was read.
         var handled = new HashSet<string>(comparedPaths, StringComparer.OrdinalIgnoreCase)
         {
             "solution.xml",
@@ -1623,6 +1623,7 @@ internal static partial class SolutionParser
             }
         }
 
+        var otherRoots = new List<(int Index, XElement Root)>();
         foreach (var p in paths.Values.Where(p => OtherXmlPath().IsMatch(p) && !handled.Contains(p)).Order(StringComparer.Ordinal))
         {
             handled.Add(p);
@@ -1638,6 +1639,7 @@ internal static partial class SolutionParser
                 var count = docRoot.Elements().Count();
                 if (count >= 1)
                 {
+                    otherRoots.Add((uncompared.Count, docRoot));
                     uncompared.Add(new UncomparedItem("customizationsElement", docRoot.Name.LocalName, count));
                 }
             }
@@ -1648,6 +1650,55 @@ internal static partial class SolutionParser
             }
         }
 
-        StructuralReader.AddFolderAndFileUncompared(paths.Values.Where(p => !handled.Contains(p)), uncompared);
+        string? HashFile(string path)
+        {
+            if (diffBudget.Exceeded || files.OpenRead is not { } open || !paths.TryGetValue(path, out var actual))
+            {
+                return null;
+            }
+
+            try
+            {
+                return StructuralReader.HashStream(open(actual), diffBudget);
+            }
+            catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        // `element:` and the canonical element; a zip's web resources also cover the content file each names.
+        string? ElementDigest(XElement elem)
+        {
+            if (diffBudget.Exceeded)
+            {
+                return null;
+            }
+
+            var lines = new List<string> { CanonicalXml.CanonicalText(elem) };
+            if (elem.Name.LocalName.Equals("WebResources", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var name in elem.Elements("WebResource").Select(w => Text(w, "FileName")?.Replace('\\', '/').TrimStart('/')).OfType<string>()
+                    .Where(paths.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))
+                {
+                    if (HashFile(name) is not { } h)
+                    {
+                        return null;
+                    }
+
+                    lines.Add($"{name.ToLowerInvariant()}={h}");
+                }
+            }
+
+            return "element:" + CanonicalXml.Sha256(string.Join("\n", lines));
+        }
+
+        foreach (var (index, root) in otherRoots)
+        {
+            uncompared[index] = uncompared[index] with { ContentDigest = ElementDigest(root) };
+        }
+
+        StructuralReader.AddCustomizationsUncompared(customizations, uncompared, ElementDigest);
+        StructuralReader.AddFolderAndFileUncompared(paths.Values.Where(p => !handled.Contains(p)), uncompared, HashFile);
     }
 }

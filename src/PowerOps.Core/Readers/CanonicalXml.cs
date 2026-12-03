@@ -31,6 +31,19 @@ internal static class CanonicalXml
         return Sha256(CanonicalText(clone));
     }
 
+    /// <summary>
+    /// A form's digest, the digest with every `label`'s `description` removed, and those descriptions ("" when absent) in document order:
+    /// a managed export can empty a label's description, which diff then tells from a real edit.
+    /// </summary>
+    public static (string Digest, string StructureDigest, IReadOnlyList<string> LabelDescriptions) FormLabelCanonical(XElement form)
+    {
+        var clone = new XElement(form);
+        var labels = clone.Descendants().Where(e => e.Name.LocalName.Equals("label", StringComparison.OrdinalIgnoreCase)).ToList();
+        var descriptions = labels.Select(l => (string?)l.Attribute("description") ?? "").ToList();
+        labels.ForEach(l => l.Attribute("description")?.Remove());
+        return (Sha256(CanonicalText(form)), Sha256(CanonicalText(clone)), descriptions);
+    }
+
     public static (string SettingsDigest, string Digest) ColumnDigests(XElement attribute)
     {
         var digest = Sha256(CanonicalText(attribute));

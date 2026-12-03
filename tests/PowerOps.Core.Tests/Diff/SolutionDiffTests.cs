@@ -25,14 +25,9 @@ public class SolutionDiffTests
     }
 
     [Fact]
-    public void Managed_and_unmanaged_sample_differ_only_in_the_managed_flag_and_three_form_labels() =>
+    public void Managed_and_unmanaged_sample_differ_only_in_the_managed_flag_since_the_form_labels_the_managed_export_empties_are_not_changes() =>
         Assert.Equal(
-            [
-                "Changed solution managed: unmanaged → managed (same-version)",
-                "Changed form 1cb17ce3-e2be-440e-98ed-6f06156604bd [sample_Example quick]: definition changed (same-version)",
-                "Changed form e09d1357-f985-4eb5-ae1a-b5ee5527b327 [sample_Example main]: definition changed (same-version)",
-                "Changed form f3ece9e8-ac5b-4f58-bad5-70279de6fb6d [sample_Example card]: definition changed (same-version)",
-            ],
+            ["Changed solution managed: unmanaged → managed (same-version)"],
             DiffPaths(Fx("zips", "ColumnLevelSecuritySampleSolution.zip"), Fx("zips", "ColumnLevelSecuritySampleSolution_managed.zip")));
 
     [Fact]
@@ -1328,7 +1323,7 @@ public class SolutionDiffTests
             SolutionLoader.Load(orphanV1.Path, new LoadContext { IncludeStructure = true }),
             SolutionLoader.Load(orphanV2.Path, new LoadContext { IncludeStructure = true }));
         Assert.False(orphanDiskDiff.Complete);
-        Assert.Contains("Entities/: 1 file not compared by diff", orphanDiskDiff.NotCompared);
+        Assert.Contains("Entities/: 1 file not compared by diff (content differs)", orphanDiskDiff.NotCompared);
 
         // L1: notCompared matches the canonical sorted order of unread then uncompared.
         var unsortedOld = B.Empty() with

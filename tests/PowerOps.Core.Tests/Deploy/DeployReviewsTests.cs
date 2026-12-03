@@ -274,7 +274,7 @@ public class DeployReviewsTests : IDisposable
     private const string Tail = "; business-rule XAML compared by name, category and state only; this is evidence, not a link";
 
     private static string Note(string folders, int changes) =>
-        $"{folders}: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} change{(changes == 1 ? "" : "s")} besides the managed flag{Tail}";
+        $"{folders}: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} change{(changes == 1 ? "" : "s")} besides the managed flag; 1 part not compared{Tail}";
 
     private static string Count(int reports) =>
         $"{reports} ready report{(reports == 1 ? "" : "s")} under docs/plans reviewed this solution, each in an input that changed since the review; none was compared with the zip";
@@ -462,7 +462,7 @@ public class DeployReviewsTests : IDisposable
             Solution = zipBase.Solution with { Unread = [new UnreadItem("table", "stx_Shell", "missing-entity-info")] },
         };
         Assert.Equal(
-            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 0 changes besides the managed flag; diff could not read 1 part{Tail}"],
+            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 0 changes besides the managed flag; diff could not read 1 part; 1 part not compared{Tail}"],
             Notes(plans, onlyUnread));
 
         var agent = new Agent("demo_Agent", "bots/demo_Agent/bot.xml", null, null, "Instructions", "bots/demo_Agent/configuration.json", [])
@@ -478,7 +478,7 @@ public class DeployReviewsTests : IDisposable
             },
         };
         Assert.Equal(
-            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 1 change besides the managed flag; 2 parts not compared{Tail}"],
+            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 1 change besides the managed flag; 3 parts not compared{Tail}"],
             Notes(plans, onlyUncompared));
 
         var both = zipBase with
@@ -490,7 +490,7 @@ public class DeployReviewsTests : IDisposable
             },
         };
         Assert.Equal(
-            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 0 changes besides the managed flag; diff could not read 2 parts; 1 part not compared{Tail}"],
+            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 0 changes besides the managed flag; diff could not read 2 parts; 2 parts not compared{Tail}"],
             Notes(plans, both));
     }
 }

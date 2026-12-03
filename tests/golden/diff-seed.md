@@ -4,6 +4,10 @@
 
 2 changes (1 added, 0 removed, 1 changed)
 
+**Not compared:**
+
+- canvas app 'pops\_workitems\_2af60' source: neither version holds readable .msapp source, so its formulas are not compared
+
 - `connection-reference`: A connection reference was added or removed.
 - `same-version`: The two solutions differ but carry the same version number, so importing the new one is not an upgrade: deploy plan skips it; raise the version.
 

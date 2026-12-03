@@ -54,6 +54,18 @@ internal sealed class ReadBudget(
         }
     }
 
+    /// <summary>Takes <paramref name="bytes"/> when that many are left and returns true; otherwise takes none and returns false without marking the budget exceeded (for a read diff may skip).</summary>
+    public bool TryConsume(long bytes)
+    {
+        if (bytes > _remaining)
+        {
+            return false;
+        }
+
+        _remaining -= bytes;
+        return true;
+    }
+
     public void Consume(long bytes, string name)
     {
         _remaining -= bytes;

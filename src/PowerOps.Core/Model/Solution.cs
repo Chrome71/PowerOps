@@ -41,6 +41,9 @@ public sealed record Solution(
     /// <summary>The canvas apps (name, then the package path) whose metadata names a `CanvasApps/&lt;file&gt;.msapp` the solution doesn't hold, in the layouts that open packages; empty otherwise (M96).</summary>
     public IReadOnlyList<(string Name, string Path)> CanvasAppsWithoutPackage { get; init; } = [];
 
+    /// <summary>The metadata `Name`s (trimmed, `(unnamed)` when empty) of <see cref="CanvasAppsWithoutPackage"/>, as diff keys canvas apps.</summary>
+    internal IReadOnlyList<string> CanvasAppsWithoutPackageKeys { get; init; } = [];
+
     /// <summary>The model-driven app modules of `AppModules/` or the `customizations.xml` `AppModules` element; empty when the solution has none.</summary>
     public IReadOnlyList<AppModule> AppModules { get; init; } = AppModules ?? [];
 
@@ -197,6 +200,12 @@ public sealed record SolutionForm(string Id, string Table, string Kind, string D
 {
     /// <summary>The file stem (or YAML folder) the form was read from, without `_managed`; null for a form inline in `customizations.xml`.</summary>
     internal string? Stem { get; init; }
+
+    /// <summary>The digest of the form with every `label` element's `description` removed; null when not computed.</summary>
+    internal string? StructureDigest { get; init; }
+
+    /// <summary>Each `label` element's `description` ("" when absent), in document order; null when not computed.</summary>
+    internal IReadOnlyList<string>? LabelDescriptions { get; init; }
 }
 
 public sealed record SolutionView(string Id, string Table, string? Name, string Digest, string File)
@@ -214,7 +223,15 @@ public sealed record UnreadItem(string Kind, string Key, string Reason)
 /// <summary>The table, form kind (null for a view) and file stem (null when inline) of an unreadable form or view.</summary>
 internal sealed record UnreadScope(string? Table, string? Kind, string? FileStem);
 
-public sealed record UncomparedItem(string Kind, string Source, int Count);
+public sealed record UncomparedItem(string Kind, string Source, int Count)
+{
+    /// <summary>A digest of the item's content, prefixed with how it was computed, so diff can tell two versions apart; null when not computed (over the read budget or unreadable). Not part of equality.</summary>
+    internal string? ContentDigest { get; init; }
+
+    public bool Equals(UncomparedItem? other) => other is not null && (Kind, Source, Count) == (other.Kind, other.Source, other.Count);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, Source, Count);
+}
 
 /// <summary>A site map: `Pages` are the `Page` targets of its `SubArea`s, `GenPageIds` the normalized `GenPageId` targets (generative pages).</summary>
 public sealed record SiteMap(string UniqueName, IReadOnlyList<string> Pages, IReadOnlyList<string> GenPageIds, string File)

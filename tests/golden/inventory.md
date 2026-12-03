@@ -340,6 +340,74 @@ None.
 
 None.
 
+## tests/fixtures/both-pair/v1 (BothPair)
+
+### licenceDrivers
+
+None.
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+None.
+
+## tests/fixtures/both-pair/v2 (BothPair)
+
+### licenceDrivers
+
+None.
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+None.
+
 ## tests/fixtures/coe-auditlogs (CenterofExcellenceAuditLogs)
 
 ### licenceDrivers
@@ -432,6 +500,74 @@ None.
 | Driver | Needs | Where | Sources |
 |---|---|---|---|
 | model-driven-app | A model-driven app is premium: its users need Power Apps Premium or per app. | equipment\_checkout\_a1a05935 | https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq |
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+None.
+
+## tests/fixtures/flavour-pair/managed (FlavourPair)
+
+### licenceDrivers
+
+None.
+
+### notClassified
+
+None.
+
+### connectors
+
+None.
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+None.
+
+## tests/fixtures/flavour-pair/unmanaged (FlavourPair)
+
+### licenceDrivers
+
+None.
 
 ### notClassified
 

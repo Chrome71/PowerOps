@@ -181,11 +181,48 @@ public partial class DocsDriftTests
             .Select(o => o.Name).Where(n => !named.Contains(n)).Distinct().Order(StringComparer.Ordinal)];
     }
 
+    // Stricter: each top-level command's long options are named in its own `## <command>` sections (a heading such as `## analyze and baseline` or `## deploy plan` names the command first or after "and").
+    internal static List<string> UndocumentedSectionOptions(string text)
+    {
+        var sections = text.Split("\n## ").Skip(1).Select(s => (Heading: s[..(s.IndexOf('\n') is var n and >= 0 ? n : s.Length)].Trim(), Body: s)).ToList();
+        var problems = new List<string>();
+        foreach (var command in Tree.Subcommands)
+        {
+            var own = sections.Where(s => s.Heading == command.Name || s.Heading.StartsWith(command.Name + " ", StringComparison.Ordinal) || s.Heading.Contains(" and " + command.Name, StringComparison.Ordinal)).ToList();
+            if (own.Count == 0)
+            {
+                problems.Add($"{command.Name}: no section");
+                continue;
+            }
+
+            var named = own.SelectMany(s => Flag().Matches(s.Body)).Select(m => m.Value).ToHashSet(StringComparer.Ordinal);
+            problems.AddRange(Every(command).SelectMany(c => c.Options).Where(o => !o.Hidden && o.Name.StartsWith("--", StringComparison.Ordinal) && !named.Contains(o.Name))
+                .Select(o => $"{command.Name} {o.Name}").Distinct().Order(StringComparer.Ordinal));
+        }
+
+        return problems;
+    }
+
     [Fact]
     public void Every_option_of_every_command_is_in_the_command_reference()
     {
         Assert.Empty(UndocumentedOptions(Page("docs/COMMANDS.md")));
         Assert.Contains("--policies", UndocumentedOptions(Page("docs/COMMANDS.md").Replace("--policies", "--policy", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Every_option_of_every_command_is_in_that_commands_own_section()
+    {
+        var page = Page("docs/COMMANDS.md");
+        Assert.Empty(UndocumentedSectionOptions(page));
+
+        // An option named only in another command's section is still missing from its own.
+        var dlp = page.IndexOf("\n## dlp\n", StringComparison.Ordinal);
+        var next = page.IndexOf("\n## ", dlp + 1, StringComparison.Ordinal);
+        var withoutOut = page[..dlp] + page[dlp..next].Replace("--out", "--outfile", StringComparison.Ordinal) + page[next..];
+        Assert.Contains("dlp --out", UndocumentedSectionOptions(withoutOut));
+        Assert.Empty(UndocumentedOptions(withoutOut));
+        Assert.Contains("mcp: no section", UndocumentedSectionOptions(page.Replace("\n## mcp\n", "\n## mcpx\n", StringComparison.Ordinal)));
     }
 
     [Fact]

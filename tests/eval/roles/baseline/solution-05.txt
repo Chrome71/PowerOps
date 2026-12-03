@@ -19,6 +19,7 @@ PowerOpsSeed 1.0.0.0 → PowerOpsSeed 1.2.0.0
   added column pops_WorkItem.pops_notes
 4 changes (2 added, 0 removed, 2 changed)
 stderr:
+note: canvas app 'pops_workitems_2af60' source: neither version holds readable .msapp source, so its formulas are not compared
 note: FieldSecurityProfiles/: 1 file not compared by diff
 exit code: 1
 

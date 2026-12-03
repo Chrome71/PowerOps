@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Xml.Linq;
 
 using PowerOps.Core.Model;
@@ -62,6 +63,12 @@ internal static class StructuralReader
             SolutionParser.Text(attribute, "RequiredLevel"),
             settingsDigest,
             digest);
+    }
+
+    public static SolutionForm ReadForm(string id, string table, string kind, XElement systemForm, string file)
+    {
+        var (digest, structure, labels) = CanonicalXml.FormLabelCanonical(systemForm);
+        return new SolutionForm(id, table, kind, digest, file) { StructureDigest = structure, LabelDescriptions = labels };
     }
 
     public static SolutionRelationship ReadRelationship(XElement relationship, string file)
@@ -147,7 +154,51 @@ internal static class StructuralReader
         return SolutionParser.NormalizeId(stem) ?? stem;
     }
 
-    public static void AddCustomizationsUncompared(XElement? customizations, List<UncomparedItem> uncompared)
+    /// <summary>The SHA-256 of a stream's bytes, charged to <paramref name="budget"/> without ever marking it exceeded; null past its per-file cap or what it has left.</summary>
+    public static string? HashStream(Stream source, ReadBudget budget)
+    {
+        using var stream = source;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var chunk = new byte[81920];
+        long total = 0;
+        int n;
+        while ((n = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            if ((total += n) > budget.MaxFileBytes || !budget.TryConsume(n))
+            {
+                return null;
+            }
+
+            hash.AppendData(chunk, 0, n);
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    /// <summary>`files:` and a digest of each file's path and content hash in ordinal path order; null without <paramref name="hashFile"/> or when a file can't be hashed.</summary>
+    private static string? FilesDigest(IEnumerable<string> files, Func<string, string?>? hashFile)
+    {
+        if (hashFile is null)
+        {
+            return null;
+        }
+
+        var lines = new List<string>();
+        foreach (var f in files.Order(StringComparer.Ordinal))
+        {
+            if (hashFile(f) is not { } h)
+            {
+                return null;
+            }
+
+            lines.Add($"{f.ToLowerInvariant()}={h}");
+        }
+
+        return "files:" + CanonicalXml.Sha256(string.Join("\n", lines));
+    }
+
+    /// <param name="digest">Gives an element's content digest (null when it can't); without it no digest is set.</param>
+    public static void AddCustomizationsUncompared(XElement? customizations, List<UncomparedItem> uncompared, Func<XElement, string?>? digest = null)
     {
         foreach (var elem in customizations?.Elements() ?? [])
         {
@@ -159,7 +210,7 @@ internal static class StructuralReader
             var count = elem.Elements().Count();
             if (count >= 1)
             {
-                uncompared.Add(new UncomparedItem("customizationsElement", elem.Name.LocalName, count));
+                uncompared.Add(new UncomparedItem("customizationsElement", elem.Name.LocalName, count) { ContentDigest = digest?.Invoke(elem) });
             }
         }
     }
@@ -183,7 +234,8 @@ internal static class StructuralReader
     /// `Dashboards/*.xml`, `OptionSets/*.xml` (or YAML), `Connectors/*.xml` (with their asset files) and `Controls/&lt;name&gt;/` are counted as the `customizationsElement`
     /// an exported zip holds them in, one per component, so a folder and its zip report them alike.
     /// </summary>
-    public static void AddFolderAndFileUncompared(IEnumerable<string> remainingPaths, List<UncomparedItem> uncompared)
+    /// <param name="hashFile">Gives a file's content hash (null when over the budget or unreadable), so each item carries a digest of its files; without it none is set.</param>
+    public static void AddFolderAndFileUncompared(IEnumerable<string> remainingPaths, List<UncomparedItem> uncompared, Func<string, string?>? hashFile = null)
     {
         var remaining = remainingPaths.ToList();
         var siteMaps = remaining
@@ -193,16 +245,20 @@ internal static class StructuralReader
             .Where(p => p.StartsWith("WebResources/", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".data.xml", StringComparison.OrdinalIgnoreCase))
             .ToList();
         var absorbed = new HashSet<string>(siteMaps.Concat(webResources), StringComparer.OrdinalIgnoreCase);
-        var all = remaining.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        absorbed.UnionWith(webResources.Select(p => p[..^".data.xml".Length]).Where(all.Contains));
+        var contentNames = webResources.Select(p => p[..^".data.xml".Length]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var webContent = remaining.Where(contentNames.Contains).ToList();
+        absorbed.UnionWith(webContent);
         if (siteMaps.Count > 0)
         {
-            uncompared.Add(new UncomparedItem("customizationsElement", "AppModuleSiteMaps", siteMaps.Select(p => p.Split('/')[1]).Distinct(StringComparer.OrdinalIgnoreCase).Count()));
+            uncompared.Add(new UncomparedItem("customizationsElement", "AppModuleSiteMaps", siteMaps.Select(p => p.Split('/')[1]).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+            {
+                ContentDigest = FilesDigest(siteMaps, hashFile),
+            });
         }
 
         if (webResources.Count > 0)
         {
-            uncompared.Add(new UncomparedItem("customizationsElement", "WebResources", webResources.Count));
+            uncompared.Add(new UncomparedItem("customizationsElement", "WebResources", webResources.Count) { ContentDigest = FilesDigest(webResources.Concat(webContent), hashFile) });
         }
 
         // The other split folders: one component per file (per folder for a control), counted as the element an exported zip holds them in. A zip's own files
@@ -211,19 +267,28 @@ internal static class StructuralReader
         {
             var files = remaining.Where(p => splitInto.Any(f => p.StartsWith(f, StringComparison.OrdinalIgnoreCase))).ToList();
             var units = files.Select(unit).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            var counted = uncompared.Any(u => u.Kind == "customizationsElement" && u.Source.Equals(element, StringComparison.OrdinalIgnoreCase));
-            if (units > 0 && !counted)
+            var counted = uncompared.FindIndex(u => u.Kind == "customizationsElement" && u.Source.Equals(element, StringComparison.OrdinalIgnoreCase));
+            if (units > 0 && counted < 0)
             {
-                uncompared.Add(new UncomparedItem("customizationsElement", element, units));
+                uncompared.Add(new UncomparedItem("customizationsElement", element, units) { ContentDigest = FilesDigest(files, hashFile) });
+            }
+            else if (counted >= 0 && files.Count > 0)
+            {
+                // The element's own files of a zip (a connector's definition) are part of its content.
+                var e = uncompared[counted];
+                uncompared[counted] = e with
+                {
+                    ContentDigest = e.ContentDigest is { } d && FilesDigest(files, hashFile) is { } f ? d.Split(':')[0] + ":" + CanonicalXml.Sha256($"{d}\n{f}") : null,
+                };
             }
 
-            if (units > 0 || counted)
+            if (units > 0 || counted >= 0)
             {
                 absorbed.UnionWith(files);
             }
         }
 
-        var folders = new Dictionary<string, (string Source, int Count)>(StringComparer.OrdinalIgnoreCase);
+        var folders = new Dictionary<string, (string Source, List<string> Files)>(StringComparer.OrdinalIgnoreCase);
         var rootFiles = new List<string>();
         foreach (var p in remaining.Where(p => !absorbed.Contains(p)).Order(StringComparer.Ordinal))
         {
@@ -235,19 +300,22 @@ internal static class StructuralReader
             }
 
             var folder = p[..(slash + 1)];
-            folders[folder] = folders.TryGetValue(folder, out var existing)
-                ? (existing.Source, existing.Count + 1)
-                : (folder, 1);
+            if (!folders.TryGetValue(folder, out var existing))
+            {
+                folders[folder] = existing = (folder, []);
+            }
+
+            existing.Files.Add(p);
         }
 
         foreach (var entry in folders.Values.OrderBy(x => x.Source, StringComparer.OrdinalIgnoreCase))
         {
-            uncompared.Add(new UncomparedItem("folder", entry.Source, entry.Count));
+            uncompared.Add(new UncomparedItem("folder", entry.Source, entry.Files.Count) { ContentDigest = FilesDigest(entry.Files, hashFile) });
         }
 
         foreach (var file in rootFiles.Order(StringComparer.OrdinalIgnoreCase))
         {
-            uncompared.Add(new UncomparedItem("file", file, 1));
+            uncompared.Add(new UncomparedItem("file", file, 1) { ContentDigest = FilesDigest([file], hashFile) });
         }
     }
 }

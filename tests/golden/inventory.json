@@ -898,6 +898,30 @@
       "notRead": []
     },
     {
+      "path": "tests/fixtures/both-pair/v1",
+      "uniqueName": "BothPair",
+      "licenceDrivers": [],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": []
+    },
+    {
+      "path": "tests/fixtures/both-pair/v2",
+      "uniqueName": "BothPair",
+      "licenceDrivers": [],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": []
+    },
+    {
       "path": "tests/fixtures/coe-auditlogs",
       "uniqueName": "CenterofExcellenceAuditLogs",
       "licenceDrivers": [
@@ -1022,6 +1046,30 @@
           ]
         }
       ],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": []
+    },
+    {
+      "path": "tests/fixtures/flavour-pair/managed",
+      "uniqueName": "FlavourPair",
+      "licenceDrivers": [],
+      "notClassified": [],
+      "connectors": [],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": []
+    },
+    {
+      "path": "tests/fixtures/flavour-pair/unmanaged",
+      "uniqueName": "FlavourPair",
+      "licenceDrivers": [],
       "notClassified": [],
       "connectors": [],
       "customConnectors": [],

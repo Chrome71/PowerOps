@@ -42,7 +42,7 @@ public class DiffCommandTests : IDisposable
         var (code, output, err) = Run("diff", V1, V2);
 
         Assert.Equal(1, code);
-        Assert.Equal("", err);
+        Assert.Equal($"note: {SeedCanvas}\n", err.ReplaceLineEndings("\n"));
         Golden.Verify(output, "diff-seed.txt");
     }
 
@@ -208,6 +208,7 @@ public class DiffCommandTests : IDisposable
         [
             "agent 'demo_agent': instructions not compared: neither version has instructions PowerOps can read (the text of a single Custom GPT component, or of configuration.json's segments when the agent has no Custom GPT component)",
             "agent 'demo_agent': 1 component not read as tools, so a change to it is not compared: 1 'Widget'",
+            SeedCanvas,
         ];
 
         foreach (var (a, b, line) in new[] { (old, @new, "removed agentTool demo_agent.tool.Work [risk: removed-component, agent-tool, same-version]"), (@new, old, "added agentTool demo_agent.tool.Work [risk: agent-tool, same-version]") })
@@ -231,6 +232,9 @@ public class DiffCommandTests : IDisposable
     private static readonly string Learn = "cr123_loanhelper_abc123.tool.MicrosoftLearnDocsMCP-MicrosoftLearnDocsMCPServer_Liw";
 
     // The new-UI agent's settings component (type 18) is not compared, so every diff of it says so, once.
+    // Neither seed version holds its canvas app's package, so its formulas are not compared (Wave I).
+    private const string SeedCanvas = "canvas app 'pops_workitems_2af60' source: neither version holds readable .msapp source, so its formulas are not compared";
+
     private const string NewUiSettings = "agent 'cr123_loanhelper_abc123': 1 component not read as tools, so a change to it is not compared: 1 'componenttype 18'";
 
     [Theory]
@@ -312,7 +316,7 @@ public class DiffCommandTests : IDisposable
         var (code, output, err) = Run("diff", old, @new);
 
         Assert.Equal(1, code);
-        Assert.Equal("", err);
+        Assert.Equal($"note: {SeedCanvas}\n", err.ReplaceLineEndings("\n"));
         Golden.Verify(output, "diff-agents.txt");
     }
 

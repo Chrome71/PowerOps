@@ -43,13 +43,22 @@
       "mode": "semantic"
     }
   ],
-  "notCompared": [],
+  "notCompared": [
+    "canvas app 'pops_workitems_2af60' source: neither version holds readable .msapp source, so its formulas are not compared"
+  ],
   "summary": {
     "added": 1,
     "removed": 0,
     "changed": 2
   },
-  "complete": true,
+  "complete": false,
   "unread": [],
-  "uncompared": []
+  "uncompared": [
+    {
+      "kind": "file",
+      "source": "CanvasApps/pops_workitems_2af60 (source)",
+      "side": "both",
+      "count": 1
+    }
+  ]
 }

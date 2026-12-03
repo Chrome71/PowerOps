@@ -21,6 +21,8 @@ PowerOpsSeed 1.0.0.0 → PowerOpsSeed 1.1.0.0
   added environmentVariable pops_SummaryMailbox [risk: environment-variable]
   added workflow Email daily work item summary (00000000-0000-0000-0000-000000000f41)
 5 changes (4 added, 0 removed, 1 changed)
+stderr:
+note: canvas app 'pops_workitems_2af60' source: neither version holds readable .msapp source, so its formulas are not compared
 exit code: 1
 
 $ powerops settings validate solution/current --settings settings.json

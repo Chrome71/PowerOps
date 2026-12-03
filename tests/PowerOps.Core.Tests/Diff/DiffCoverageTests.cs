@@ -578,4 +578,206 @@ public class DiffCoverageTests
         Assert.Equal(["agent 'demo_agent': 2 components not read as tools, so a change to them is not compared: 1 'AdaptiveDialog', 1 'componenttype 16'"], diff.NotCompared);
         Assert.False(diff.Complete);
     }
+
+    // ---- Wave I ----
+
+    private static string[] Plain(DiffResult d) => [.. Lines(d).Select(l => l.Replace(" (same-version)", ""))];
+
+    [Fact]
+    public void A_both_folder_without_managed_overrides_is_compared_in_the_managed_flavour_against_one_with_them_either_way()
+    {
+        using var plain = Flavoured("2", "same", "Basic");
+        using var overridden = Flavoured("2", "same", "Basic", managedFormLabel: "managed", managedLevel: "Global");
+        var (p, o) = (Load(plain.Path), Load(overridden.Path));
+        Assert.Null(p.ManagedVariant);
+
+        Assert.Equal(
+            ["Changed rolePrivilege 00000000-0000-0000-0000-000000000005/prvRead: level: Basic → Global (managed variant)", $"Changed form {G1}: definition changed (managed variant)"],
+            Plain(SolutionDiff.Compare(p, o)));
+        Assert.Equal(
+            ["Changed rolePrivilege 00000000-0000-0000-0000-000000000005/prvRead: level: Global → Basic (managed variant)", $"Changed form {G1}: definition changed (managed variant)"],
+            Plain(SolutionDiff.Compare(o, p)));
+        Assert.Empty(SolutionDiff.Compare(p, p).Changes);
+    }
+
+    [Fact]
+    public void An_added_table_whose_managed_form_differs_gets_a_managed_variant_row_and_one_alike_does_not()
+    {
+        static TempFolder Table(string? managedLabel)
+        {
+            var t = new TempFolder()
+                .Write("Other/Solution.xml", SolutionXml.Manifest(managed: "2"))
+                .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+                .Write($"Entities/stx_Item/FormXml/main/{{{G1}}}.xml", Form(G1, "unmanaged"));
+            return managedLabel is null ? t : t.Write($"Entities/stx_Item/FormXml/main/{{{G1}}}_managed.xml", Form(G1, managedLabel));
+        }
+
+        using var empty = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest(managed: "2"));
+        using var differs = Table("managed");
+        using var alike = Table("unmanaged");
+
+        var added = SolutionDiff.Compare(Load(empty.Path), Load(differs.Path));
+        Assert.Equal(["Added table stx_Item", "Added table stx_Item: (managed variant)"], Plain(added));
+        var rows = added.Changes.Where(c => c.Component == "table").ToList();
+        Assert.NotEqual(rows[0].AfterDigest, rows[1].AfterDigest);
+
+        Assert.Equal(["Added table stx_Item"], Plain(SolutionDiff.Compare(Load(empty.Path), Load(alike.Path))));
+        Assert.Equal(["Removed table stx_Item", "Removed table stx_Item: (managed variant)"], Plain(SolutionDiff.Compare(Load(differs.Path), Load(empty.Path))));
+    }
+
+    [Fact]
+    public void A_canvas_app_whose_package_a_version_does_not_hold_is_reported_with_the_side_that_lacks_it()
+    {
+        static Solution Missing(Solution s) => s with { CanvasAppsWithoutPackageKeys = ["demo_app"] };
+        var (bare, missing) = (Canvas("2026-01-01T00:00:00Z", null), Missing(Canvas("2026-01-01T00:00:00Z", null)));
+        const string Note = "canvas app 'demo_app' source: neither version holds readable .msapp source, so its formulas are not compared";
+
+        var both = SolutionDiff.Compare(missing, missing);
+        Assert.Equal([new UncomparedEntry("file", "CanvasApps/demo_app (source)", "both", 1)], both.Uncompared);
+        Assert.Equal([Note], both.NotCompared);
+        Assert.False(both.Complete);
+        Assert.Equal("old", Assert.Single(SolutionDiff.Compare(missing, bare).Uncompared).Side);
+        Assert.Equal("new", Assert.Single(SolutionDiff.Compare(bare, missing).Uncompared).Side);
+
+        // No package named and missing: as before, nothing to report.
+        Assert.True(SolutionDiff.Compare(bare, bare).Complete);
+
+        // The reader keys the app by its metadata Name, as diff does.
+        using var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("CanvasApps/demo_app.meta.xml", "<CanvasApp><Name> demo_app </Name><DisplayName>Demo</DisplayName><DocumentUri>/CanvasApps/demo_app_DocumentUri.msapp</DocumentUri></CanvasApp>");
+        var loaded = Load(t.Path);
+        Assert.Equal(["demo_app"], loaded.CanvasAppsWithoutPackageKeys);
+        Assert.Equal([("Demo", "CanvasApps/demo_app_DocumentUri.msapp")], loaded.CanvasAppsWithoutPackage);
+        Assert.Equal([Note], SolutionDiff.Compare(loaded, loaded).NotCompared);
+    }
+
+    private static string LabelForm(params string[] descriptions) =>
+        $"<forms><systemform><formid>{{{G1}}}</formid><form><tabs><tab>{string.Concat(descriptions.Select(d => $"<labels><label description=\"{d}\" languagecode=\"1033\" /></labels>"))}</tab></tabs></form></systemform></forms>";
+
+    private static Solution Labelled(string managed, params string[] descriptions)
+    {
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest(managed: managed))
+            .Write("Entities/stx_Item/Entity.xml", SolutionXml.Entity("stx_Item", "stx_items"))
+            .Write($"Entities/stx_Item/FormXml/main/{{{G1}}}.xml", LabelForm(descriptions));
+        return Load(t.Path);
+    }
+
+    [Fact]
+    public void A_label_description_a_managed_export_empties_is_no_change_but_a_changed_text_or_a_same_flavour_emptying_is()
+    {
+        var unmanaged = Labelled("0", "General", "Service Request Date Time");
+        var form = Assert.Single(unmanaged.Forms);
+        Assert.Equal(["General", "Service Request Date Time"], form.LabelDescriptions);
+        Assert.Equal(form.StructureDigest, Assert.Single(Labelled("1", "General", "").Forms).StructureDigest);
+
+        // Across flavours: emptied is not a change, either way round; a changed text or a lost label is.
+        Assert.Equal(["Changed solution managed: unmanaged → managed"], Plain(SolutionDiff.Compare(unmanaged, Labelled("1", "General", ""))));
+        Assert.Equal(["Changed solution managed: managed → unmanaged"], Plain(SolutionDiff.Compare(Labelled("1", "", ""), unmanaged)));
+        Assert.Contains($"Changed form {G1}: definition changed", Plain(SolutionDiff.Compare(Labelled("0", "Old"), Labelled("1", "New"))));
+        Assert.Contains($"Changed form {G1}: definition changed", Plain(SolutionDiff.Compare(unmanaged, Labelled("1", "General"))));
+
+        // Same flavour: emptying a label is an edit.
+        Assert.Equal([$"Changed form {G1}: definition changed"], Plain(SolutionDiff.Compare(Labelled("0", "Label"), Labelled("0", ""))));
+        Assert.Equal([$"Changed form {G1}: definition changed"], Plain(SolutionDiff.Compare(Labelled("1", ""), Labelled("1", "Label"))));
+    }
+
+    private static TempFolder WebFolder(string content) => new TempFolder()
+        .Write("Other/Solution.xml", SolutionXml.Manifest())
+        .Write("WebResources/demo_a.js", content)
+        .Write("WebResources/demo_a.js.data.xml", "<WebResource><Name>demo_a.js</Name><FileName>/WebResources/demo_a.js</FileName></WebResource>")
+        .Write("Notes/readme.txt", "notes");
+
+    private static string WebZip(TempFolder output, string name, string content)
+    {
+        using var t = new TempFolder()
+            .Write("solution.xml", SolutionXml.Manifest())
+            .Write("customizations.xml", SolutionXml.Customizations("<WebResources><WebResource><Name>demo_a.js</Name><FileName>/WebResources/demo_a.js</FileName></WebResource></WebResources>"))
+            .Write("WebResources/demo_a.js", content);
+        var zip = Path.Combine(output.Path, name);
+        System.IO.Compression.ZipFile.CreateFromDirectory(t.Path, zip);
+        return zip;
+    }
+
+    [Fact]
+    public void Uncompared_web_resources_say_their_content_differs_only_when_it_does_in_a_folder_and_in_a_zip()
+    {
+        using var a = WebFolder("x");
+        using var b = WebFolder("x");
+        using var c = WebFolder("y");
+        var same = SolutionDiff.Compare(Load(a.Path), Load(b.Path));
+        Assert.Contains("WebResources: 1 element not compared by diff", same.NotCompared);
+        Assert.DoesNotContain(same.NotCompared, n => n.Contains("content differs", StringComparison.Ordinal));
+        Assert.All(same.Uncompared, u => Assert.False(u.ContentDiffers));
+
+        var edited = SolutionDiff.Compare(Load(a.Path), Load(c.Path));
+        Assert.Contains("WebResources: 1 element not compared by diff (content differs)", edited.NotCompared);
+        Assert.Contains("Notes/: 1 file not compared by diff", edited.NotCompared);
+        Assert.True(Assert.Single(edited.Uncompared, u => u.Source == "WebResources").ContentDiffers);
+
+        using var zips = new TempFolder();
+        var (z1, z2, z3) = (WebZip(zips, "1.zip", "x"), WebZip(zips, "2.zip", "x"), WebZip(zips, "3.zip", "y"));
+        Assert.Equal(["WebResources: 1 element not compared by diff"], SolutionDiff.Compare(Load(z1), Load(z2)).NotCompared);
+        Assert.Equal(["WebResources: 1 element not compared by diff (content differs)"], SolutionDiff.Compare(Load(z1), Load(z3)).NotCompared);
+
+        // A folder and a zip digest differently, so they never claim a difference; the flag is not serialized.
+        Assert.DoesNotContain(SolutionDiff.Compare(Load(a.Path), Load(z3)).NotCompared, n => n.Contains("content differs", StringComparison.Ordinal));
+        var json = new StringWriter();
+        PowerOps.Core.Output.DiffReport.WriteJson(edited, json);
+        Assert.DoesNotContain("contentDiffers", json.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("contentDigest", json.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_content_digest_over_the_diff_budget_is_skipped_and_claims_nothing()
+    {
+        var budget = new ReadBudget(maxTotalBytes: 2);
+        Assert.Null(StructuralReader.HashStream(new MemoryStream([1, 2, 3]), budget));
+        Assert.False(budget.Exceeded);
+        Assert.NotNull(StructuralReader.HashStream(new MemoryStream([1]), new ReadBudget()));
+
+        var items = new List<UncomparedItem>();
+        StructuralReader.AddFolderAndFileUncompared(["WebResources/a.js", "WebResources/a.js.data.xml", "x.txt"], items, p => p == "x.txt" ? "h" : null);
+        Assert.Null(Assert.Single(items, i => i.Source == "WebResources").ContentDigest);
+        Assert.StartsWith("files:", Assert.Single(items, i => i.Source == "x.txt").ContentDigest);
+
+        // A digest is not part of an item's equality.
+        Assert.Equal(new UncomparedItem("file", "x.txt", 1), items.Single(i => i.Source == "x.txt"));
+    }
+
+    // ---- Wave I fixtures ----
+
+    private static string Fixture(params string[] parts) => Path.Combine([Golden.RepoRoot, "tests", "fixtures", .. parts]);
+
+    [Fact]
+    public void The_both_pair_fixture_reports_its_managed_overrides_as_managed_variant_changes()
+    {
+        var (v1, v2) = (Load(Fixture("both-pair", "v1")), Load(Fixture("both-pair", "v2")));
+        Assert.True(v1.Both && v2.Both);
+        Assert.Null(v1.ManagedVariant);
+        Assert.NotNull(v2.ManagedVariant);
+
+        var diff = SolutionDiff.Compare(v1, v2);
+        Assert.Equal(
+            [
+                "Changed solution version: 1.0.0.0 → 1.0.0.1",
+                "Changed rolePrivilege 00000000-0000-0000-0000-0000000000c6/prvReadcnt_asset: level: Basic → Global (managed variant)",
+                "Changed form 00000000-0000-0000-0000-0000000000c1: definition changed (managed variant)",
+            ],
+            Lines(diff));
+        Assert.Equal(["WebResources: 1 element not compared by diff"], diff.NotCompared);
+        Assert.Empty(SolutionDiff.Compare(v2, v2).Changes);
+    }
+
+    [Fact]
+    public void The_flavour_pair_fixture_differs_only_in_the_managed_flag()
+    {
+        var (unmanaged, managed) = (Load(Fixture("flavour-pair", "unmanaged")), Load(Fixture("flavour-pair", "managed")));
+        Assert.NotEqual(Assert.Single(unmanaged.Forms).Digest, Assert.Single(managed.Forms).Digest);
+
+        var diff = SolutionDiff.Compare(unmanaged, managed);
+        Assert.Equal(["Changed solution managed: unmanaged → managed"], Lines(diff));
+        Assert.Equal(["WebResources: 1 element not compared by diff"], diff.NotCompared);
+        Assert.Equal(["Changed solution managed: managed → unmanaged"], Lines(SolutionDiff.Compare(managed, unmanaged)));
+    }
 }

@@ -10,7 +10,7 @@ supersedes: null
 
 ## Goal
 
-The branch `hardening/production-quality` hardens readers, rules, diff, inventory, dlp, the flow simulator, the CLI and the deploy gate in waves A to F. Most of it is Tier S or M. This record names the edits that touch protected paths (AGENTS.md, Change tiers), the decision behind each, and how each is checked, so the owner can review them before the `tier-L` label.
+The branch `hardening/production-quality` hardens readers, rules, diff, inventory, dlp, the flow simulator, the CLI and the deploy gate in waves A to I. Most of it is Tier S or M. This record names the edits that touch protected paths (AGENTS.md, Change tiers), the decision behind each, and how each is checked, so the owner can review them before the `tier-L` label.
 
 Done when the owner has read this record and the diff of the paths below, signed it off, and applied the `tier-L` label to the pull request. Until then its status stays `draft`; no agent signs it off.
 
@@ -29,13 +29,20 @@ Done when the owner has read this record and the diff of the paths below, signed
 | `src/PowerOps.Core/Output/SafeWrite.cs` | C6, `cae0839` | `/dev/stdout` and `/dev/stderr` are written through the process's own descriptor, not a new open of `/proc/self/fd/N`, which truncated a file stdout was redirected to. |
 | `src/PowerOps.Core/Deploy/ImportCall.cs` | `26767da` | The msagent route of ECO-0023 (`agent deploy`, `agent package upload`), ported to this branch. |
 | `src/PowerOps.Core/Deploy/ImportCall.cs` | C5, `f24de45` | Markers read as the shell joins words (quotes, backslashes, brace groups); wrappers (`sh -c`, `xargs`, `sudo`, `pwsh -c` ...) that name pac or hold a marker are unreadable; an allowed call must be the whole command; routes for `pac plugin push`, `data import`, `solution delete`, `solution publish`, `connector create`, `DeleteAndPromote` and `powerops plan sign-off`. |
-| `src/PowerOps.Core/Deploy/ImportCall.cs` | F | Markers are also read percent-decoded twice (`Import%53olution`, `Delete%2541ndPromote`); the pac write words count only in text that names `pac` and `plan sign-off` only in text that names `powerops`, each needing a real gap, so `docker plugin push`, `sf data import` and `dotnet ef migrations add DataImport` pass; the Web API actions `UninstallSolution`, `PublishAllXml` and `PublishXml` route like `pac solution delete` and `publish`. |
+| `src/PowerOps.Core/Deploy/ImportCall.cs` | F, `3130d9b` | Markers are also read percent-decoded twice (`Import%53olution`, `Delete%2541ndPromote`); the pac write words count only in text that names `pac` and `plan sign-off` only in text that names `powerops`, each needing a real gap, so `docker plugin push`, `sf data import` and `dotnet ef migrations add DataImport` pass; the Web API actions `UninstallSolution`, `PublishAllXml` and `PublishXml` route like `pac solution delete` and `publish`. |
+| `src/PowerOps.Core/Deploy/ImportCall.cs` | G, `b79b57d` | The pac write words and `plan sign-off` count per command segment: only in a segment that names `pac` (or `Microsoft.PowerApps.CLI` or `Microsoft.PowerApps.CLI.Tool`, which `dnx` runs as pac) or `powerops`, or whose command word the shell builds (`$CMD`, `${P}c`, after `$(...)`); in every segment once the command defines a function (`f()`) or an alias; in PowerShell, in a command that names pac or powerops or holds a variable or subexpression. |
+
+## Waves G to I
+
+- **G** (`b79b57d`): the gate scoping above; `PlanChecker`, the flow simulator and expression functions, the MCP server and SARIF output.
+- **H** (`7a43333`): connector resolution in inventory, `dlp`, flow definitions and canvas source, and the rules PO007, PO034, PO036 and PO037. No protected path.
+- **I**: `diff` compares two `Both` folders in the managed flavour also when only one holds `_managed.xml` files, and gives an added or removed table a `(managed variant)` row when its managed forms or views differ; reports a canvas app whose package neither version holds; ignores a form `label` description that a managed export empties (unmanaged against managed only); and marks an uncompared item that both versions hold `(content differs)` from a digest read within the diff budget. The fixture pairs `both-pair/` and `flavour-pair/`, `CorpusBudgetTests` (the pinned findings per rule and `dlp` verdicts over `tests/fixtures`), a per-section option check in `DocsDriftTests`, and the docs. No protected path; the `diff` JSON shape and `schemaVersion` stay as they are.
 
 ## Decisions
 
 1. **Schema versions move, nothing is removed.** Each bump adds a value or a kind and keeps every field and type, as `docs/schemas/README.md#versioning` asks; `OutputSchemaTests` validates every golden against its schema.
 2. **SafeWrite keeps its one rule.** The refusal of links and inputs and the temp-file replace are unchanged; only the typed names `/dev/stdout` and `/dev/stderr` on Unix change how they are written. `WriteSitesTests` still holds every write to `SafeWrite`.
-3. **The gate stays fail-closed where it can't read.** Every change to `ImportCall.cs` either adds a route or a marker form, or narrows a marker that blocked calls that run neither `pac` nor `powerops`. A narrowed marker still blocks inside a `pac` or `powerops` call, in a wrapper and in a backtick that names either, so a false pass needs text that names neither program and still runs one, which the wrapper rule and the program-word checks already cover.
+3. **The gate stays fail-closed where it can't read, and its narrowed markers can miss.** Every change to `ImportCall.cs` either adds a route or a marker form, or narrows a marker that blocked calls that run neither `pac` nor `powerops`. Since wave G a pac write word or `plan sign-off` counts per command segment: in a segment that names `pac`, `Microsoft.PowerApps.CLI` or `Microsoft.PowerApps.CLI.Tool` (the package `dnx` runs as pac), or `powerops`; in a segment whose command word the shell builds (a variable, or a word after `$(...)`), which fails closed; and in every segment once the command defines a function or an alias, which can run pac under another name. A wrapper (`sh -c`, `xargs`, `sudo` ...) that names either program anywhere still blocks. These checks are heuristics, not a shell parser: a segment that runs pac through a name the gate can't see (a symlink or a script named otherwise, a `PATH` entry, a function or alias defined in an earlier command) and holds only a narrowed write word passes. The deny rules in `docs/HANDOFF.md` stay the first control.
 4. **A mention still blocks.** A commit message that holds both `powerops` and `plan sign-off` is read as unreadable, as before wave F: telling a mention from a call would need a shell parser the gate doesn't have.
 
 ## Verification
@@ -47,5 +54,5 @@ Done when the owner has read this record and the diff of the paths below, signed
 
 ## Risks
 
-- A new spelling of an import that neither names `pac` nor holds a marker passes the gate, as before; `docs/HANDOFF.md` says the deny rules come first.
+- A new spelling of an import that neither names `pac` nor holds a marker passes the gate, as before, and so does a narrowed write word in a segment that runs pac under a name the gate can't see (decision 3); `docs/HANDOFF.md` says the deny rules come first.
 - A consumer pinned to `diff` version 4 or `inventory` version 2 must take the new schema or keep an older copy.

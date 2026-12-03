@@ -4,6 +4,10 @@
 
 3 changes (1 added, 0 removed, 2 changed)
 
+**Not compared:**
+
+- canvas app 'pops\_workitems\_2af60' source: neither version holds readable .msapp source, so its formulas are not compared
+
 - `agent-instructions`: An agent's instructions changed.
 - `agent-tool`: An agent tool was added or removed, or its mode (whose credentials it uses) changed.
 - `same-version`: The two solutions differ but carry the same version number, so importing the new one is not an upgrade: deploy plan skips it; raise the version.

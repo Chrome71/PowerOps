@@ -1,6 +1,6 @@
 ## PowerOps analyze
 
-**27 solutions, 0 errors, 78 warnings**
+**31 solutions, 0 errors, 78 warnings**
 
 ### tests/fixtures/agents/dataverse-tools: PowerOpsAgentTools 1.0.0.0
 
@@ -87,6 +87,14 @@ Not checked:
 - PO014, PO018 and PO036 not checked for canvas app 'CanvasApps/cat\_devopskitsamplecanvasapp\_c7ec5\_DocumentUri.msapp': no Src/\*.pa.yaml was read from its .msapp (an older app has none until it is resaved in Studio, and a file that isn't a zip, such as a Git LFS pointer, is not opened).
 - PO034 not checked for role 'ALM Accelerator Sample Role': 1 of the tables it can create or write are used by no component PowerOps reads, and the solution holds a plugin assembly, whose table use isn't read.
 
+### tests/fixtures/both-pair/v1: BothPair 1.0.0.0
+
+No findings.
+
+### tests/fixtures/both-pair/v2: BothPair 1.0.0.1
+
+No findings.
+
 ### tests/fixtures/coe-auditlogs: CenterofExcellenceAuditLogs 3.27.2
 
 | Severity | Rule | File | Message | Fix |
@@ -117,6 +125,14 @@ No findings.
 | warning | [PO033](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO033.md) | Roles/IT staff.xml | Role 'IT staff' has table privileges but none of prvReadAppModule, prvReadUser and prvReadUserQuery, so a user who holds only this role may not be able to open a model-driven app. | Copy the role from App Opener, or give its users App Opener as well, and test the app as a user who holds only those roles. |
 | warning | [PO034](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md) | Roles/Front desk.xml | Role 'Front desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs. | Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't. |
 | warning | [PO034](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md) | Roles/IT staff.xml | Role 'IT staff' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs. | Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't. |
+
+### tests/fixtures/flavour-pair/managed: FlavourPair 1.0.0.1
+
+No findings.
+
+### tests/fixtures/flavour-pair/unmanaged: FlavourPair 1.0.0.1
+
+No findings.
 
 ### tests/fixtures/flow-credits: PowerOpsFlowCredits 1.0.0.0
 

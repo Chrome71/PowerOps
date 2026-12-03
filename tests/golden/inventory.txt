@@ -198,6 +198,40 @@ tests/fixtures/alm-sample (ALMAcceleratorSampleSolution)
     flow 'Like Quote' calls 'Email Quote'
   notRead (0):
     none
+tests/fixtures/both-pair/v1 (BothPair)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/both-pair/v2 (BothPair)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
 tests/fixtures/coe-auditlogs (CenterofExcellenceAuditLogs)
   licenceDrivers (1):
     custom-connector: Custom connectors are premium: an app's users need Power Apps Premium or per app, and a flow needs Power Automate Premium or a Process licence. where: admin_5Foffice-20365-20management-20api sources: https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types
@@ -240,6 +274,40 @@ tests/fixtures/core-portal (msgov_coreportal)
 tests/fixtures/equipment-checkout (EquipmentCheckout)
   licenceDrivers (1):
     model-driven-app: A model-driven app is premium: its users need Power Apps Premium or per app. where: equipment_checkout_a1a05935 sources: https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/flavour-pair/managed (FlavourPair)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/flavour-pair/unmanaged (FlavourPair)
+  licenceDrivers (0):
+    none
   notClassified (0):
     none
   connectors (0):

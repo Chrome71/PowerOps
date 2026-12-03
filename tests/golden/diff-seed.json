@@ -34,13 +34,22 @@
       "afterDigest": "f04fc1e49f84b2832704017c20e233bdb0e305bb1a4b21fd2f7aaac5f15d29cb"
     }
   ],
-  "notCompared": [],
+  "notCompared": [
+    "canvas app 'pops_workitems_2af60' source: neither version holds readable .msapp source, so its formulas are not compared"
+  ],
   "summary": {
     "added": 1,
     "removed": 0,
     "changed": 1
   },
-  "complete": true,
+  "complete": false,
   "unread": [],
-  "uncompared": []
+  "uncompared": [
+    {
+      "kind": "file",
+      "source": "CanvasApps/pops_workitems_2af60 (source)",
+      "side": "both",
+      "count": 1
+    }
+  ]
 }

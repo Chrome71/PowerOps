@@ -441,6 +441,32 @@
       ]
     },
     {
+      "path": "tests/fixtures/both-pair/v1",
+      "uniqueName": "BothPair",
+      "version": "1.0.0.0",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/both-pair/v2",
+      "uniqueName": "BothPair",
+      "version": "1.0.0.1",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
       "path": "tests/fixtures/coe-auditlogs",
       "uniqueName": "CenterofExcellenceAuditLogs",
       "version": "3.27.2",
@@ -634,6 +660,32 @@
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md"
         }
       ],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/flavour-pair/managed",
+      "uniqueName": "FlavourPair",
+      "version": "1.0.0.1",
+      "managed": true,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/flavour-pair/unmanaged",
+      "uniqueName": "FlavourPair",
+      "version": "1.0.0.1",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
       "notChecked": []
     },
     {
@@ -1099,7 +1151,7 @@
     }
   ],
   "summary": {
-    "solutions": 27,
+    "solutions": 31,
     "errors": 0,
     "warnings": 78,
     "baselined": 0
