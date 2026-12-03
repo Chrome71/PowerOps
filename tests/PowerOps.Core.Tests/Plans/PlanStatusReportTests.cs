@@ -47,10 +47,10 @@ public class PlanStatusReportTests
         Assert.Equal(
             "docs/plans/demo: draft, review pending, 0 open questions, 0 admin questions\n"
             + "  report review.md: stale (plan) null\n"
-            + "  report security-solution.md: state 'ok ::error::forged [31m', stale (plan) null, input null, solution-hash unknown, stale (solution) unknown\n"
+            + "  report security-solution.md: state 'ok ::error::forged', stale (plan) null, input null, solution-hash unknown, stale (solution) unknown\n"
             + "  report verify.md: state 'ready', stale (plan) false, input 'a/b', solution-hash unknown, stale (solution) unknown\n"
             + "  warning: review.md has no plan-hash line\n"
-            + "  warning: security-solution.md has an unknown state 'ok ::error::forged [31m' (expected ready, blocked, failed or dropped)\n"
+            + "  warning: security-solution.md has an unknown state 'ok ::error::forged' (expected ready, blocked, failed or dropped)\n"
             + "1 plan, 0 violations, 2 warnings\n",
             w.ToString().Replace("\r\n", "\n"));
     }

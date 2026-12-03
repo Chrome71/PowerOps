@@ -49,6 +49,21 @@ public class PlanFactsTests
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
 
     [Fact]
+    public void The_environment_name_and_solution_cells_are_cleaned_and_redacted()
+    {
+        var (json, _) = Run(call => Ok(call == "org who"
+            ? OrgWho.Replace("Friendly Name:              Contoso Dev", "Friendly Name:              Contoso\u001b]8;;https://x.example/\u0007Dev‮ https://evil.example/")
+            : SolutionList.Replace("ContosoCore           Contoso Core                          3.0.1.0", "Contoso\u001b[31mCore a@b.example 3.0.1.0‮")));
+
+        var root = Parse(json);
+        Assert.Equal("ContosoDev [redacted URL]", root.GetProperty("environment").GetString());
+        var last = root.GetProperty("solutions").EnumerateArray().Last();
+        Assert.Equal("ContosoCore", last.GetProperty("uniqueName").GetString());
+        Assert.Equal("3.0.1.0", last.GetProperty("version").GetString());
+        Assert.DoesNotContain("evil", json);
+    }
+
+    [Fact]
     public void Success_prints_names_only_and_runs_only_the_two_read_only_commands()
     {
         var (json, calls) = Run(Healthy);

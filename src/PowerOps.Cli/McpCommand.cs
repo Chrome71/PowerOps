@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -20,7 +21,7 @@ public static partial class McpCommand
     private const string PathsText = "Absolute paths of solution folders or exported zips; folders are searched recursively.";
     private const string SolutionText = "Absolute path of an unpacked solution folder or an exported zip.";
 
-    // Limits on what a caller can send (UTF-16 units; entries per list). They are not in the tools' input schemas: an agent that goes over reads the limit in the error.
+    // Limits on what a caller can send (code points, as JSON Schema's maxLength counts them; entries per list). The tools' input schemas state them as maxLength and maxItems, and an agent that goes over also reads the limit in the error.
     private const int MaxTextLength = 4096;
     private const int MaxPaths = 50;
     private const int MaxEnvs = 10;
@@ -75,7 +76,7 @@ public static partial class McpCommand
         {
             try
             {
-                await using var server = McpServer.Create(new StdioServerTransport("powerops"), Options(pac, driftLive, deployTarget, deployAgents: deployAgents));
+                await using var server = McpServer.Create(Transport(Console.OpenStandardInput(), Console.OpenStandardOutput()), Options(pac, driftLive, deployTarget, deployAgents: deployAgents));
                 await server.RunAsync(cancellationToken);
                 return 0;
             }
@@ -107,9 +108,62 @@ public static partial class McpCommand
                 ListToolsHandler = (_, _) => ValueTask.FromResult(new ListToolsResult { Tools = listed }),
                 CallToolHandler = (context, cancellationToken) => Call(tools, context, cancellationToken),
             },
-            Filters = new McpServerFilters { Message = { IncomingFilters = { RefuseUnpairedSurrogate } } },
+            Filters = new McpServerFilters { Message = { IncomingFilters = { AnswerParseError, RefuseUnpairedSurrogate } } },
         };
     }
+
+    // Stands in for an input line that is not JSON; only Transport writes it, and AnswerParseError answers it.
+    private const string ParseErrorMethod = "notifications/powerops/parse-error";
+    private static readonly byte[] ParseErrorLine = Encoding.UTF8.GetBytes($"{{\"jsonrpc\":\"2.0\",\"method\":\"{ParseErrorMethod}\"}}\n");
+
+    /// <summary>The stdio transport, with each input line that is not JSON replaced by a stand-in that <see cref="AnswerParseError"/> answers with -32700, so the line is never dropped in silence. Tests build the server over pipes through this.</summary>
+    internal static StreamServerTransport Transport(Stream input, Stream output)
+    {
+        var pipe = new Pipe();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var reader = new StreamReader(input, new UTF8Encoding(false));
+                while (await reader.ReadLineAsync() is { } line)
+                {
+                    await pipe.Writer.WriteAsync(string.IsNullOrWhiteSpace(line) || IsJson(line) ? Encoding.UTF8.GetBytes(line + "\n") : ParseErrorLine);
+                }
+
+                await pipe.Writer.CompleteAsync();
+            }
+            catch (Exception ex)
+            {
+                await pipe.Writer.CompleteAsync(ex);
+            }
+        });
+        return new StreamServerTransport(pipe.Reader.AsStream(), output, "powerops");
+    }
+
+    private static bool IsJson(string line)
+    {
+        try
+        {
+            using var _ = JsonDocument.Parse(line);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    // JSON-RPC 2.0, section 5.1: a parse error is -32700, and its id is null because none could be read.
+    private static McpMessageHandler AnswerParseError(McpMessageHandler next) => async (context, cancellationToken) =>
+    {
+        if (context.JsonRpcMessage is JsonRpcNotification { Method: ParseErrorMethod })
+        {
+            await context.Server.SendMessageAsync(new JsonRpcError { Id = default, Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.ParseError, Message = "Parse error: the line is not JSON." } }, cancellationToken);
+            return;
+        }
+
+        await next(context, cancellationToken);
+    };
 
     private const string SurrogateLine = "error: arguments: a string holds an unpaired surrogate";
 
@@ -219,6 +273,19 @@ public static partial class McpCommand
             new("inventory", "List what solution folders or exported zips connect to and what makes them premium, offline: connectors and who uses them, custom connectors, HTTP actions with their endpoint kind, request triggers, child flows, licence drivers from a closed set with Learn sources, and every other connector as tier not classified. " + Json + "inventory --format json` (docs/schemas/inventory.schema.json). Hosts are never shown, and GUIDs, addresses and URLs in names are replaced.",
                 [new("paths", Kind.Paths, true, PathsText, 1)],
                 (v, o, e, _) => Cli(["inventory", "--format", "json", "--", .. v.List("paths")], o, e)),
+            new("dlp", "Evaluate a dated snapshot file of data (DLP) policies against the connectors of solution folders or exported zips, offline, and say which policies permit, block or cannot fully judge them. " + Json + "dlp --format json` (docs/schemas/dlp.schema.json). It reads only the snapshot file, never the tenant, and writes nothing.",
+                [
+                    new("paths", Kind.Paths, true, PathsText, 1),
+                    new("policies", Kind.Path, true, "Absolute path of the DLP policy snapshot file (docs/schemas/dlp-snapshot.schema.json)."),
+                    new("environment", Kind.Text, false, "Optional: the target environment id, checked against the snapshot."),
+                ],
+                (v, o, e, _) => Cli(["dlp", "--format", "json", "--policies", v.Text("policies"), .. Option("--environment", v.Optional("environment")), "--", .. v.List("paths")], o, e)),
+            new("manifest", "List the files of a solution folder or exported zip with a SHA-256 for each and one digest, or compare two unpacked folders file by file, offline. " + Json + "manifest --format json` (docs/schemas/manifest.schema.json).",
+                [
+                    new("path", Kind.Path, true, SolutionText),
+                    new("new", Kind.Path, false, "Optional: the absolute path of a second unpacked folder to compare path with, file by file (path must then be a folder too)."),
+                ],
+                (v, o, e, _) => Cli(["manifest", "--format", "json", "--", v.Text("path"), .. v.Optional("new") is { } second ? new[] { second } : []], o, e)),
             new("test", "Run the offline flow tests (*.flowtest.json) against the cloud flows of the solutions under a path, with mocked connector actions. " + Json + "test --format json` (docs/schemas/test.schema.json).",
                 [
                     new("path", Kind.Path, true, "Absolute path of the solution folder or zip to test against; folders are searched recursively."),
@@ -535,8 +602,13 @@ public static partial class McpCommand
             var property = new JsonObject { ["type"] = f.IsList ? "array" : f.Kind == Kind.Flag ? "boolean" : "string" };
             if (f.IsList)
             {
-                property["items"] = new JsonObject { ["type"] = "string" };
+                property["items"] = new JsonObject { ["type"] = "string", ["maxLength"] = MaxTextLength };
                 property["minItems"] = f.MinItems;
+                property["maxItems"] = f.MaxItems;
+            }
+            else if (f.Kind != Kind.Flag)
+            {
+                property["maxLength"] = MaxTextLength;
             }
 
             property["description"] = f.Description;
@@ -657,7 +729,7 @@ public static partial class McpCommand
             {
                 problems.Add($"error: {label}: must not hold a control character");
             }
-            else if (value.Length > MaxTextLength)
+            else if (value.EnumerateRunes().Count() > MaxTextLength)
             {
                 problems.Add($"error: {label}: longer than {MaxTextLength} characters");
             }

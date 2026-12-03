@@ -232,12 +232,21 @@ public static class SettingsCommand
             }
 
             environment = Field(who.Stdout, "Friendly Name:");
-            var id = Field(who.Stdout, "Environment ID:");
-            if (environment is null || id is null)
+            var rawId = Field(who.Stdout, "Environment ID:");
+            if (environment is null || rawId is null)
             {
                 environment = null;
                 return Finish(InternalError, "failed", $"`pac org who` printed no environment name or id. {PlanFacts.SignInFix}");
             }
+
+            // The id goes back to pac as an argument, so only a GUID is passed on; the value read is never echoed.
+            if (!Guid.TryParse(rawId, out var guid))
+            {
+                environment = null;
+                return Finish(InternalError, "failed", $"`pac org who` printed an environment id that is not a GUID; nothing was imported. {PlanFacts.SignInFix}");
+            }
+
+            var id = guid.ToString("D");
 
             if (applying && !string.Equals(name, environment, StringComparison.Ordinal))
             {
@@ -320,7 +329,12 @@ public static class SettingsCommand
     // The flow's state in the target, or null when pac fails or prints something unreadable.
     private static string? ReadFlow(Func<IReadOnlyList<string>, TimeSpan, PacResult> pac, string environmentId, Workflow flow)
     {
-        var id = Guid.Parse(flow.Id).ToString("D");
+        if (!Guid.TryParse(flow.Id, out var guid))
+        {
+            return null;
+        }
+
+        var id = guid.ToString("D");
         var result = pac(["power-automate", "list-cloud-flows", "--environment", environmentId, "--workflow-id", id, "--json"], ReadTimeout);
         if (Failed(result, "pac power-automate list-cloud-flows", ReadTimeout) is not null)
         {

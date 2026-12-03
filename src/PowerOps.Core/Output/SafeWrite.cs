@@ -102,7 +102,10 @@ public static class SafeWrite
         var bytes = Utf8.GetBytes(text);
         if (IsTypedName(path))
         {
-            File.WriteAllBytes(path, bytes);
+            // The process's own descriptor, not a new open of /proc/self/fd/N: that would truncate a file stdout is redirected to (even with >>) and write from its start.
+            using var own = path == "/dev/stdout" ? Console.OpenStandardOutput() : Console.OpenStandardError();
+            own.Write(bytes);
+            own.Flush();
             return;
         }
 

@@ -8,13 +8,16 @@
         "paths": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "minItems": 1,
+          "maxItems": 50,
           "description": "Absolute paths of solution folders or exported zips; folders are searched recursively."
         },
         "baseline": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Optional: the absolute path of a baseline file from the baseline tool; the findings it lists are left out."
         }
       },
@@ -54,9 +57,11 @@
         "paths": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "minItems": 1,
+          "maxItems": 50,
           "description": "Absolute paths of solution folders or exported zips; folders are searched recursively."
         }
       },
@@ -80,10 +85,12 @@
       "properties": {
         "old": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of the older solution: an exported zip or an unpacked folder."
         },
         "new": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of the newer solution: an exported zip or an unpacked folder."
         }
       },
@@ -109,14 +116,85 @@
         "paths": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "minItems": 1,
+          "maxItems": 50,
           "description": "Absolute paths of solution folders or exported zips; folders are searched recursively."
         }
       },
       "required": [
         "paths"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "dlp",
+    "description": "Evaluate a dated snapshot file of data (DLP) policies against the connectors of solution folders or exported zips, offline, and say which policies permit, block or cannot fully judge them. Read-only; returns the JSON of \u0060powerops dlp --format json\u0060 (docs/schemas/dlp.schema.json). It reads only the snapshot file, never the tenant, and writes nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "Absolute paths of solution folders or exported zips; folders are searched recursively."
+        },
+        "policies": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Absolute path of the DLP policy snapshot file (docs/schemas/dlp-snapshot.schema.json)."
+        },
+        "environment": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Optional: the target environment id, checked against the snapshot."
+        }
+      },
+      "required": [
+        "paths",
+        "policies"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "manifest",
+    "description": "List the files of a solution folder or exported zip with a SHA-256 for each and one digest, or compare two unpacked folders file by file, offline. Read-only; returns the JSON of \u0060powerops manifest --format json\u0060 (docs/schemas/manifest.schema.json).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Absolute path of an unpacked solution folder or an exported zip."
+        },
+        "new": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Optional: the absolute path of a second unpacked folder to compare path with, file by file (path must then be a folder too)."
+        }
+      },
+      "required": [
+        "path"
       ],
       "additionalProperties": false
     },
@@ -135,10 +213,12 @@
       "properties": {
         "path": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of the solution folder or zip to test against; folders are searched recursively."
         },
         "tests": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Optional: the absolute path of the folder to search for *.flowtest.json files (default: path; needed when path is a zip)."
         }
       },
@@ -162,6 +242,7 @@
       "properties": {
         "solution": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of an unpacked solution folder or an exported zip."
         }
       },
@@ -185,10 +266,12 @@
       "properties": {
         "solution": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of an unpacked solution folder or an exported zip."
         },
         "settings": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of the deployment settings file to check."
         }
       },
@@ -213,6 +296,7 @@
       "properties": {
         "path": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of a repo folder, a plan folder or a plan.md."
         }
       },
@@ -251,14 +335,17 @@
       "properties": {
         "solution": {
           "type": "string",
+          "maxLength": 4096,
           "description": "The solution\u0027s unique name."
         },
         "envs": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "minItems": 2,
+          "maxItems": 10,
           "description": "At least two: an entry ending in .json is the absolute path of a snapshot file; any other is an environment id, URL or name (as pac --environment)."
         }
       },
@@ -283,14 +370,17 @@
       "properties": {
         "folder": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of a folder of exported solution zips, each with an optional \u003Czip name\u003E.settings.json beside it."
         },
         "target": {
           "type": "string",
+          "maxLength": 4096,
           "description": "The environment to plan against: an id or URL (as pac --environment)."
         },
         "save": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Optional: a new file name (letters, digits, \u0027.\u0027, \u0027_\u0027 and \u0027-\u0027, ending in .json but not .settings.json) for the plan file in folder; an existing file is never replaced."
         }
       },
@@ -315,10 +405,12 @@
       "properties": {
         "planFile": {
           "type": "string",
+          "maxLength": 4096,
           "description": "Absolute path of a plan file saved by deploy_plan\u0027s save; the zips and settings files are read from its folder."
         },
         "target": {
           "type": "string",
+          "maxLength": 4096,
           "description": "The environment the plan was made for: an id or URL (as pac --environment). The plan file\u0027s \u0060target\u0060 is the environment\u0027s display name, which this doesn\u0027t take."
         },
         "apply": {

@@ -29,10 +29,13 @@ public static class PlanFacts
             return whoFailure;
         }
 
-        if (SettingsCommand.Field(who.Stdout, "Friendly Name:") is not { } environment)
+        if (SettingsCommand.Field(who.Stdout, "Friendly Name:") is not { } name)
         {
             return Unavailable("`pac org who` printed no environment name", SignInFix);
         }
+
+        // What pac prints reaches an agent (MCP plan_facts): escapes, controls and bidi characters go, and URLs, GUIDs and addresses are replaced.
+        var environment = TextReport.CleanRedacted(name);
 
         var list = pac(SolutionList);
         if (Failure(list, "pac solution list") is { } listFailure)
@@ -54,7 +57,7 @@ public static class PlanFacts
             // Friendly names contain spaces, so read from both ends instead of by column.
             if (tokens.Length >= 3 && bool.TryParse(tokens[^1], out var managed))
             {
-                solutions.Add(new Solution(tokens[0], tokens[^2], managed));
+                solutions.Add(new Solution(TextReport.CleanRedacted(tokens[0]), TextReport.CleanRedacted(tokens[^2]), managed));
             }
         }
 
