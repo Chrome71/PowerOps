@@ -116,6 +116,30 @@ public class DlpCommandTests : IDisposable
     }
 
     [Fact]
+    public void Out_writes_the_report_to_the_file_and_refuses_the_snapshot_as_target()
+    {
+        var target = Path.Combine(_temp, "dlp.json");
+        var (code, output, err) = Run("dlp", V1, "--policies", PermittedSnapshot, "--format", "json", "--out", target);
+        var (stdoutCode, stdout, _) = Run("dlp", V1, "--policies", PermittedSnapshot, "--format", "json");
+
+        Assert.Equal(0, code);
+        Assert.Equal("", output);
+        Assert.Equal("", err);
+        Assert.Equal(0, stdoutCode);
+        Assert.Equal(stdout, File.ReadAllText(target).Replace("\r\n", "\n"));
+
+        var snapshot = Path.Combine(_temp, "snap.json");
+        File.Copy(PermittedSnapshot, snapshot);
+        var before = File.ReadAllText(snapshot);
+        var (refusedCode, refusedOut, refusedErr) = Run("dlp", V1, "--policies", snapshot, "--out", snapshot);
+
+        Assert.Equal(2, refusedCode);
+        Assert.Equal("", refusedOut);
+        Assert.StartsWith("error: ", refusedErr, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllText(snapshot));
+    }
+
+    [Fact]
     public void Permitted_json_matches_golden_schema_and_exits_0()
     {
         var (code, output, err) = Run("dlp", V1, "--policies", PermittedSnapshot, "--format", "json");

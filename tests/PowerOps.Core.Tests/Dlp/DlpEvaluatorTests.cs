@@ -451,4 +451,106 @@ public class DlpEvaluatorTests
         // Two distinct raw GUID connectors collapsing to "shared_a-[id]" must deduplicate and remain strictly sorted.
         Assert.Equal(["shared_a-[id]", "shared_a_b"], res.Connectors);
     }
+
+    [Fact]
+    public void Unblockable_connectors_are_non_business_under_a_blocked_default_group()
+    {
+        var flow = CustomFlow(connectionReferences: new()
+        {
+            ["r1"] = new { api = new { name = "shared_office365" } },
+            ["r2"] = new { api = new { name = "shared_approvals" } },
+        });
+        var other = CustomFlow(id: "22222222-2222-2222-2222-222222222222", name: "FlowB", connectionReferences: new() { ["r1"] = new { api = new { name = "shared_twitter" } } });
+        var snap = Snapshot(policies: Policy(defaultGroup: "blocked"));
+
+        var result = Eval(snap, Loaded(B.Empty() with { Workflows = [flow, other] }));
+
+        Assert.Equal("permitted", Assert.Single(result.Resources, r => r.Name == "FlowA").Result);
+        var blocked = Assert.Single(result.Resources, r => r.Name == "FlowB");
+        Assert.Equal("prohibited", blocked.Result);
+        Assert.Contains(blocked.Reasons, r => r.Contains("'shared_twitter' is blocked"));
+
+        // An unblockable connector with a business connector under a blocked default mixes groups.
+        var mixed = Eval(Snapshot(policies: Policy(defaultGroup: "blocked", business: ["shared_approvals"])), Loaded(B.Empty() with { Workflows = [flow] }));
+        Assert.Equal("prohibited", mixed.Result);
+        Assert.Contains(Assert.Single(mixed.Resources).Reasons, r => r.Contains("non-business (shared_office365)"));
+    }
+
+    [Fact]
+    public void An_unlisted_custom_connector_makes_that_policy_incomplete_not_permitted()
+    {
+        var flow = CustomFlow(connectionReferences: new() { ["r1"] = new { api = new { name = "shared_new-api-5fabc" } } });
+
+        var result = Eval(Snapshot(policies: Policy(defaultGroup: "business")), Loaded(B.Empty() with { Workflows = [flow] }));
+
+        var res = Assert.Single(result.Resources);
+        Assert.Equal("incomplete", res.Result);
+        Assert.Equal([new DlpPolicyVerdict("Baseline", "incomplete")], res.Policies);
+        Assert.Contains(res.Reasons, r => r == "policy 'Baseline': custom connector 'shared_new-api-5fabc' is in no group, and defaultGroup is not applied to custom connectors offline");
+    }
+
+    [Theory]
+    [InlineData("Recurrence", "permitted")]
+    [InlineData("Request", "incomplete")]
+    public void An_ai_builder_operation_group_counts_through_its_connection_reference_not_as_a_custom_connector(string triggerType, string expected)
+    {
+        var flow = CustomFlow(
+            connectionReferences: new() { ["shared_commondataserviceforapps"] = new { connection = new { connectionReferenceLogicalName = "demo_dv" }, api = new { name = "shared_commondataserviceforapps" } } },
+            triggers: new Dictionary<string, object> { ["t"] = new { type = triggerType } },
+            actions: new Dictionary<string, object>
+            {
+                ["Predict"] = new
+                {
+                    type = "OpenApiConnection",
+                    inputs = new { host = new { apiId = "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", operationId = "aibuilderpredict_customprompt", connectionName = "shared_commondataserviceforapps" } },
+                },
+            });
+        var s = B.Empty() with { Workflows = [flow with { ModernFlowType = 1 }] };
+
+        var result = Eval(Snapshot(policies: Policy(business: ["shared_commondataserviceforapps"])), Loaded(s));
+
+        var res = Assert.Single(result.Resources);
+        Assert.Equal(expected, res.Result);
+        Assert.Equal(["shared_commondataserviceforapps"], res.Connectors);
+        Assert.DoesNotContain(res.Reasons, r => r.Contains("aibuilder") || r.Contains("custom connector"));
+        Assert.DoesNotContain(result.Reasons, r => r.Contains("aibuilder"));
+    }
+
+    [Fact]
+    public void An_operation_group_with_no_backing_connection_reference_is_unresolved_and_trigger_connectors_count()
+    {
+        var unbacked = CustomFlow(actions: new Dictionary<string, object>
+        {
+            ["Predict"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", connectionName = "missing" } } },
+        });
+        var triggerOnly = CustomFlow(
+            id: "22222222-2222-2222-2222-222222222222",
+            name: "TriggerOnly",
+            triggers: new Dictionary<string, object>
+            {
+                ["When"] = new { type = "OpenApiConnectionWebhook", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_twitter", connectionName = "x" } } },
+            });
+        var snap = Snapshot(policies: Policy(blocked: ["shared_twitter"]));
+
+        var result = Eval(snap, Loaded(B.Empty() with { Workflows = [unbacked, triggerOnly] }));
+
+        var a = Assert.Single(result.Resources, r => r.Name == "FlowA");
+        Assert.Equal("incomplete", a.Result);
+        Assert.Empty(a.Connectors);
+        Assert.Contains(a.Reasons, r => r.Contains("outside /apis/ that no connection reference backs"));
+        var t = Assert.Single(result.Resources, r => r.Name == "TriggerOnly");
+        Assert.Equal("prohibited", t.Result);
+        Assert.Equal(["shared_twitter"], t.Connectors);
+    }
+
+    [Fact]
+    public void The_evaluation_carries_the_inventory_it_built()
+    {
+        var result = Eval(Snapshot(policies: Policy()), Loaded(B.Empty(), path: "yaml-sol", fromYaml: true));
+
+        var inv = Assert.Single(result.Inventory.Solutions);
+        Assert.Equal("yaml-sol", inv.Path);
+        Assert.Equal([InventoryReport.YamlNotRead], inv.NotRead);
+        Assert.False(result.Inventory.ShowValues);
+    }
 }

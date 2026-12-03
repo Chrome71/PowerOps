@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
+using PowerOps.Core.Flows;
 using PowerOps.Core.Model;
 using PowerOps.Core.Rules;
 
@@ -51,8 +52,12 @@ public static partial class InventoryReport
 
     public const string YamlNotRead = "canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported";
 
+    /// <summary>The longest Markdown report, as <see cref="DiffReport.MarkdownLimit"/>: a PR comment holds at most 65,536 characters.</summary>
+    public const int MarkdownLimit = 60_000;
+
     private const string Verified = "2026-11-12";
     private const string VerifiedM123 = "2026-11-22";
+    private const string VerifiedWaveC = "2026-12-02";
     private const string Designation = "https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation";
     private const string Types = "https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types";
     private const string AppsFaq = "https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq";
@@ -68,6 +73,8 @@ public static partial class InventoryReport
             [Designation, Types], Verified, []),
         new("dataverse-in-canvas-app", "A canvas app that uses Dataverse needs Power Apps Premium or per app for its users.", [AppsFaq], Verified, []),
         new("model-driven-app", "A model-driven app is premium: its users need Power Apps Premium or per app.", [AppsFaq], Verified, []),
+        new("code-app", "A code app's users sign in with Microsoft Entra ID and each needs a qualifying licence: Power Apps Premium, pay-as-you-go, an App Pass or auto-claim.",
+            ["https://learn.microsoft.com/power-apps/developer/code-apps/overview"], VerifiedWaveC, []),
         new("desktop-flow-call", "Running a desktop flow from a cloud flow needs Power Automate Premium for the connection's user; an unattended run also needs a Process licence or the unattended RPA add-on.",
             ["https://learn.microsoft.com/connectors/uiflow/", "https://learn.microsoft.com/troubleshoot/power-platform/power-automate/desktop-flows/desktop-flow-run-time-license-check", Types], Verified, []),
         new("agent-flow", "An agent flow is billed in Copilot Credits for each action and its trigger, needs no Power Automate licence, and starts no new run when the environment has no credits available.",
@@ -142,7 +149,7 @@ public static partial class InventoryReport
             string? best = null;
             foreach (var name in customIds)
             {
-                if ((id == name || id.StartsWith("shared_" + name.Replace('_', '-') + "-5f", StringComparison.Ordinal)) && (best is null || name.Length > best.Length))
+                if (MatchesDeclaredCustom(id, name) && (best is null || name.Length > best.Length))
                 {
                     best = name;
                 }
@@ -169,6 +176,19 @@ public static partial class InventoryReport
                     uses.Add((id, NullIfEmpty(r.LogicalName), new InventoryUser("flow", w.Name)));
                 }
             }
+
+            // A connector only an action's or trigger's host names still counts (C1).
+            foreach (var (step, apiId, connectionName) in f.Actions.Select(a => (a.Name, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Name, t.ApiId, t.ConnectionName))))
+            {
+                if (ConnectorId(HostConnector(apiId, connectionName, f, out var unresolved)) is { } id)
+                {
+                    uses.Add((id, null, new InventoryUser("flow", w.Name)));
+                }
+                else if (unresolved)
+                {
+                    notRead.Add($"flow '{N(w.Name)}' step '{N(step)}' names its connector by a path outside /apis/ that no connection reference backs, so that connector is not reported");
+                }
+            }
         }
 
         foreach (var app in apps)
@@ -193,14 +213,28 @@ public static partial class InventoryReport
         }
 
         var byId = uses.GroupBy(u => u.Id, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+
+        // Display ids first: two raw ids that print alike after redaction get " (2)", " (3)" ... in raw order, so no id repeats.
+        var display = new Dictionary<string, string>(StringComparer.Ordinal);
+        var shownIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var g in byId)
+        {
+            var shown = N(g.Key);
+            for (var n = 2; !shownIds.Add(shown); n++)
+            {
+                shown = $"{N(g.Key)} ({n})";
+            }
+
+            display[g.Key] = shown;
+        }
+
         var connectors = byId.Select(g => new InventoryConnector(
-            N(g.Key),
+            display[g.Key],
             Names(g.Select(u => u.Reference).OfType<string>()),
             [.. g.Select(u => u.User).OfType<InventoryUser>().Distinct()
                 .OrderBy(u => u.Kind, StringComparer.Ordinal).ThenBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ThenBy(u => u.Name, StringComparer.Ordinal)
                 .Select(u => u with { Name = N(u.Name) })])).ToList();
-        var notClassified = byId.Where(g => g.Key != DesktopFlow && !customIds.Contains(g.Key))
-            .Select(g => new InventoryNotClassified(N(g.Key), NotClassifiedNote)).ToList();
+        var undeclaredCustom = byId.Where(g => !customIds.Contains(g.Key) && LooksLikeCustomConnector(g.Key, customIds)).Select(g => display[g.Key]).ToList();
 
         var http = new List<InventoryHttpAction>();
         var httpDriver = new List<string>();
@@ -209,6 +243,7 @@ public static partial class InventoryReport
         var aiBuilder = new List<string>();
         var triggers = new List<InventoryRequestTrigger>();
         var children = new List<InventoryChildFlow>();
+        var desktopUnclassified = false;
         foreach (var (w, f) in flows)
         {
             // Data row 3: 0 or null is a Power Automate flow, 1 an agent flow (no Power Automate licence, no desktop flow); any other value fires nothing.
@@ -239,16 +274,28 @@ public static partial class InventoryReport
                     aiBuilder.Add($"flow '{N(w.Name)}' action '{N(a.Name)}'");
                 }
 
-                if (powerAutomate && a.ApiId?.EndsWith("/" + DesktopFlow, StringComparison.OrdinalIgnoreCase) == true
+                var callsDesktop = a.ApiId?.EndsWith("/" + DesktopFlow, StringComparison.OrdinalIgnoreCase) == true;
+                if (powerAutomate && callsDesktop
                     && (string.Equals(a.OperationId, "RunUIFlow_V2", StringComparison.OrdinalIgnoreCase) || string.Equals(a.OperationId, "ExecuteDesktopUIFlow", StringComparison.OrdinalIgnoreCase)))
                 {
                     desktop.Add($"flow '{N(w.Name)}' action '{N(a.Name)}'");
+                }
+                else if (!powerAutomate && callsDesktop)
+                {
+                    // No source states how a desktop flow call outside a cloud flow is licensed: list the connector as not classified instead of firing desktop-flow-call.
+                    desktopUnclassified = true;
+                    var which = w.ModernFlowType == 1 ? $"agent flow '{N(w.Name)}'" : $"flow '{N(w.Name)}' (modern flow type {w.ModernFlowType})";
+                    notRead.Add($"desktop flow action in {which} action '{N(a.Name)}': no source states how it is licensed there, so desktop-flow-call is not reported and {DesktopFlow} is listed as not classified");
                 }
             }
 
             foreach (var t in f.Triggers.Where(t => string.Equals(t.Type, "Request", StringComparison.OrdinalIgnoreCase)))
             {
                 triggers.Add(new InventoryRequestTrigger(N(w.Name), N(t.Name), t.Kind is null ? null : N(t.Kind)));
+                if (powerAutomate && string.Equals(t.Kind, "Http", StringComparison.OrdinalIgnoreCase))
+                {
+                    httpDriver.Add($"flow '{N(w.Name)}' trigger '{N(t.Name)}'");
+                }
             }
 
             foreach (var child in f.ChildFlowIds)
@@ -259,12 +306,16 @@ public static partial class InventoryReport
             }
         }
 
+        var notClassified = byId.Where(g => !LooksLikeCustomConnector(g.Key, customIds) && (g.Key != DesktopFlow || desktopUnclassified))
+            .Select(g => new InventoryNotClassified(display[g.Key], NotClassifiedNote)).ToList();
+
         IReadOnlyList<string>[] where =
         [
             httpDriver,
-            [.. custom.Select(c => N(c.Name))],
+            [.. custom.Select(c => N(c.Name)), .. undeclaredCustom],
             Names(apps.Where(a => a.Type is not (2 or 4) && (a.Tables!.Count > 0 || a.Connections!.Values.Any(v => Segment(v) == Dataverse))).Select(a => a.Name)),
             Names(s.AppModules.Select(m => m.UniqueName)),
+            Names(s.CanvasApps.Where(a => a.Type == 4).Select(a => a.Name)),
             desktop,
             agentFlows,
             aiBuilder,
@@ -286,6 +337,47 @@ public static partial class InventoryReport
     /// <summary>The last <c>/</c>-segment of a connector id or api name, in lower case; null when there is none.</summary>
     internal static string? Segment(string? raw) =>
         string.IsNullOrEmpty(raw) ? null : NullIfEmpty(raw[(raw.LastIndexOf('/') + 1)..].ToLowerInvariant());
+
+    /// <summary>
+    /// The connector an action's or trigger's <c>inputs.host</c> names: the lower-case last segment of an <paramref name="apiId"/> under <c>/apis/</c>.
+    /// Null for no apiId, and for another path, such as the built-in operation group <c>providers/Microsoft.ProcessSimple/operationGroups/aibuilder</c>,
+    /// whose <paramref name="connectionName"/> is a key of the flow's connection references (they name the connector);
+    /// <paramref name="unresolved"/> is true when no reference backs such a path, rather than reading its last segment as a custom connector.
+    /// </summary>
+    internal static string? HostConnector(string? apiId, string? connectionName, FlowDefinition flow, out bool unresolved)
+    {
+        unresolved = false;
+        if (string.IsNullOrEmpty(apiId))
+        {
+            return null;
+        }
+
+        if (apiId.Contains("/apis/", StringComparison.OrdinalIgnoreCase))
+        {
+            return Segment(apiId);
+        }
+
+        unresolved = string.IsNullOrEmpty(connectionName)
+            || !flow.ConnectionReferences.Any(r => string.Equals(r.Key, connectionName, StringComparison.OrdinalIgnoreCase) && Segment(r.ApiName) is not null);
+        return null;
+    }
+
+    /// <summary>
+    /// True for a connector id (lower case) of a custom connector, the same test for inventory and dlp: one of the <paramref name="declared"/> names (type 372 or a canvas app's connectors) or its observed <c>shared_&lt;name&gt;-5f</c> form,
+    /// an id that does not start with <c>shared_</c>, or one holding <c>-5f</c> or <c>_5f</c>, the encoded <c>_</c> of a custom connector's name.
+    /// </summary>
+    internal static bool LooksLikeCustomConnector(string id, IEnumerable<string> declared) =>
+        declared.Any(name => MatchesDeclaredCustom(id, name))
+        || !id.StartsWith("shared_", StringComparison.Ordinal)
+        || id.Contains("-5f", StringComparison.Ordinal)
+        || id.Contains("_5f", StringComparison.Ordinal);
+
+    /// <summary>True when the connector id is the declared custom connector <paramref name="name"/> or its observed <c>shared_&lt;name with - for _&gt;-5f&lt;suffix&gt;</c> form.</summary>
+    internal static bool MatchesDeclaredCustom(string id, string name)
+    {
+        var lower = name.ToLowerInvariant();
+        return id == lower || id.StartsWith("shared_" + lower.Replace('_', '-') + "-5f", StringComparison.Ordinal);
+    }
 
     private static string? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
@@ -329,7 +421,8 @@ public static partial class InventoryReport
         static string List(IEnumerable<string> items) => string.Join(", ", items.DefaultIfEmpty("none"));
     }
 
-    public static void WriteMarkdown(TextWriter writer, Inventory inventory)
+    /// <summary>Writes the Markdown report, at most <paramref name="maxChars"/> long: a longer one stops at a whole line and ends with the totals of every section and a truncation notice before the footer.</summary>
+    public static void WriteMarkdown(TextWriter writer, Inventory inventory, int maxChars = MarkdownLimit)
     {
         var sb = new StringBuilder();
         foreach (var s in inventory.Solutions)
@@ -352,7 +445,21 @@ public static partial class InventoryReport
             Table(sb, "notRead", ["Not read"], s.NotRead, n => [Escape(n)]);
         }
 
-        writer.Write(sb.Append('\n').Append(Footer).Append('\n').ToString());
+        var tail = "\n" + Footer + "\n";
+        if (sb.Length + tail.Length > maxChars)
+        {
+            var ss = inventory.Solutions;
+            var notice = $"\n_Report truncated at {maxChars} characters. In total: {ss.Count} solutions, {ss.Sum(s => s.LicenceDrivers.Count)} licence drivers, "
+                + $"{ss.Sum(s => s.NotClassified.Count)} not classified, {ss.Sum(s => s.Connectors.Count)} connectors, {ss.Sum(s => s.CustomConnectors.Count)} custom connectors, "
+                + $"{ss.Sum(s => s.HttpActions.Count)} HTTP actions, {ss.Sum(s => s.RequestTriggers.Count)} request triggers, {ss.Sum(s => s.ChildFlows.Count)} child flows, "
+                + $"{ss.Sum(s => s.NotRead.Count)} not read. Run with --format json for the full report._\n";
+            var room = Math.Max(0, maxChars - tail.Length - notice.Length);
+            var cut = room == 0 ? 0 : sb.ToString(0, Math.Min(room, sb.Length)).LastIndexOf('\n') + 1;
+            sb.Length = cut;
+            sb.Append(notice);
+        }
+
+        writer.Write(sb.Append(tail).ToString());
 
         static void Table<T>(StringBuilder sb, string name, string[] header, IReadOnlyList<T> items, Func<T, string[]> cells)
         {

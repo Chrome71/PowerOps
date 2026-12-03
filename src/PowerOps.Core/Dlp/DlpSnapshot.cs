@@ -92,7 +92,7 @@ public sealed partial record DlpSnapshot(
 
         var schemaVersion = ReadSchemaVersion(root, path);
         var capturedAt = ReadCapturedAt(root, path);
-        var source = ReadBoundedText(root, "source", maxLength: 200, requireNoControlChars: false, "root", path);
+        var source = ReadBoundedText(root, "source", maxLength: 200, requireNoControlChars: true, "root", path);
         var environment = ReadEnvironment(RequireObject(root, "environment", "root", path), path);
         var enumeration = ReadEnum(root, "enumeration", Enumerations, "root", path);
         var acp = ReadEnum(root, "advancedConnectorPolicies", AcpStates, "root", path);
@@ -335,20 +335,34 @@ public sealed partial record DlpSnapshot(
     private static bool IsNonEmptyCleanString(string s, bool requireNoControlChars)
     {
         var hasNonWhitespace = false;
-        foreach (var ch in s)
+        for (var i = 0; i < s.Length; i++)
         {
-            if (requireNoControlChars && (ch < 0x20 || ch == 0x7F))
+            if (requireNoControlChars && IsForbidden(s, i))
             {
                 return false;
             }
 
-            if (!char.IsWhiteSpace(ch))
+            if (!char.IsWhiteSpace(s[i]))
             {
                 hasNonWhitespace = true;
             }
         }
 
         return s.Length > 0 && hasNonWhitespace;
+    }
+
+    /// <summary>
+    /// A control character (C0, DEL, C1), a line or paragraph separator, a lone surrogate, or a bidi or invisible format control
+    /// (U+202A..U+202E, U+2066..U+2069, U+200E, U+200F, U+061C, U+FEFF); the joiners U+200C and U+200D stay allowed.
+    /// </summary>
+    internal static bool IsForbidden(string s, int i)
+    {
+        var ch = s[i];
+        return char.IsControl(ch)
+            || char.GetUnicodeCategory(ch) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+            || (char.IsHighSurrogate(ch) && (i + 1 >= s.Length || !char.IsLowSurrogate(s[i + 1])))
+            || (char.IsLowSurrogate(ch) && (i == 0 || !char.IsHighSurrogate(s[i - 1])))
+            || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200E' or '\u200F' or '\u061C' or '\uFEFF';
     }
 
     private static InvalidDataException Fail(string path, string message) => new($"{path}: {message}");

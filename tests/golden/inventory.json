@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "solutions": [
     {
       "path": "tests/fixtures/agents/dataverse-tools",
@@ -183,7 +183,8 @@
             "flow 'GetAppsAndFlows' action 'Get_Apps'",
             "flow 'GetAppsAndFlows' action 'Get_Token'",
             "flow 'GetSolution' action 'Get_Solution_'",
-            "flow 'GetSolution' action 'Get_Token'"
+            "flow 'GetSolution' action 'Get_Token'",
+            "flow 'WorkflowCompleteNotification' trigger 'manual'"
           ]
         }
       ],

@@ -14,6 +14,6 @@ public static class JsonOutput
     /// <summary><c>drift</c> is at 2: its <c>kind</c> enum gained <c>agent-missing</c> and <c>agent-published</c> (M76).</summary>
     public const int DriftSchemaVersion = 2;
 
-    /// <summary><c>inventory</c> is at 2: its <c>licenceDrivers[].id</c> enum gained <c>agent-flow</c> and <c>ai-builder-action</c> (M123).</summary>
-    public const int InventorySchemaVersion = 2;
+    /// <summary><c>inventory</c> is at 3: its <c>licenceDrivers[].id</c> enum gained <c>code-app</c> (Wave C); 2 gained <c>agent-flow</c> and <c>ai-builder-action</c> (M123).</summary>
+    public const int InventorySchemaVersion = 3;
 }
