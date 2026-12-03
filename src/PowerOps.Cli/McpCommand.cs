@@ -115,8 +115,9 @@ public static partial class McpCommand
     // Stands in for an input line that is not JSON; only Transport writes it, and AnswerParseError answers it.
     private const string ParseErrorMethod = "notifications/powerops/parse-error";
     private static readonly byte[] ParseErrorLine = Encoding.UTF8.GetBytes($"{{\"jsonrpc\":\"2.0\",\"method\":\"{ParseErrorMethod}\"}}\n");
+    private const string InvalidRequestMethod = "notifications/powerops/invalid-request";
 
-    /// <summary>The stdio transport, with each input line that is not JSON replaced by a stand-in that <see cref="AnswerParseError"/> answers with -32700, so the line is never dropped in silence. Tests build the server over pipes through this.</summary>
+    /// <summary>The stdio transport, with each input line that is not JSON, or not a single JSON-RPC message, replaced by a stand-in that <see cref="AnswerParseError"/> answers with -32700 or -32600, so the line is never dropped in silence. Tests build the server over pipes through this.</summary>
     internal static StreamServerTransport Transport(Stream input, Stream output)
     {
         var pipe = new Pipe();
@@ -127,7 +128,7 @@ public static partial class McpCommand
                 using var reader = new StreamReader(input, new UTF8Encoding(false));
                 while (await reader.ReadLineAsync() is { } line)
                 {
-                    await pipe.Writer.WriteAsync(string.IsNullOrWhiteSpace(line) || IsJson(line) ? Encoding.UTF8.GetBytes(line + "\n") : ParseErrorLine);
+                    await pipe.Writer.WriteAsync(Screen(line));
                 }
 
                 await pipe.Writer.CompleteAsync();
@@ -140,25 +141,67 @@ public static partial class McpCommand
         return new StreamServerTransport(pipe.Reader.AsStream(), output, "powerops");
     }
 
-    private static bool IsJson(string line)
+    // The line to pass on: the line itself, or a stand-in for a line that is not JSON (-32700) or not one JSON-RPC message (-32600), which the SDK would drop in silence.
+    private static byte[] Screen(string line)
     {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return Encoding.UTF8.GetBytes(line + "\n");
+        }
+
         try
         {
-            using var _ = JsonDocument.Parse(line);
-            return true;
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object
+                && ((root.TryGetProperty("method", out var method) && method.ValueKind == JsonValueKind.String) || root.TryGetProperty("result", out _) || root.TryGetProperty("error", out _)))
+            {
+                return Encoding.UTF8.GetBytes(line + "\n");
+            }
+
+            return Encoding.UTF8.GetBytes($"{{\"jsonrpc\":\"2.0\",\"method\":\"{InvalidRequestMethod}\",\"params\":{{\"id\":{ScalarId(root)}}}}}\n");
         }
         catch (JsonException)
         {
-            return false;
+            return ParseErrorLine;
         }
     }
 
-    // JSON-RPC 2.0, section 5.1: a parse error is -32700, and its id is null because none could be read.
+    // A single object's string or whole-number id as JSON, else null (a batch, a bare value, a fraction, an object, a lone surrogate).
+    private static string ScalarId(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("id", out var id))
+        {
+            return "null";
+        }
+
+        try
+        {
+            return id.ValueKind == JsonValueKind.String ? JsonSerializer.Serialize(id.GetString())
+                : id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var n) ? n.ToString(CultureInfo.InvariantCulture)
+                : "null";
+        }
+        catch (InvalidOperationException)
+        {
+            return "null";
+        }
+    }
+
+    // JSON-RPC 2.0, section 5.1: a parse error is -32700, and its id is null because none could be read; an invalid request is -32600, with its id when it has one.
     private static McpMessageHandler AnswerParseError(McpMessageHandler next) => async (context, cancellationToken) =>
     {
         if (context.JsonRpcMessage is JsonRpcNotification { Method: ParseErrorMethod })
         {
             await context.Server.SendMessageAsync(new JsonRpcError { Id = default, Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.ParseError, Message = "Parse error: the line is not JSON." } }, cancellationToken);
+            return;
+        }
+
+        if (context.JsonRpcMessage is JsonRpcNotification { Method: InvalidRequestMethod } invalid)
+        {
+            var id = invalid.Params?["id"] is JsonValue value
+                ? value.TryGetValue<string>(out var s) ? new RequestId(s) : value.TryGetValue<long>(out var n) ? new RequestId(n) : default
+                : default;
+            await context.Server.SendMessageAsync(new JsonRpcError { Id = id, Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.InvalidRequest, Message = "Invalid Request: expected a single JSON-RPC object with method." } }, cancellationToken);
             return;
         }
 

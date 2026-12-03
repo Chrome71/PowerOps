@@ -122,6 +122,17 @@ public class SarifReportTests
     }
 
     [Fact]
+    public void A_finding_with_a_line_reports_that_start_line()
+    {
+        var json = Sarif("sol", new Finding("PO001", Severity.Error, "m", "Other/a.xml", "c") { Line = 42 });
+
+        Assert.True(IsValid(json));
+        using var doc = JsonDocument.Parse(json);
+        var region = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0].GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("region");
+        Assert.Equal(42, region.GetProperty("startLine").GetInt32());
+    }
+
+    [Fact]
     public void Solution_at_the_repo_root_has_no_leading_dot_slash()
     {
         var json = Sarif(".", new Finding("PO001", Severity.Error, "m", "Other/Customizations.xml", "c"));

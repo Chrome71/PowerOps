@@ -223,8 +223,13 @@ public static partial class SolutionDiff
         if (variants is var (vOld, vNew))
         {
             var managed = new List<Change>();
-            CompareStructure(vOld, vNew, [.. vOld.Unread.Where(u => u.Kind != "agent")], [.. vNew.Unread.Where(u => u.Kind != "agent")], managed);
+            List<UnreadItem> vOldUnread = [.. vOld.Unread.Where(u => u.Kind != "agent")], vNewUnread = [.. vNew.Unread.Where(u => u.Kind != "agent")];
+            CompareStructure(vOld, vNew, vOldUnread, vNewUnread, managed);
             changes = WithManagedVariant(changes, managed);
+
+            // What the managed flavour couldn't read is reported too; MergeUnread drops what both flavours share.
+            oldStructUnread.AddRange(vOldUnread);
+            newStructUnread.AddRange(vNewUnread);
         }
 
         // deploy plan skips a zip whose version equals the installed one and matches it by unique name, so the same test decides here (M53).

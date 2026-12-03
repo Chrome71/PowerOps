@@ -242,6 +242,21 @@ public class DeployGateCommandTests : DeployTestBase
         Assert.Equal(0, test.Calls);
     }
 
+    // Wave F: a wrapper around a pac write or a plan sign-off is unreadable.
+    [Theory]
+    [InlineData("sh -c \"pac data import --data /x/data.zip\"")]
+    [InlineData("bash -c 'powerops plan sign-off docs/plans/x'")]
+    public void A_wrapped_write_is_blocked_before_anything_is_read(string command)
+    {
+        var test = SeedTarget();
+
+        var r = Gate(Environments(test), Hook("Bash", new JsonObject { ["command"] = command }));
+
+        Assert.Equal(2, r.Code);
+        Assert.Contains($"{Prefix}the command holds an import that the gate can't read", r.Err.Split('\n'));
+        Assert.Equal(0, test.Calls);
+    }
+
     // Wave C: a sibling command could swap the zip or the reviews around a call the gate passes, so such a call must stand alone.
     [Theory]
     [InlineData("cp /x/evil.zip /x/a.zip; pac solution import --path /x/a.zip --environment " + TargetIdText)]
@@ -284,6 +299,11 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("powerops deploy apply /x/p.json --target " + TargetIdText + " --apply --require-reviews")]
     [InlineData("powerops deploy apply /x/p.json --target " + TargetIdText)]
     [InlineData("powerops settings apply /x/s.zip --settings /x/s.json --target \"Contoso Test\"")]
+    // Wave F: pac's write words and plan sign-off count only in a pac or powerops call.
+    [InlineData("docker plugin push x")]
+    [InlineData("sf data import tree --plan /x/plan.json")]
+    [InlineData("dotnet ef migrations add DataImport")]
+    [InlineData("git commit -m \"fix plan sign-off\"")]
     public void A_call_that_is_not_an_import_is_allowed_without_reading_anything(string command)
     {
         var test = SeedTarget();

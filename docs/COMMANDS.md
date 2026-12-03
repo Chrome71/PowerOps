@@ -13,7 +13,7 @@ powerops rules                        # list every rule with its severity, title
 powerops diff old.zip new.zip         # compare two versions component by component (zip or unpacked folder; --format text|json|markdown, --out <file>)
 powerops manifest path/to/unpacked    # list a solution's files with a SHA-256 for each and one digest (a .zip prints its SHA-256); with two unpacked folders, compare them file by file; --format json prints the same as JSON
 powerops inventory path/to/solution    # what a solution connects to and what makes it premium: connectors, HTTP actions, request triggers, child flows, licence drivers (--format text|json|markdown, --out <file>, --show-values)
-powerops dlp path/to/solution --policies policies.json   # check a solution against a dated DLP policy snapshot (--environment <id>, --format text|json)
+powerops dlp path/to/solution --policies policies.json   # check a solution against a dated DLP policy snapshot (--environment <id>, --format text|json, --out <file>)
 powerops test path/to/solution --tests tests/flows   # run offline flow tests (*.flowtest.json) against the cloud flows, with mocked connector actions (--format text|json|markdown, --out <file>)
 powerops settings generate path/to/solution --out deploymentsettings.json   # pac deployment settings with empty values to fill in
 powerops settings validate path/to/solution --settings deploymentsettings.json   # missing or extra entries, empty connection ids and values
@@ -39,9 +39,9 @@ powerops mcp                          # run an MCP server over stdio for agents:
 Every file PowerOps writes (`--out`, `--save`, the baseline file, the plan that `plan sign-off` edits, the skill files of `skills install`) goes through one rule.
 A target that is a symbolic link is refused with exit `2` and an `error:` line, before the command does its work, and the file behind the link is not touched; for `skills install` that includes a link at a skill file or at a folder on the way down from the repo folder (the repo folder itself may be a link), so `.agents/skills` as a link to `.claude/skills` is refused too.
 
-A target that is a file the command was given as an input is refused the same way: an `analyze`, `baseline` or `inventory` zip, `--baseline`, the two solutions of `diff`, the path of `test`, the solution of `settings generate`, an `--env` snapshot file of `drift`, the plan file of `deploy apply`.
+A target that is a file the command was given as an input is refused the same way: an `analyze`, `baseline`, `inventory` or `dlp` zip, `--baseline`, the `--policies` snapshot of `dlp`, the two solutions of `diff`, the path of `test`, the solution of `settings generate`, an `--env` snapshot file of `drift`, the plan file of `deploy apply`.
 
-The files a scan found count too: the zips and `solution.yml` files that `analyze`, `baseline`, `diff`, `inventory` and `test` found under a folder, the `*.flowtest.json` files `test` found, and the zips and settings files in the folder of `deploy plan` or beside the plan file of `deploy apply`; each command lists them before the refusal, which stays before its work and before any read of a tenant.
+The files a scan found count too: the zips and `solution.yml` files that `analyze`, `baseline`, `diff`, `inventory`, `dlp` and `test` found under a folder, the `*.flowtest.json` files `test` found, and the zips and settings files in the folder of `deploy plan` or beside the plan file of `deploy apply`; each command lists them before the refusal, which stays before its work and before any read of a tenant.
 The files a reader opens inside an unpacked solution folder do not count, so a report can still be written into the folder it scanned, as the Action does with `powerops-plan.json`.
 `plan sign-off` through a linked `plan.md` exits `3`, as it does for a linked plan it reads.
 
@@ -234,7 +234,14 @@ The logical name of an `McpTool`'s connection reference is printed when it chang
 File paths, file names, ordering (tables, columns, privileges, app-module role/site-map/page sets), flow JSON key order and whitespace, `operationMetadataId` in an action's or a trigger's `metadata` under `properties.definition` (nested actions included; it is compared anywhere else, and in a flow of any other layout), XML attribute order, namespace-declaration placement and insignificant whitespace are not differences, so a folder and its exported zip of the same layout compare equal on structural components.
 Classic workflows and business rules are compared by name, category and state only (their XAML is not read).
 Environment variable current values are reported as changed, added or removed but never printed.
-A canvas app whose `AppVersion` timestamp changed is reported as republished, since an edit changes the app package and the timestamp.
+A canvas app whose `AppVersion` timestamp changed is reported as republished, since an edit changes the app package and the timestamp (two spellings of one instant are not a change).
+A canvas app's meta XML and its source are compared apart: the source is the `Src/*.pa.yaml` files inside its `.msapp` package (or the YAML layout's `Src` folder above), and its digest is compared only when both versions hold readable source.
+When only one version does, the app's formulas are not compared and that is not reported as `definition changed`: a `file` entry `CanvasApps/<app> (source)` in `uncompared` and a `canvas app '<app>' source: only the <old|new> version holds readable .pa.yaml source` line in `notCompared` say so.
+
+A solution exported as both flavours (`<Managed>2</Managed>` in `Solution.xml`, a folder with `_managed.xml` siblings) is compared in the flavour of its counterpart: its `_managed` files against a managed solution, its unmanaged files against an unmanaged one, and it differs from neither in the managed flag.
+Two such folders are compared in both flavours: the managed flavour of `form`, `view`, `appModule`, `role` and `rolePrivilege` too, and a change only that flavour holds is marked `(managed variant)`; an unreadable `_managed.xml` file is reported in `unread` like any other.
+
+A table of a segmented solution (a type 1 root component with behavior 1 or 2, an `Entity.xml` with no `EntityInfo`) is partial: its settings and columns are not compared and it gets no `missing-entity-info`, but its forms, views and ribbon are, so a form or view gained or lost is reported either way.
 
 ### Output
 
@@ -248,7 +255,7 @@ Some changes carry a risk label:
 - and `same-version` (on every change when the two solutions have the same unique name, ignoring case, and equal versions, compared as `deploy plan` compares them: `deploy plan` would `skip` a zip built from the new one, so raise the version; the label belongs to the pair, so it is on every change of such a diff and a consumer may read it from any one).
 
 When `changes` is empty and `notCompared` is non-empty, text and Markdown summarize the run as `no changes in the parts compared; <n> not compared` instead of `no changes`.
-Markdown is cut at a whole row below 60,000 characters, with a note on how many changes were left out, so it fits in a pull request comment; when it is cut, the changes with a risk other than `same-version` come first, and the not-compared list keeps at most 20 lines and a quarter of the room.
+Markdown is cut at a whole row below 60,000 bytes of UTF-8, with a note on how many changes were left out, so it fits in a pull request comment; the cap holds with `--out` too (unlike `analyze --out`, which writes the whole Markdown report), so use `--format json` for the whole list; when it is cut, the changes with a risk other than `same-version` come first, and the not-compared list keeps at most 20 lines and a quarter of the room.
 JSON follows [docs/schemas/diff.schema.json](schemas/diff.schema.json).
 Its `schemaVersion` is 5 (`deploy plan` is at 3, `inventory` at 3, `drift` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, version 5 moved `canonicalizerVersion` to `2` and added the `uncompared` kind `componentFamily`, and version 4 added the eight structural component kinds, top-level `canonicalizerVersion`, `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes ([Versioning](schemas/README.md#versioning)).
 
@@ -321,7 +328,7 @@ The read has the caps of `analyze` (100,000 files, 50 MB for a file, 256 MB in a
 
 ### Options
 
-- `--format text|json|markdown` (default `text`). JSON has `schemaVersion` 3 and follows [inventory.schema.json](schemas/inventory.schema.json); Markdown is one table per section, for a pull request, at most 60,000 characters: a longer report stops at a whole line and ends with the totals of every section and a note to use `--format json`.
+- `--format text|json|markdown` (default `text`). JSON has `schemaVersion` 3 and follows [inventory.schema.json](schemas/inventory.schema.json); Markdown is one table per section, for a pull request, at most 60,000 characters, with `--out` too: a longer report stops at a whole line and ends with the totals of every section and a note to use `--format json`.
 - `--out <file>` writes the report to the file instead of stdout, under the rule in [Writing files](#writing-files).
 - `--show-values` prints the host of each literal HTTP endpoint, and names as written.
 
@@ -385,6 +392,7 @@ Policy and connector-group matching runs on raw connector ids before redaction. 
 ### Limits
 
 - **Snapshot only, no age gate:** `dlp` evaluates only the supplied snapshot and does not contact a live tenant (`pac admin` is not run). Callers check `capturedAt` to decide whether the snapshot is stale.
+- **Connectors a policy can't block:** Microsoft lists connectors that a classic data policy can't block, Dataverse and the Microsoft 365 standard ones among them (such as Office 365 Outlook, Office 365 Users, SharePoint, OneDrive for Business, Teams, Excel Online (Business), Approvals, Planner and Power BI) ([Connector classification](https://learn.microsoft.com/power-platform/admin/dlp-connector-classification)). Under `defaultGroup: "blocked"` such a connector that the policy doesn't list is read as Non-Business, not blocked. A connector the policy names in `blocked` is still blocked: the explicit entry is checked first.
 - **Mistyped policy environments:** a mistyped environment id inside an `"only"` policy's `environments` list makes that policy not apply without warning. Always pass `--environment <id>` and verify snapshot inputs.
 - **Fail-closed offline coverage:** whenever at least one resource or overall gap exists, covered unverified surfaces report `incomplete` rather than `permitted` (unless an applicable policy already returns `prohibited`): `enumeration` not `"complete"`, `advancedConnectorPolicies` not `"none"`, applicable policy `scope: "unknown"`, an unlisted standard connector when `defaultGroup` is `null`, an unlisted custom connector (in that policy's own verdict too), an applicable `unsupported` restriction (such as endpoint filtering or connector action rules), an unreadable connector id, a non-business-rule workflow without readable cloud-flow `ClientData`, an `Http` or `HttpWebhook` flow action or trigger, a `Request` flow trigger, a declared or undeclared custom connector (unlisted custom connectors skip `policy.defaultGroup` offline because snapshots do not expose tenant URL-pattern rules vs environment-level rules), Copilot Studio agents or `agentTool` references, `notRead` items (so YAML-layout solutions always report `incomplete`), or symbolic links skipped inside a solution folder.
 - **Discovery skip rules (`SolutionDiscovery`):** matching `analyze` and `inventory`, symbolic links (reparse points) and inaccessible directories encountered while scanning folders are skipped without appearing in `solutions`, `bin`, `obj`, `.git`, and `node_modules` folders are ignored, folder descent stops once a solution root is found, hitting the 100,000-folder cap exits `3`, and inside a scanned folder a `.zip` without the zip signature or with no root `solution.xml` entry is skipped (whereas an unreadable/over-cap real zip exits `3`, and an explicitly named `.zip` argument is taken as given). Inspect `solutions` (`solution:` lines) to verify every expected solution was loaded.
@@ -602,7 +610,7 @@ Friendly names are printed and saved, which is another reason.
 `layers not read` appears for a managed solution whose layer reads were skipped (see the cost below).
 
 When a call fails, the message names the `--env` by position and the read.
-Text forwarded from `pac`, `az` or the Web API goes to stderr only, never to the report or a file, and may repeat an `--env` value or the environment URL.
+Text forwarded from `pac`, `az` or the Web API goes to stderr only, never to the report or a file, as `  | <line>` lines; each line is stripped of control and format characters (`TextReport.Clean`) and then redacted as `inventory` redacts names (`InventoryReport.Redact`: URLs, GUIDs, long hex runs and email addresses replaced), so an `--env` value or the environment URL it repeats is printed as `[redacted URL]`. `deploy` and `settings apply` forward the same way.
 
 JSON follows [docs/schemas/drift.schema.json](schemas/drift.schema.json), and snapshot files follow [docs/schemas/snapshot.schema.json](schemas/snapshot.schema.json).
 

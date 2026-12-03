@@ -28,7 +28,7 @@ public static class TestCommand
         {
             path, tests, format, outFile,
         };
-        // Error messages can quote flow or solution content, so GUIDs, addresses and URLs in them are replaced.
+        // Error messages can quote flow or solution content, so URLs in them are replaced (Redaction.Text; GUIDs and addresses are kept).
         command.SetAction(parse => Execute(parse.GetValue(path)!, parse.GetValue(tests), parse.GetValue(format)!, parse.GetValue(outFile), output, new Redaction.Writer(error)));
         return command;
     }

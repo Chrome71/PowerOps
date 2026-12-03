@@ -517,6 +517,24 @@ public class DlpEvaluatorTests
     }
 
     [Fact]
+    public void A_classic_api_connection_step_resolves_through_host_connection_name_and_is_judged()
+    {
+        var classic = CustomFlow(
+            connectionReferences: new Dictionary<string, object> { ["shared_twitter"] = new { api = new { name = "shared_twitter" } } },
+            actions: new Dictionary<string, object>
+            {
+                ["Post"] = new { type = "ApiConnection", inputs = new { host = new { connection = new { name = "@parameters('$connections')['shared_twitter']['connectionId']" } } } },
+            });
+        var snap = Snapshot(policies: Policy(blocked: ["shared_twitter"]));
+
+        var flow = Assert.Single(Eval(snap, Loaded(B.Empty() with { Workflows = [classic] })).Resources, r => r.Name == "FlowA");
+
+        Assert.Equal("prohibited", flow.Result);
+        Assert.Equal(["shared_twitter"], flow.Connectors);
+        Assert.DoesNotContain(flow.Reasons, r => r.Contains("no readable connector id"));
+    }
+
+    [Fact]
     public void An_operation_group_with_no_backing_connection_reference_is_unresolved_and_trigger_connectors_count()
     {
         var unbacked = CustomFlow(actions: new Dictionary<string, object>

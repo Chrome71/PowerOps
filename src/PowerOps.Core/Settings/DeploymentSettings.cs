@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -35,7 +36,7 @@ public static class DeploymentSettings
             WriteOptions) + "\n";
 
     /// <summary>Compares a settings file with the solution. Unknown fields and arrays in the file are ignored; a name listed more than once is a <c>duplicate</c> problem, and its first entry is the one checked. Problems are sorted by component type, name, kind.</summary>
-    /// <exception cref="InvalidDataException">The text is not JSON or has the wrong shape; the message is the reason, without a path.</exception>
+    /// <exception cref="InvalidDataException">The text is not JSON, names an object member twice or has the wrong shape; the message is the reason, without a path.</exception>
     public static IReadOnlyList<SettingsProblem> Validate(Solution solution, string settingsJson)
     {
         try
@@ -63,6 +64,8 @@ public static class DeploymentSettings
 
         using (doc)
         {
+            RejectDuplicateMembers(settingsJson);
+
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 throw new InvalidDataException("the root must be a JSON object");
@@ -118,6 +121,31 @@ public static class DeploymentSettings
                 .ThenBy(p => p.Name, StringComparer.Ordinal)
                 .ThenBy(p => p.Kind, StringComparer.Ordinal)
                 .ToList();
+        }
+    }
+
+    // An object member named twice, in any case, is read by pac as one of them and by this check maybe as the other, so it is an error;
+    // a name listed twice in an array is a duplicate problem instead. The message gives the offset, not the name, like the broken-JSON one.
+    private static void RejectDuplicateMembers(string json)
+    {
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(json));
+        var members = new Stack<HashSet<string>?>(); // null for an array
+        while (reader.Read())
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartObject:
+                    members.Push(new(StringComparer.OrdinalIgnoreCase));
+                    break;
+                case JsonTokenType.StartArray:
+                    members.Push(null);
+                    break;
+                case JsonTokenType.EndObject or JsonTokenType.EndArray:
+                    members.Pop();
+                    break;
+                case JsonTokenType.PropertyName when !members.Peek()!.Add(reader.GetString()!):
+                    throw new InvalidDataException($"an object has a member named twice (byte {reader.TokenStartIndex}); pac would read only one of them");
+            }
         }
     }
 

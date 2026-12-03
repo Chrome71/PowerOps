@@ -104,6 +104,18 @@ public class BaselineTests : IDisposable
         var other = new AnalysisResult([new SolutionResult("x", B.Empty() with { UniqueName = "Other" }, [finding])]);
 
         Assert.Equal(0, baseline.Apply(other).Baselined);
+        Assert.Equal(1, baseline.Apply(other).UnmatchedBaseline);
+    }
+
+    [Fact]
+    public void Apply_counts_the_entries_that_matched_no_finding()
+    {
+        var f = new Finding("PO006", Severity.Warning, "same.", "f", "c");
+        var baseline = Baseline.Load(Save(One(f, f, f with { Message = "old wording." })));
+
+        Assert.Equal(2, baseline.Apply(One(f)).UnmatchedBaseline);
+        Assert.Equal(1, baseline.Apply(One(f, f)).UnmatchedBaseline);
+        Assert.Equal(3, baseline.Apply(One()).UnmatchedBaseline);
     }
 
     [Fact]

@@ -904,6 +904,32 @@ public class InventoryReportTests
             r.NotRead.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void A_classic_api_connection_step_resolves_through_host_connection_name()
+    {
+        static object Classic(string type, string name) => new { type, inputs = new { host = new { connection = new { name } } } };
+        var r = One(B.Empty() with
+        {
+            Workflows =
+            [
+                Flow(
+                    "Classic",
+                    new()
+                    {
+                        ["Send"] = Classic("ApiConnection", "@parameters('$connections')['shared_office365']['connectionId']"),
+                        ["Post"] = Classic("ApiConnection", "@{parameters('$Connections')['teams_key']}"),
+                        ["Plain"] = Classic("ApiConnection", "sql_key"),
+                    },
+                    new() { ["When"] = Classic("ApiConnectionWebhook", "@parameters('$connections')['shared_sharepointonline']['connectionId']") },
+                    refs: [("shared_office365", null, "shared_office365"), ("teams_key", null, "shared_teams"), ("sql_key", null, "shared_sql"), ("shared_sharepointonline", null, "shared_sharepointonline")]),
+                Flow("Expression", new() { ["Send"] = Classic("ApiConnection", "@variables('c')") }),
+            ],
+        });
+
+        Assert.Equal(["shared_office365", "shared_sharepointonline", "shared_sql", "shared_teams"], r.Connectors.Select(c => c.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["flow 'Expression' step 'Send' has no readable connector id: its host names no /apis/ path and no connection reference backs it, so that connector is not reported"], r.NotRead);
+    }
+
     [Theory]
     [InlineData("Compose", null, null, null, false)]
     [InlineData("Recurrence", null, "k", null, false)]

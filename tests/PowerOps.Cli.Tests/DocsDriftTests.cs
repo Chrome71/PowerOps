@@ -173,6 +173,21 @@ public partial class DocsDriftTests
         Assert.Empty(UnknownFlags(Page("docs/COMMANDS.md"), whole: true));
     }
 
+    // The reverse: each long option of each command, hidden ones aside, is named somewhere in the text.
+    internal static List<string> UndocumentedOptions(string text)
+    {
+        var named = Flag().Matches(text).Select(m => m.Value).ToHashSet(StringComparer.Ordinal);
+        return [.. Every(Tree).SelectMany(c => c.Options).Where(o => !o.Hidden && o.Name.StartsWith("--", StringComparison.Ordinal))
+            .Select(o => o.Name).Where(n => !named.Contains(n)).Distinct().Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
+    public void Every_option_of_every_command_is_in_the_command_reference()
+    {
+        Assert.Empty(UndocumentedOptions(Page("docs/COMMANDS.md")));
+        Assert.Contains("--policies", UndocumentedOptions(Page("docs/COMMANDS.md").Replace("--policies", "--policy", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void The_rule_table_matches_the_analyzer()
     {

@@ -42,7 +42,7 @@ public static class SarifReport
                     ids.IndexOf(f.RuleId),
                     Level(f.Severity),
                     new Msg(f.Message),
-                    [new Loc(new Phys(new Art(uri), new Region(1)), zip ? [new Logical(f.File)] : null)],
+                    [new Loc(new Phys(new Art(uri), new Region(f.Line ?? 1)), zip ? [new Logical(f.File)] : null)],
                     new Dictionary<string, string> { ["poFinding/v1"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key))) }));
             }
         }

@@ -1,0 +1,51 @@
+---
+status: draft
+review: pending
+environment: null
+depth: deep
+supersedes: null
+---
+
+# Hardening for production quality: the Tier L record
+
+## Goal
+
+The branch `hardening/production-quality` hardens readers, rules, diff, inventory, dlp, the flow simulator, the CLI and the deploy gate in waves A to F. Most of it is Tier S or M. This record names the edits that touch protected paths (AGENTS.md, Change tiers), the decision behind each, and how each is checked, so the owner can review them before the `tier-L` label.
+
+Done when the owner has read this record and the diff of the paths below, signed it off, and applied the `tier-L` label to the pull request. Until then its status stays `draft`; no agent signs it off.
+
+### Won't build
+
+- No change to `.github/`, `CODEOWNERS`, `AGENTS.md`, `bench/`, the kept roles (`skills/powerops-verify/`, `skills/powerops-review-security/`) or their plugin copies, `RoleEvalTests.cs`, `PluginManifestTests.cs` or `docs/examples/ephemeral-*`.
+- No new route for the unrouted `pac` writes that `docs/HANDOFF.md` lists (`pac solution online-version`, `pac connection create` and `delete`, `pac catalog submit`, `pac admin delete` and `reset`); the deny rules stay their control.
+- No change to `analyze.schema.json`: the unmatched-baseline count of wave F goes to stderr only.
+
+## Protected paths changed
+
+| Path | Wave and commit | Change |
+|---|---|---|
+| `docs/schemas/diff.schema.json`, `docs/schemas/README.md` | A, `4c61411` | `diff` `schemaVersion` 4 to 5: canonicalizer 2 sorts an app module's components before hashing (`canonicalizerVersion` 2), and the `uncompared` kind `componentFamily`. Nothing removed or renamed. |
+| `docs/schemas/inventory.schema.json`, `docs/schemas/README.md` | C1-C3, `3426e32` | `inventory` `schemaVersion` 2 to 3: the licence driver id `code-app`. Nothing removed or renamed. |
+| `src/PowerOps.Core/Output/SafeWrite.cs` | C6, `cae0839` | `/dev/stdout` and `/dev/stderr` are written through the process's own descriptor, not a new open of `/proc/self/fd/N`, which truncated a file stdout was redirected to. |
+| `src/PowerOps.Core/Deploy/ImportCall.cs` | `26767da` | The msagent route of ECO-0023 (`agent deploy`, `agent package upload`), ported to this branch. |
+| `src/PowerOps.Core/Deploy/ImportCall.cs` | C5, `f24de45` | Markers read as the shell joins words (quotes, backslashes, brace groups); wrappers (`sh -c`, `xargs`, `sudo`, `pwsh -c` ...) that name pac or hold a marker are unreadable; an allowed call must be the whole command; routes for `pac plugin push`, `data import`, `solution delete`, `solution publish`, `connector create`, `DeleteAndPromote` and `powerops plan sign-off`. |
+| `src/PowerOps.Core/Deploy/ImportCall.cs` | F | Markers are also read percent-decoded twice (`Import%53olution`, `Delete%2541ndPromote`); the pac write words count only in text that names `pac` and `plan sign-off` only in text that names `powerops`, each needing a real gap, so `docker plugin push`, `sf data import` and `dotnet ef migrations add DataImport` pass; the Web API actions `UninstallSolution`, `PublishAllXml` and `PublishXml` route like `pac solution delete` and `publish`. |
+
+## Decisions
+
+1. **Schema versions move, nothing is removed.** Each bump adds a value or a kind and keeps every field and type, as `docs/schemas/README.md#versioning` asks; `OutputSchemaTests` validates every golden against its schema.
+2. **SafeWrite keeps its one rule.** The refusal of links and inputs and the temp-file replace are unchanged; only the typed names `/dev/stdout` and `/dev/stderr` on Unix change how they are written. `WriteSitesTests` still holds every write to `SafeWrite`.
+3. **The gate stays fail-closed where it can't read.** Every change to `ImportCall.cs` either adds a route or a marker form, or narrows a marker that blocked calls that run neither `pac` nor `powerops`. A narrowed marker still blocks inside a `pac` or `powerops` call, in a wrapper and in a backtick that names either, so a false pass needs text that names neither program and still runs one, which the wrapper rule and the program-word checks already cover.
+4. **A mention still blocks.** A commit message that holds both `powerops` and `plan sign-off` is read as unreadable, as before wave F: telling a mention from a call would need a shell parser the gate doesn't have.
+
+## Verification
+
+- `tests/PowerOps.Core.Tests/Deploy/ImportCallTests.cs` and `tests/PowerOps.Cli.Tests/DeployGateCommandTests.cs`: each route and marker form blocks with exit `2`, and the generic phrases above exit `0`.
+- `tests/PowerOps.Cli.Tests/OutputSchemaTests.cs` for the schemas, `tests/PowerOps.Core.Tests/Output/WriteSitesTests.cs` and the SafeWrite tests for the write path.
+- `dotnet build --no-incremental -warnaserror`, `dotnet test` and `dotnet format --verify-no-changes` on the branch head.
+- The `protected-paths` check lists exactly the paths of the table above.
+
+## Risks
+
+- A new spelling of an import that neither names `pac` nor holds a marker passes the gate, as before; `docs/HANDOFF.md` says the deny rules come first.
+- A consumer pinned to `diff` version 4 or `inventory` version 2 must take the new schema or keep an older copy.

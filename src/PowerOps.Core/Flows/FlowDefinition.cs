@@ -27,7 +27,7 @@ public sealed record FlowTrigger(string Name, string? OperationId, int? Message,
     /// <summary><c>inputs.host.apiId</c> when it is a string, else null.</summary>
     public string? ApiId { get; init; }
 
-    /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else null.</summary>
+    /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else the key a classic step names in <c>inputs.host.connection.name</c>, else null.</summary>
     public string? ConnectionName { get; init; }
 }
 
@@ -69,7 +69,7 @@ public sealed record FlowAction(string Name, string? Type, string? ApiId, string
     /// <summary>The lower-case host of a <c>literal</c> endpoint that is an absolute <c>http</c> or <c>https</c> URL, else null.</summary>
     public string? Host { get; init; }
 
-    /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else null.</summary>
+    /// <summary><c>inputs.host.connectionName</c> (a key of the flow's <c>connectionReferences</c>) when it is a string, else the key a classic step names in <c>inputs.host.connection.name</c>, else null.</summary>
     public string? ConnectionName { get; init; }
 }
 
@@ -112,6 +112,18 @@ public sealed partial record FlowDefinition(
 
     [GeneratedRegex(@"^item/(.+)@odata\.bind$")]
     private static partial Regex BindKey();
+
+    // A classic ApiConnection's connection: @parameters('$connections')['<key>']['connectionId'], also inside @{...}.
+    [GeneratedRegex(@"^@\{?\s*parameters\(\s*'\$connections'\s*\)\s*\[\s*'([^']+)'\s*\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ConnectionsKey();
+
+    // inputs.host.connectionName, else the key a classic ApiConnection names in inputs.host.connection.name (a literal one as is); null when neither is readable.
+    private static string? ConnectionName(JsonElement? host) =>
+        Str(Get(host, "connectionName"))
+        ?? (Str(Get(Get(host, "connection"), "name")) is not { } name ? null
+            : !name.StartsWith('@') ? name
+            : ConnectionsKey().Match(name) is { Success: true } m ? m.Groups[1].Value
+            : null);
 
     /// <summary>The environment variable schema name a flow parameter stands for: <c>metadata.schemaName</c>, else the <c>(schema)</c> suffix of its label. Null for <c>$connections</c>, <c>$authentication</c> and parameters that are no environment variable.</summary>
     internal static string? EnvironmentVariableSchema(string parameterName, string? metadataSchemaName)
@@ -207,7 +219,7 @@ public sealed partial record FlowDefinition(
                             Interval = Int(Get(recurrence, "interval")),
                             Kind = Str(Get(t.Value, "kind")),
                             ApiId = Str(Get(Get(inputs, "host"), "apiId")),
-                            ConnectionName = Str(Get(Get(inputs, "host"), "connectionName")),
+                            ConnectionName = ConnectionName(Get(inputs, "host")),
                         });
                     }
                 }
@@ -268,7 +280,7 @@ public sealed partial record FlowDefinition(
                 UnboundAction = Literal(Get(Get(inputs, "parameters"), "actionName")),
                 Endpoint = endpoint,
                 Host = endpointHost,
-                ConnectionName = Str(Get(host, "connectionName")),
+                ConnectionName = ConnectionName(host),
             });
 
             if (all[index].ApiId is { } api && api.EndsWith("/shared_commondataserviceforapps", StringComparison.OrdinalIgnoreCase))

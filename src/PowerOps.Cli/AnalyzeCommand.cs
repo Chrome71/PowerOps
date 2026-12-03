@@ -47,6 +47,12 @@ public static class AnalyzeCommand
         Run(paths, baselineFile, outFile, redact ? new Redaction.Writer(error) : error, (found, inputs) =>
         {
             var result = redact ? Redaction.Apply(found) : found;
+            if (result.UnmatchedBaseline > 0)
+            {
+                // A stale baseline must not look like a clean run.
+                error.WriteLine($"note: {result.UnmatchedBaseline} baseline {(result.UnmatchedBaseline == 1 ? "entry" : "entries")} matched no finding (message wording or rule output may have changed)");
+            }
+
             var report = new StringWriter();
             if (format == "json")
             {

@@ -722,6 +722,58 @@ public class ImportCallTests
         Assert.Equal([PowerShellLine], Blocked(Bash("Invoke-RestMethod -Uri \"$u/DeleteAndPromote\"", "PowerShell")).Lines);
     }
 
+    // ---- Wave F: percent escapes, scoped write words and more Web API actions ---------------------------------------
+
+    [Theory]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Delete%41ndPromote\"", "DeleteAndPromote applies a staged upgrade that no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Delete%2541ndPromote\"", "DeleteAndPromote applies a staged upgrade that no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/UninstallSolution\"", "pac solution delete deletes a solution, which no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Uninstall%53olution\"", "pac solution delete deletes a solution, which no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/PublishAllXml\"", "pac solution publish publishes customizations that no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/PublishXml\" -d @x.json", "pac solution publish publishes customizations that no plan holds")]
+    public void A_web_api_write_action_is_a_route_even_percent_encoded(string command, string line)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(line, blocked.Lines);
+        Assert.Contains(CantRead, blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Import%53olution\"")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Import%2553olution\"")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/%49mportSolution\"")]
+    public void A_percent_encoded_marker_is_unreadable(string command)
+    {
+        Assert.Equal([CantRead], Blocked(Bash(command)).Lines);
+    }
+
+    [Theory]
+    [InlineData("docker plugin push x")]
+    [InlineData("sf data import tree --plan x.json")]
+    [InlineData("dotnet ef migrations add DataImport")]
+    [InlineData("gh solution delete-me")]
+    [InlineData("git commit -m \"fix plan sign-off\"")]
+    [InlineData("echo plan sign-off")]
+    [InlineData("curl https://example.com/100%25")]
+    public void A_write_word_outside_a_pac_or_powerops_call_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
+
+    [Theory]
+    [InlineData("pac --verbose plugin push --pluginId x")]
+    [InlineData("sh -c \"pac data import --data /x/d.zip\"")]
+    [InlineData("echo `pac data import --data /x/d.zip`")]
+    [InlineData("powerops analyze `pac plugin push`")]
+    [InlineData("bash -c 'powerops plan sign-off docs/plans/x'")]
+    [InlineData("powerops analyze `powerops plan sign-off x`")]
+    [InlineData("powerops analyze plan sign-off")]
+    public void A_write_word_in_text_that_runs_pac_or_powerops_is_unreadable(string command)
+    {
+        Assert.Contains(CantRead, Blocked(Bash(command)).Lines);
+    }
+
     [Fact]
     public void A_flag_of_300_characters_with_a_control_character_is_printed_cleaned_and_cut()
     {

@@ -2,4 +2,8 @@ namespace PowerOps.Core.Rules;
 
 public enum Severity { Warning, Error }
 
-public sealed record Finding(string RuleId, Severity Severity, string Message, string File, string? Component);
+public sealed record Finding(string RuleId, Severity Severity, string Message, string File, string? Component)
+{
+    /// <summary>The 1-based line in <see cref="File"/> when the rule knows it; SARIF reports line 1 without it.</summary>
+    public int? Line { get; init; }
+}

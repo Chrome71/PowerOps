@@ -28,6 +28,9 @@ public sealed record AnalysisResult(IReadOnlyList<SolutionResult> Solutions)
     /// <summary>Findings dropped because they are in the baseline.</summary>
     public int Baselined { get; init; }
 
+    /// <summary>Baseline entries that matched no finding: a fixed finding, or a message or rule output that changed.</summary>
+    public int UnmatchedBaseline { get; init; }
+
     public int Errors => Count(Severity.Error);
 
     public int Warnings => Count(Severity.Warning);

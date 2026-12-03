@@ -85,9 +85,9 @@ public sealed partial record DlpSnapshot(
         }
 
         CheckClosedKeys(root, RootKeys, "root", path);
-        if (root.TryGetPropertyValue("$schema", out var dollarSchema) && !IsNonEmptyText(dollarSchema, allowControlChars: true))
+        if (root.TryGetPropertyValue("$schema", out var dollarSchema) && !IsNonEmptyText(dollarSchema, allowControlChars: false))
         {
-            throw Fail(path, "optional '$schema' must be a non-empty string.");
+            throw Fail(path, "optional '$schema' must be a non-empty string with no control characters.");
         }
 
         var schemaVersion = ReadSchemaVersion(root, path);

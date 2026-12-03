@@ -824,4 +824,25 @@ public class AnalyzeCommandTests : IDisposable
             Assert.Contains("no findings", output);
         }
     }
+
+    [Fact]
+    public void A_baseline_entry_that_matches_no_finding_is_noted_on_stderr_and_the_json_keeps_its_shape()
+    {
+        var seed = Path.Combine(Fixtures, "powerops-seed-yaml", "v2");
+        var baseline = Path.Combine(_temp, "baseline.json");
+        Assert.Equal(0, Run("baseline", seed, "--out", baseline).Code);
+        var (_, matched, quiet) = Run("analyze", seed, "--baseline", baseline);
+        Assert.DoesNotContain("note: ", quiet);
+
+        var stale = File.ReadAllText(baseline).Replace("\"message\": \"", "\"message\": \"old wording ", StringComparison.Ordinal);
+        File.WriteAllText(baseline, stale);
+        var entries = stale.Split("\"message\"").Length - 1;
+        Assert.True(entries > 0);
+
+        var (_, output, err) = Run("analyze", seed, "--baseline", baseline, "--format", "json");
+
+        Assert.Contains($"note: {entries} baseline {(entries == 1 ? "entry" : "entries")} matched no finding (message wording or rule output may have changed)", err);
+        Assert.DoesNotContain("nmatched", output);
+        Assert.Contains("no findings", matched);
+    }
 }

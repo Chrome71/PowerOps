@@ -181,6 +181,7 @@ public class DlpSnapshotTests
         { "control-char-policy-name", ValidJson(policies: PolicyArray(name: "\"SECRET_pol\\u0007\"")) },
         { "control-char-environments-item", ValidJson(policies: PolicyArray(scope: "\"only\"", environments: """["SECRET_env\u0002"]""")) },
         { "control-char-unsupported-kind", ValidJson(policies: PolicyArray(unsupported: """[{"kind":"SECRET_kind\u0001","connector":null}]""")) },
+        { "control-char-dollar-schema", ValidJson(rootExtra: "\"$schema\": \"./SECRET_x\\u001b[31m.json\",") },
     };
 
     [Theory]

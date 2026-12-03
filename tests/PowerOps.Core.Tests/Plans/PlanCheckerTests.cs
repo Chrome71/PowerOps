@@ -755,6 +755,14 @@ public class PlanCheckerTests : IDisposable
     [InlineData("## Findings\n\n###   HIGH ###\n\n#### V1. A ####\n- Resolution: open\n#### V2. B\n- Resolution: fixed\n", 1)]
     [InlineData("### High\n\n#### V1. A\n- Resolution: open\n##\tNotes\n#### V2. B\n- Resolution: open\n", 1)]
     [InlineData("###High\n\n#### V1. A\n- Resolution: open\n", 0)]
+    // CommonMark fences: a one-line ```code``` span opens nothing, a fence closes only on a run of its own character at least as long.
+    [InlineData("## Findings\n\n```foo```\n\n### High\n\n#### V1. A\n- Resolution: open\n", 1)]
+    [InlineData("## Findings\n\n``` a `b` c\n\n### High\n\n#### V1. A\n- Resolution: open\n", 1)]
+    [InlineData("## Findings\n\n````\n```\n### High\n\n#### V1. A\n- Resolution: open\n````\n", 0)]
+    [InlineData("## Findings\n\n```\n~~~~\n### High\n\n#### V1. A\n- Resolution: open\n```\n", 0)]
+    [InlineData("## Findings\n\n~~~\n```\n~~~\n\n### High\n\n#### V1. A\n- Resolution: open\n", 1)]
+    [InlineData("## Findings\n\n```\n### High\n``` not a close\n#### V1. A\n- Resolution: open\n```  \n\n### High\n\n#### V2. B\n- Resolution: open\n", 1)]
+    [InlineData("## Findings\n\n~~~ info `x`\n### High\n\n#### V1. A\n- Resolution: open\n~~~~\n", 0)]
     public void Open_highs_are_counted_only_in_the_high_section_outside_fenced_blocks(string text, int open) =>
         Assert.Equal(open, OpenHigh(text));
 

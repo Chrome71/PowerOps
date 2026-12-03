@@ -559,15 +559,24 @@ public static partial class PlanChecker
     // The findings (#### headings) under a `### High` heading, outside fenced blocks, whose first `- Resolution:` line doesn't start with a closing word.
     private static int OpenHighs(string text)
     {
-        var (open, fenced, high, finding) = (0, false, false, false);
+        var (open, high, finding) = (0, false, false);
+        (char Char, int Length)? fence = null;
         bool? closed = null; // what the current finding's first Resolution line says; null until one is read
         foreach (var line in Lines(text).Select(l => l.Trim()))
         {
-            if (line.StartsWith("```", StringComparison.Ordinal))
+            // CommonMark fences: a run of 3 or more ` or ~ opens one (a ` run only with no ` after it, else it's a code span);
+            // only a run of the same character, at least as long, with nothing after it, closes it.
+            var c = line.Length > 0 ? line[0] : '\0';
+            var run = line.Length - line.TrimStart(c).Length;
+            if (fence is { } f)
             {
-                fenced = !fenced;
+                fence = c == f.Char && run >= f.Length && run == line.Length ? null : fence;
             }
-            else if (!fenced && HeadingRegex().Match(line) is { Success: true } heading)
+            else if (c is '`' or '~' && run >= 3 && (c == '~' || !line[run..].Contains('`')))
+            {
+                fence = (c, run);
+            }
+            else if (HeadingRegex().Match(line) is { Success: true } heading)
             {
                 open += finding && closed != true ? 1 : 0;
                 var level = heading.Groups[1].Length;
@@ -575,7 +584,7 @@ public static partial class PlanChecker
                 high = entry ? high : level == 3 && heading.Groups[2].Value.Equals("High", StringComparison.OrdinalIgnoreCase);
                 (finding, closed) = (high && entry, null);
             }
-            else if (!fenced && finding && closed is null && line.StartsWith("- Resolution:", StringComparison.Ordinal))
+            else if (finding && closed is null && line.StartsWith("- Resolution:", StringComparison.Ordinal))
             {
                 var word = line["- Resolution:".Length..].Trim().Split(' ')[0].ToLowerInvariant().TrimEnd('.', ',', ':', ';', ')');
                 closed = ClosingWords.Contains(word);

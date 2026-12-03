@@ -461,6 +461,28 @@ public class DiffCoverageTests
     }
 
     [Fact]
+    public void An_unreadable_managed_file_of_two_both_folders_is_reported_and_the_diff_is_not_complete()
+    {
+        using var a = Flavoured("2", "same", "Basic", managedFormLabel: "same", managedLevel: "Global");
+        using var b = Flavoured("2", "same", "Basic", managedFormLabel: "same", managedLevel: "Global");
+        b.Write($"Entities/stx_Item/FormXml/main/{{{G1}}}_managed.xml", "<forms><systemform>");
+
+        var clean = SolutionDiff.Compare(Load(a.Path), Load(a.Path));
+        Assert.True(clean.Complete);
+        Assert.Empty(clean.Unread);
+
+        var d = SolutionDiff.Compare(Load(a.Path), Load(b.Path));
+
+        Assert.False(d.Complete);
+        var unread = Assert.Single(d.Unread);
+        Assert.Equal(("form", "new"), (unread.Kind, unread.Side));
+        Assert.NotEmpty(d.NotCompared);
+
+        // Both sides unreadable alike: one entry, on both sides, not two.
+        Assert.Equal("both", Assert.Single(SolutionDiff.Compare(Load(b.Path), Load(b.Path)).Unread).Side);
+    }
+
+    [Fact]
     public void A_relationship_whose_table_names_differ_only_in_case_is_not_changed()
     {
         static Solution With(string referencing) => B.Empty() with { Relationships = [new SolutionRelationship("r", "OneToMany", referencing, "Account", "s", "d", "f")] };

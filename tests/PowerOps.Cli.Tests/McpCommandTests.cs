@@ -2478,6 +2478,34 @@ public sealed class McpCommandTests : IAsyncLifetime
         Assert.Empty(ran);
     }
 
+    [Theory]
+    [InlineData("[{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}]", null)]
+    [InlineData("42", null)]
+    [InlineData("\"str\"", null)]
+    [InlineData("null", null)]
+    [InlineData("true", null)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":3}", "3")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":5}", "\"a\"")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1.5}", null)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":[1]}", null)]
+    public async Task Json_that_is_not_one_request_gets_an_invalid_request_error_and_the_server_keeps_serving(string line, string? id)
+    {
+        var ran = new ConcurrentQueue<string[]>();
+        await using var raw = new Raw(_fakes, ran);
+
+        await raw.SendRaw(line);
+        var reply = await raw.Read();
+
+        Assert.Equal(-32600, (int)reply["error"]!["code"]!);
+        Assert.Equal("Invalid Request: expected a single JSON-RPC object with method.", (string)reply["error"]!["message"]!);
+        Assert.True(reply.AsObject().TryGetPropertyValue("id", out var echoed));
+        Assert.Equal(id, echoed?.ToJsonString());
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);
+        Assert.Equal(1, (int)(await raw.Read())["id"]!);
+        Assert.Equal(0, _fakes.Total);
+        Assert.Empty(ran);
+    }
+
     // 12
 
     [Fact]

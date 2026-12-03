@@ -88,7 +88,7 @@ public static partial class TextReport
     // A hostile solution must not forge lines (or "::error::" workflow commands) or reorder the text (bidi controls) in the report.
     // Walks code points, so characters outside the BMP (the tag characters U+E0000..) are judged whole. Control characters and the line and
     // paragraph separators become spaces; format characters (category Cf) are dropped, except the joiners U+200C and U+200D, which emoji sequences and Persian words need.
-    // Whole ANSI CSI (ESC [ or C1 CSI) and OSC (ESC ], ended by BEL or ESC \) sequences go first, so no "[31m" or a hyperlink's target is left behind.
+    // Whole ANSI CSI (ESC [ or C1 CSI, ECMA-48 parameter bytes 0x30-0x3F) and OSC (ESC ], ended by BEL, ESC \ or the C1 ST) sequences go first, so no "[31m" or a hyperlink's target is left behind.
     public static string Clean(string? text)
     {
         var result = new StringBuilder();
@@ -113,7 +113,7 @@ public static partial class TextReport
     /// <summary><see cref="Clean"/>, then the name redaction of <c>inventory</c>: URLs, GUIDs, long hex runs and email addresses replaced. For a name read from pac's output.</summary>
     public static string CleanRedacted(string? text) => InventoryReport.Redact(Clean(text));
 
-    [GeneratedRegex(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\u009b[0-9;?]*[ -/]*[@-~]|\x1b\].*?(?:\x07|\x1b\\)", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]|\u009b[0-?]*[ -/]*[@-~]|\x1b\].*?(?:\x07|\x1b\\|\u009c)", RegexOptions.NonBacktracking)]
     private static partial Regex Escape();
 
     private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";

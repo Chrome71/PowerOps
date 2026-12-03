@@ -103,7 +103,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private sealed record Given(string Value, bool Literal);
 
     // settings apply and deploy apply mark PowerOps's own imports (decision 74): text the gate doesn't read as a powerops call blocks like a pac import.
-    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init)|(?<![\\w-])agent{Opts}{Gap}(?:deploy|package{Opts}{Gap}upload))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])|(?<![\\w-])(?:solution{Gap}(?:delete|publish)|plugin{Gap}push|data{Gap}import|connector{Gap}create|plan{Gap}sign-off)(?![\\w-])|DeleteAndPromote", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init)|(?<![\\w-])agent{Opts}{Gap}(?:deploy|package{Opts}{Gap}upload))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])|DeleteAndPromote|UninstallSolution|PublishAllXml|PublishXml", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Markers();
 
     // An optional fd number and a redirection operator, then nothing, &digit or a plain target: a redirection that holds no word the shell would expand.
@@ -117,8 +117,23 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"(?<!\w)pac(?:\.exe)?(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PacWord();
 
-    [GeneratedRegex("DeleteAndPromote", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex DeleteAndPromote();
+    // pac's write subcommands and powerops plan sign-off are common words elsewhere (docker plugin push, sf data import, a commit message), so they count only in text that names pac or powerops.
+    [GeneratedRegex($"(?<![\\w-])(?:solution{Gap1}(?:delete|publish)|plugin{Gap1}push|data{Gap1}import|connector{Gap1}create)(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PacWrites();
+
+    [GeneratedRegex($"(?<![\\w-])plan{Gap1}sign-off(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SignOff();
+
+    [GeneratedRegex(@"(?<!\w)powerops(?:\.exe)?(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PowerOpsWord();
+
+    // The Dataverse Web API actions that write outside any plan, wherever they are named.
+    [GeneratedRegex("DeleteAndPromote|UninstallSolution|PublishAllXml|PublishXml", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WebApiActions();
+
+    // A %XX escape, which a Web API URL decodes: Import%53olution is ImportSolution.
+    [GeneratedRegex("%[0-9A-Fa-f]{2}")]
+    private static partial Regex PercentEscape();
 
     // A brace group with no space in it, which the shell expands: {imp,}ort is import.
     [GeneratedRegex(@"\{[^{}\s]*\}")]
@@ -136,10 +151,16 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\+?=")]
     private static partial Regex Assignment();
 
-    // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort); only for finding markers.
-    private static string Normalize(string text) => Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "");
+    // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
+    // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
+    private static string Normalize(string text) => Decode(Decode(Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "")));
 
-    private static bool HasMarker(string text) => Markers().IsMatch(text) || Markers().IsMatch(Normalize(text));
+    private static string Decode(string text) => PercentEscape().Replace(text, m => ((char)Convert.ToInt32(m.Value[1..], 16)).ToString());
+
+    private static bool HasMarker(string text) => Marks(text) || Marks(Normalize(text));
+
+    private static bool Marks(string text) =>
+        Markers().IsMatch(text) || (PacWrites().IsMatch(text) && PacWord().IsMatch(text)) || (SignOff().IsMatch(text) && PowerOpsWord().IsMatch(text));
 
     // On Windows two slashes or backslashes in any mix (\\host, /\host, \\?\, \\.\) open another host or a device, which can send the user's NTLM credentials; on Unix // is / and /\x is a root file named \x, so nothing real is lost.
     public static bool IsNetworkPath(string value) => value.Length >= 2 && value[0] is '/' or '\\' && value[1] is '/' or '\\';
@@ -294,7 +315,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         {
             // String concatenation ('pa'+'c') and backtick escapes are joined first.
             var concatenated = Normalize(PowerShellJoiners().Replace(command, ""));
-            return HasMarker(command) || PacWord().IsMatch(command) || Markers().IsMatch(concatenated) || PacWord().IsMatch(concatenated)
+            return HasMarker(command) || PacWord().IsMatch(command) || Marks(concatenated) || PacWord().IsMatch(concatenated)
                 ? new ImportRead.Blocked(["imports are read only in Bash commands, not in PowerShell"], true)
                 : new ImportRead.NotImport();
         }
@@ -496,14 +517,19 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
         // sh -c, xargs, pwsh -c and the like run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere, joined as the shell or PowerShell would join it.
         var joined = Normalize(PowerShellJoiners().Replace(command, ""));
-        if (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Markers().IsMatch(joined)))
+        if (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined)))
         {
             lines.Add(CantRead);
         }
 
-        if (DeleteAndPromote().IsMatch(Normalize(command)))
+        foreach (Match action in WebApiActions().Matches(Normalize(command)))
         {
-            lines.Add(RouteDeleteAndPromote);
+            lines.Add(action.Value.ToLowerInvariant() switch
+            {
+                "deleteandpromote" => RouteDeleteAndPromote,
+                "uninstallsolution" => RouteSolutionDelete,
+                _ => RouteSolutionPublish,
+            });
         }
 
         // A call the gate lets through must be the whole command: a sibling could change the zip, the plan or the reviews around it (cp evil.zip a.zip; pac solution import ...).
@@ -528,7 +554,8 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private static string Join(Segment segment) => string.Join(' ', segment.Words.Select(w => w.Value));
 
-    private static bool Marked(IEnumerable<Word> words) => HasMarker(string.Join(' ', words.Select(w => w.Value)));
+    // Words of a powerops call, so a plan sign-off among them counts.
+    private static bool Marked(IEnumerable<Word> words) => HasMarker("powerops " + string.Join(' ', words.Select(w => w.Value)));
 
     private static bool Blank(string text) => string.IsNullOrWhiteSpace(text.Replace("\\\n", "", StringComparison.Ordinal));
 

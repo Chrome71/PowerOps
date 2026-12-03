@@ -83,7 +83,7 @@ public sealed class Baseline
         writer.Write(JsonSerializer.Serialize(new { version = CurrentVersion, findings }, Options) + "\n");
     }
 
-    /// <summary>Returns <paramref name="result"/> without the baselined findings, counting them in <see cref="AnalysisResult.Baselined"/>.</summary>
+    /// <summary>Returns <paramref name="result"/> without the baselined findings, counting them in <see cref="AnalysisResult.Baselined"/> and the entries left over in <see cref="AnalysisResult.UnmatchedBaseline"/>.</summary>
     public AnalysisResult Apply(AnalysisResult result)
     {
         var dropped = 0;
@@ -104,7 +104,7 @@ public sealed class Baseline
             dropped += s.Findings.Count - kept.Count;
             return s with { Findings = kept };
         }).ToList();
-        return new AnalysisResult(solutions) { Baselined = dropped };
+        return new AnalysisResult(solutions) { Baselined = dropped, UnmatchedBaseline = left.Values.Sum() };
     }
 
     private static string? Str(JsonElement obj, string name, string path, bool required = true)

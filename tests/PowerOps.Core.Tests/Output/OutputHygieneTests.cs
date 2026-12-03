@@ -71,6 +71,11 @@ public class OutputHygieneTests
     [InlineData("a\u001b]0;title\u001b\\b", "ab")]
     [InlineData("a\u001b]0;no end", "a ]0;no end")]
     [InlineData("a\u001bb", "a b")]
+    // ECMA-48 parameter bytes 0x30-0x3F (: < = >) and the 8-bit ST that can end an OSC.
+    [InlineData("a\u001b[38:2:255:0:0mb", "ab")]
+    [InlineData("a\u001b[>4;2mb\u001b[<u", "ab")]
+    [InlineData("a\u009b=5hb", "ab")]
+    [InlineData("a\u001b]8;;https://evil.example/\u009clink\u001b]8;;\u009cb", "alinkb")]
     public void Clean_strips_whole_ansi_csi_and_osc_sequences_before_the_controls(string text, string expected) =>
         Assert.Equal(expected, TextReport.Clean(text));
 
