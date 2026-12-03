@@ -1080,6 +1080,12 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("bash -c 'make' < /dev/null; docker plugin push \"$TAG\"", 0)]
     [InlineData("stdbuf -oL sf data import tree -f \"$F\"", 0)]
     [InlineData("xargs -n1 docker plugin push < tags.txt", 0)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh; }", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { : <<-E\n\t}\n\tE\nsh; }", 2)]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | {(:); sh; }", 2)]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(echo \" #\")\" | sh", 2)]
+    [InlineData("env -uSF_ORG sf -o \"$ORG\" data import tree", 0)]
+    [InlineData("cat <<'E'\nsh -c 'true'\nE\ngit log --grep='plan sign-off' -- \"$FILE\"", 0)]
     public void Non_pac_gate_precision_and_fail_closed_cases_match_expected_exit_code(string command, int expectedExit)
     {
         var test = SeedTarget();

@@ -504,4 +504,40 @@ public class DlpCommandTests : IDisposable
         Assert.Equal(3, code);
         Assert.Contains("Category", stderr, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Orphaned_manifest_workflow_with_unreferenced_json_body_yields_incomplete_while_matched_category_zero_stays_permitted()
+    {
+        static void Add(System.IO.Compression.ZipArchive z, string name, string text)
+        {
+            using var w = new StreamWriter(z.CreateEntry(name).Open());
+            w.Write(text);
+        }
+
+        var orphanZip = Path.Combine(_temp, $"orphan-wf-{Guid.NewGuid():N}.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(orphanZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>OrphanWf</UniqueName><LocalizedNames><LocalizedName description=\"OrphanWf\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            Add(archive, "customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows/></ImportExportXml>");
+            Add(archive, "Workflows/Http.json", """{"properties":{"definition":{"triggers":{"manual":{"type":"Request"}},"actions":{"Call":{"type":"Http","inputs":{"method":"GET","uri":"https://example.com"}}}}}}""");
+        }
+
+        var (code, stdout, _) = Run("dlp", orphanZip, "--policies", PermittedSnapshot, "--format", "json");
+        Assert.Equal(1, code);
+        using var doc = System.Text.Json.JsonDocument.Parse(stdout);
+        Assert.Equal("incomplete", doc.RootElement.GetProperty("result").GetString());
+        Assert.Contains(doc.RootElement.GetProperty("reasons").EnumerateArray().Select(e => e.GetString() ?? ""), r => r.Contains("declared in the solution manifest has no workflow metadata", StringComparison.Ordinal));
+
+        var matchedCat0Zip = Path.Combine(_temp, $"matched-cat0-{Guid.NewGuid():N}.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(matchedCat0Zip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            Add(archive, "solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>MatchedCat0</UniqueName><LocalizedNames><LocalizedName description=\"MatchedCat0\" languagecode=\"1033\"/></LocalizedNames><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><LocalizedNames><LocalizedName description=\"pub\" languagecode=\"1033\"/></LocalizedNames><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>");
+            Add(archive, "customizations.xml", "<ImportExportXml><Entities/><Roles/><Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"ClassicProcess\"><Category>0</Category></Workflow></Workflows></ImportExportXml>");
+        }
+
+        var (c0Code, c0Out, _) = Run("dlp", matchedCat0Zip, "--policies", PermittedSnapshot, "--format", "json");
+        Assert.Equal(0, c0Code);
+        using var c0Doc = System.Text.Json.JsonDocument.Parse(c0Out);
+        Assert.Equal("permitted", c0Doc.RootElement.GetProperty("result").GetString());
+    }
 }

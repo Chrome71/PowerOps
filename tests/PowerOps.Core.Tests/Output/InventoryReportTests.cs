@@ -1213,4 +1213,20 @@ public class InventoryReportTests
         Assert.Equal("agent-flow", driver.Id);
         Assert.Equal(["flow 'NoBodyAgentFlow'"], driver.Where);
     }
+
+    [Fact]
+    public void Manifest_declared_workflow_without_metadata_adds_not_read_note_while_matched_workflows_stay_clean()
+    {
+        var s = B.Empty() with
+        {
+            RootComponents = [new RootComponent("29", null, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", 0)],
+        };
+
+        var report = One(s);
+        Assert.Contains(report.NotRead, n => n.Contains("declared in the solution manifest has no workflow metadata", StringComparison.Ordinal));
+
+        var matchedClassic = new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "Classic", 0, 1, "Other/Customizations.xml", null);
+        var clean = One(s with { Workflows = [matchedClassic] });
+        Assert.Empty(clean.NotRead);
+    }
 }

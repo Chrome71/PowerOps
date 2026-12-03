@@ -194,19 +194,34 @@ public class InventoryCommandTests : IDisposable
         Assert.Contains("MissingDefFlow", nbOut, StringComparison.Ordinal);
         Assert.Contains("\"notRead\":", nbOut, StringComparison.Ordinal);
 
-        var badMftDir = Path.Combine(_temp, "badmft");
-        Directory.CreateDirectory(Path.Combine(badMftDir, "Other"));
-        File.WriteAllText(Path.Combine(badMftDir, "Other", "Solution.xml"), """
-            <ImportExportXml><SolutionManifest><UniqueName>BadMft</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
-            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
-            """);
-        File.WriteAllText(Path.Combine(badMftDir, "Other", "Customizations.xml"), """
-            <ImportExportXml><Workflows><Workflow WorkflowId="{AA-14}" Name="BadMft"><Category>5</Category><ModernFlowType>unknown</ModernFlowType><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>
-            """);
+        foreach (var badMft in new[] { "<ModernFlowType>unknown</ModernFlowType>", "<ModernFlowType/>", "<ModernFlowType>  </ModernFlowType>" })
+        {
+            var badMftDir = Path.Combine(_temp, $"badmft-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Path.Combine(badMftDir, "Other"));
+            File.WriteAllText(Path.Combine(badMftDir, "Other", "Solution.xml"), """
+                <ImportExportXml><SolutionManifest><UniqueName>BadMft</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+                <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher></SolutionManifest></ImportExportXml>
+                """);
+            File.WriteAllText(Path.Combine(badMftDir, "Other", "Customizations.xml"),
+                $"<ImportExportXml><Workflows><Workflow WorkflowId=\"{{AA-14}}\" Name=\"BadMft\"><Category>5</Category>{badMft}<StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
 
-        var (bmCode, bmOut, bmErr) = Run("inventory", badMftDir);
-        Assert.Equal(3, bmCode);
-        Assert.Equal("", bmOut);
-        Assert.Contains("ModernFlowType", bmErr, StringComparison.Ordinal);
+            var (bmCode, bmOut, bmErr) = Run("inventory", badMftDir);
+            Assert.Equal(3, bmCode);
+            Assert.Equal("", bmOut);
+            Assert.Contains("ModernFlowType", bmErr, StringComparison.Ordinal);
+        }
+
+        var orphanDir = Path.Combine(_temp, "orphanwf");
+        Directory.CreateDirectory(Path.Combine(orphanDir, "Other"));
+        File.WriteAllText(Path.Combine(orphanDir, "Other", "Solution.xml"), """
+            <ImportExportXml><SolutionManifest><UniqueName>OrphanWf</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed>
+            <Publisher><UniqueName>demopub</UniqueName><CustomizationPrefix>demo</CustomizationPrefix></Publisher>
+            <RootComponents><RootComponent type="29" id="{AA-15}" behavior="0"/></RootComponents></SolutionManifest></ImportExportXml>
+            """);
+        File.WriteAllText(Path.Combine(orphanDir, "Other", "Customizations.xml"), "<ImportExportXml><Workflows/></ImportExportXml>");
+
+        var (oCode, oOut, _) = Run("inventory", orphanDir, "--format", "json");
+        Assert.Equal(0, oCode);
+        Assert.Contains("declared in the solution manifest has no workflow metadata", oOut, StringComparison.Ordinal);
     }
 }

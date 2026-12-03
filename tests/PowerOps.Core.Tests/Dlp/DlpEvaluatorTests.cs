@@ -413,6 +413,25 @@ public class DlpEvaluatorTests
     }
 
     [Fact]
+    public void Manifest_declared_workflow_without_metadata_yields_incomplete_instead_of_permitted()
+    {
+        var missingMeta = B.Empty() with
+        {
+            RootComponents = [new RootComponent("29", null, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", 0)],
+        };
+
+        var res = Eval(Snapshot(policies: Policy()), Loaded(missingMeta));
+        Assert.Equal("incomplete", res.Result);
+        Assert.Contains(res.Reasons, r => r.Contains("declared in the solution manifest has no workflow metadata", StringComparison.Ordinal));
+
+        var matchedCat0 = Eval(Snapshot(policies: Policy()), Loaded(missingMeta with
+        {
+            Workflows = [new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "Classic", 0, 1, "Other/Customizations.xml", null)],
+        }));
+        Assert.Equal("permitted", matchedCat0.Result);
+    }
+
+    [Fact]
     public void Skipped_links_duplicate_unique_names_and_redaction_are_handled_deterministically()
     {
         var guid = "12345678-1234-1234-1234-123456789abc";

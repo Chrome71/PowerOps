@@ -47,7 +47,7 @@ public sealed partial class PO007EnvironmentSpecificDefaultValue : IRule
     private static partial Regex EmbeddedAtDomain();
 
     // Matches documented OData v4 annotations (`@odata.count`, `@odata.id`, etc.) and documented Microsoft Graph annotations (`@microsoft.graph.downloadUrl`, etc.), never arbitrary email/domain names.
-    [GeneratedRegex(@"^(?:[a-z0-9_]+)?@(?:odata\.(?:count|id|type|etag|context|nextLink|deltaLink|bind|media[a-z0-9_]*|associationLink|navigationLink|readLink|editLink|removed)|microsoft\.graph\.(?:downloadUrl|sourceUrl|conflictBehavior|decorator|tips|uploadUrl|hasPayloadLink))$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^(?:[a-z0-9_]+)?@(?:odata\.(?:count|id|type|etag|context|nextLink|deltaLink|bind|mediaReadLink|mediaEditLink|mediaContentType|mediaEtag|associationLink|navigationLink|readLink|editLink|removed)|microsoft\.graph\.(?:downloadUrl|sourceUrl|conflictBehavior|decorator|tips|uploadUrl|hasPayloadLink))$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex GraphAnnotationToken();
 
     // Matches Graph findTenantInformationByDomainName(domainName='<domain>') function calls naming a specific tenant domain.

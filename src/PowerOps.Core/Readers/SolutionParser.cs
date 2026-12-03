@@ -1002,11 +1002,12 @@ internal static partial class SolutionParser
             throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer Category '{categoryText}'.");
         }
 
-        var modernText = Opt(Text(e, "ModernFlowType"));
+        var modernElement = e.Element("ModernFlowType");
         int? modern = null;
-        if (modernText is not null)
+        if (modernElement is not null)
         {
-            if (!int.TryParse(modernText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedModern))
+            var modernText = modernElement.Value.Trim();
+            if (modernText.Length == 0 || !int.TryParse(modernText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedModern))
             {
                 throw new InvalidDataException($"{definedIn}: workflow '{(string?)e.Attribute("Name")}' has non-integer ModernFlowType '{modernText}'.");
             }

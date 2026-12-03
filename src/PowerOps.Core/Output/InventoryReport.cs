@@ -258,6 +258,20 @@ public static partial class InventoryReport
             }
         }
 
+        var parsedWorkflowIds = s.Workflows
+            .Select(w => w.Id)
+            .Where(id => !string.IsNullOrEmpty(id))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var rc in s.RootComponents
+            .Where(c => c.Type == "29" && (string.IsNullOrEmpty(c.Id) || !parsedWorkflowIds.Contains(c.Id)))
+            .DistinctBy(c => $"{c.Id ?? ""}\0{c.SchemaName ?? ""}", StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c.Id ?? "", StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.SchemaName ?? "", StringComparer.OrdinalIgnoreCase))
+        {
+            var label = !string.IsNullOrEmpty(rc.Id) ? N(rc.Id) : (!string.IsNullOrEmpty(rc.SchemaName) ? N(rc.SchemaName) : "(no id)");
+            notRead.Add($"workflow '{label}' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported");
+        }
+
         foreach (var (w, f) in flows)
         {
             // Data row 3: 0 or null is a Power Automate flow, 1 an agent flow (no Power Automate licence, no desktop flow); any other value fires nothing.

@@ -285,9 +285,19 @@ public static class FlowSimulator
                     throw new RunStop(FlowRunOutcome.Unsupported, $"The flow has two actions named '{name}'.");
                 }
 
-                if (string.Equals(type, "Switch", StringComparison.OrdinalIgnoreCase)
-                    && Field<JsonObject>(action, "cases", $"Action '{name}'") is { } cases)
+                if (string.Equals(type, "Switch", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!action.ContainsKey("expression"))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has no 'expression'.");
+                    }
+
+                    if (!action.ContainsKey("cases"))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has no 'cases' object.");
+                    }
+
+                    var cases = Field<JsonObject>(action, "cases", $"Action '{name}'")!;
                     var seenCaseValues = new List<JsonNode?>();
                     foreach (var (caseName, caseNode) in cases)
                     {
@@ -306,6 +316,11 @@ public static class FlowSimulator
                             throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has dynamic Switch case value on '{caseName}'; Switch cases must be static constants.");
                         }
 
+                        if (!caseObj.ContainsKey("actions"))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' with no 'actions' object.");
+                        }
+
                         var normalizedCase = NormalizeStaticCase(caseValue);
                         if (seenCaseValues.Any(prev => JsonNode.DeepEquals(prev, normalizedCase)))
                         {
@@ -313,6 +328,11 @@ public static class FlowSimulator
                         }
 
                         seenCaseValues.Add(normalizedCase);
+                    }
+
+                    if (Field<JsonObject>(action, "default", $"Action '{name}'") is { } defaultObj && !defaultObj.ContainsKey("actions"))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has 'default' with no 'actions' object.");
                     }
                 }
 

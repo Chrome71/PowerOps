@@ -318,4 +318,19 @@ public class ZipReaderTests
         var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
         Assert.Contains("Category", e.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("<ModernFlowType>unknown</ModernFlowType>")]
+    [InlineData("<ModernFlowType/>")]
+    [InlineData("<ModernFlowType>  </ModernFlowType>")]
+    public void Blank_or_noninteger_modern_flow_type_in_zip_is_refused(string mftXml)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                "<Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"BadMft\"><Category>5</Category>" + mftXml + "</Workflow></Workflows>")));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("ModernFlowType", e.Message, StringComparison.Ordinal);
+    }
 }

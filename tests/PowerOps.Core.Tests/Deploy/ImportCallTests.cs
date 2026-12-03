@@ -1509,6 +1509,12 @@ public class ImportCallTests
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" `true #` | sh")]
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | A=${B:-;} 2>/dev/null sh")]
     [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" ${Y/a/`echo #`} | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { : <<-E\n\t}\n\tE\nsh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | {(:); sh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | {>/dev/null :; sh; }")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(echo \" #\")\" | sh")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"${Y:-\" #\"}\" | sh")]
     public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
     {
         var blocked = Blocked(Bash(command));
@@ -1627,6 +1633,9 @@ public class ImportCallTests
     [InlineData("git --no-pager log --grep=\"$Q\" -S \"plan sign-off\"")]
     [InlineData("gh pr create --repo=\"$REPO\" --title \"plan sign-off\"")]
     [InlineData("env sf -o \"$ORG\" data import tree")]
+    [InlineData("env -uSF_ORG sf -o \"$ORG\" data import tree")]
+    [InlineData("env -C/tmp/Src sf -o \"$ORG\" data import tree")]
+    [InlineData("cat <<'E'\nsh -c 'true'\nE\ngit log --grep='plan sign-off' -- \"$FILE\"")]
     [InlineData("echo 'solution delete notes' | sh -c 'cat'")]
     [InlineData("git commit -m \"plan sign-off checklist\"")]
     [InlineData("command -v pac")]
