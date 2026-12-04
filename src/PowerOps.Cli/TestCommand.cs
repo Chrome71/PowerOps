@@ -28,7 +28,8 @@ public static class TestCommand
         {
             path, tests, format, outFile,
         };
-        command.SetAction(parse => Execute(parse.GetValue(path)!, parse.GetValue(tests), parse.GetValue(format)!, parse.GetValue(outFile), output, error));
+        // Error messages can quote flow or solution content, so URLs in them are replaced (Redaction.Text; GUIDs and addresses are kept).
+        command.SetAction(parse => Execute(parse.GetValue(path)!, parse.GetValue(tests), parse.GetValue(format)!, parse.GetValue(outFile), output, new Redaction.Writer(error)));
         return command;
     }
 
@@ -49,23 +50,27 @@ public static class TestCommand
             return 2;
         }
 
-        var testFiles = FlowTestFiles.Find(tests);
-        if (testFiles.Count == 0)
-        {
-            error.WriteLine($"error: no *.flowtest.json files found under {TextReport.Clean(tests)}");
-            return 2;
-        }
-
+        IReadOnlyList<string> testFiles;
         IReadOnlyList<string> solutionPaths;
+        var unreadable = new List<string>();
         try
         {
-            solutionPaths = SolutionDiscovery.Find(path);
+            testFiles = FlowTestFiles.Find(tests);
+            if (testFiles.Count == 0)
+            {
+                error.WriteLine($"error: no *.flowtest.json files found under {TextReport.Clean(tests)}");
+                return 2;
+            }
+
+            solutionPaths = SolutionDiscovery.Find(path, unreadable);
         }
         catch (InvalidDataException ex)
         {
             error.WriteLine($"error: {TextReport.Clean(ex.Message)}");
             return 3;
         }
+
+        AnalyzeCommand.WriteUnreadable(unreadable, error);
 
         if (solutionPaths.Count == 0)
         {

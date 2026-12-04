@@ -1,0 +1,4 @@
+solution: tests/fixtures/powerops-seed/v1 (PowerOpsSeed)
+PowerOpsSeed canvasApp 'pops_workitems_2af60' [shared_commondataserviceforapps]: permitted
+PowerOpsSeed flow 'Stamp work item status' [shared_commondataserviceforapps]: permitted
+dlp: permitted for Contoso Test (policies captured 2026-12-01T12:00:00Z)

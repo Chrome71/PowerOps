@@ -23,13 +23,13 @@ PO008 warning Environment variable ships a current value
   fix: Remove the current value before export, and supply per-environment values with deployment settings.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO008.md
 PO009 warning Component name does not use the publisher prefix
-  fix: Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.
+  fix: Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md
 PO010 warning Solution uses a default or generated publisher prefix
   fix: Create a publisher with a meaningful prefix and build the solution under it.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO010.md
 PO011 warning Cloud flow is turned off
-  fix: Turn the flow on before export, or remove it from the solution if it is no longer needed.
+  fix: Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md
 PO012 warning Dataverse row-updated trigger has no filter columns
   fix: Set the trigger's filter columns to the columns whose update should start the flow.
@@ -97,7 +97,7 @@ PO032 warning Model-driven app is shared only with admin roles
 PO033 warning Custom security role has no privilege to open a model-driven app
   fix: Copy the role from App Opener, or give its users App Opener as well, and test the app as a user who holds only those roles.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO033.md
-PO034 warning Security role can create or write a table that no component in the solution uses
+PO034 warning Security role can create or write a table that no component PowerOps reads in the solution uses
   fix: Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md
 PO035 warning Flow names a navigation property in the wrong case
@@ -106,7 +106,7 @@ PO035 warning Flow names a navigation property in the wrong case
 PO036 warning Canvas app repeats the same formula in three or more places
   fix: Define the formula once as a named formula or user-defined function in App.Formulas, or in a component, and use that name in each place.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO036.md
-PO037 warning Flow catches a failure, tells no one and ends as succeeded
+PO037 warning Flow catches a failure, tells no one and may end as succeeded
   fix: End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.
   https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md
 PO038 warning Flow action has its static result turned on

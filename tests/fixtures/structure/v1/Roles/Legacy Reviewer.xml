@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Role id="{00000000-0000-0000-0000-000000000012}" name="Legacy Reviewer" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <IsCustomizable>1</IsCustomizable>
+  <IsAutoAssigned>0</IsAutoAssigned>
+  <RolePrivileges>
+    <RolePrivilege name="prvReadAppModule" level="Global" />
+    <RolePrivilege name="prvReadstx_item" level="Basic" />
+  </RolePrivileges>
+</Role>

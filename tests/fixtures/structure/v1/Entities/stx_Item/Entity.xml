@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Entity xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name LocalizedName="Item" OriginalName="Item">stx_Item</Name>
+  <EntityInfo>
+    <entity Name="stx_Item">
+      <LocalizedNames>
+        <LocalizedName description="Item" languagecode="1033" />
+      </LocalizedNames>
+      <LocalizedCollectionNames>
+        <LocalizedCollectionName description="Items" languagecode="1033" />
+      </LocalizedCollectionNames>
+      <EntitySetName>stx_items</EntitySetName>
+      <attributes>
+        <attribute PhysicalName="stx_ItemId">
+          <Type>primarykey</Type>
+          <Name>stx_itemid</Name>
+          <LogicalName>stx_itemid</LogicalName>
+          <RequiredLevel>systemrequired</RequiredLevel>
+          <displaynames>
+            <displayname description="Item" languagecode="1033" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="stx_Name">
+          <Type>nvarchar</Type>
+          <Name>stx_name</Name>
+          <LogicalName>stx_name</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <displaynames>
+            <displayname description="Name" languagecode="1033" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="stx_Quantity">
+          <Type>nvarchar</Type>
+          <Name>stx_quantity</Name>
+          <LogicalName>stx_quantity</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <displaynames>
+            <displayname description="Quantity" languagecode="1033" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="stx_OldCode">
+          <Type>nvarchar</Type>
+          <Name>stx_oldcode</Name>
+          <LogicalName>stx_oldcode</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <displaynames>
+            <displayname description="Old Code" languagecode="1033" />
+          </displaynames>
+        </attribute>
+      </attributes>
+    </entity>
+  </EntityInfo>
+</Entity>

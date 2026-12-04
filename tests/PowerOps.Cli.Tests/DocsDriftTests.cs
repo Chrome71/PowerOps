@@ -173,6 +173,58 @@ public partial class DocsDriftTests
         Assert.Empty(UnknownFlags(Page("docs/COMMANDS.md"), whole: true));
     }
 
+    // The reverse: each long option of each command, hidden ones aside, is named somewhere in the text.
+    internal static List<string> UndocumentedOptions(string text)
+    {
+        var named = Flag().Matches(text).Select(m => m.Value).ToHashSet(StringComparer.Ordinal);
+        return [.. Every(Tree).SelectMany(c => c.Options).Where(o => !o.Hidden && o.Name.StartsWith("--", StringComparison.Ordinal))
+            .Select(o => o.Name).Where(n => !named.Contains(n)).Distinct().Order(StringComparer.Ordinal)];
+    }
+
+    // Stricter: each top-level command's long options are named in its own `## <command>` sections (a heading such as `## analyze and baseline` or `## deploy plan` names the command first or after "and").
+    internal static List<string> UndocumentedSectionOptions(string text)
+    {
+        var sections = text.Split("\n## ").Skip(1).Select(s => (Heading: s[..(s.IndexOf('\n') is var n and >= 0 ? n : s.Length)].Trim(), Body: s)).ToList();
+        var problems = new List<string>();
+        foreach (var command in Tree.Subcommands)
+        {
+            var own = sections.Where(s => s.Heading == command.Name || s.Heading.StartsWith(command.Name + " ", StringComparison.Ordinal) || s.Heading.Contains(" and " + command.Name, StringComparison.Ordinal)).ToList();
+            if (own.Count == 0)
+            {
+                problems.Add($"{command.Name}: no section");
+                continue;
+            }
+
+            var named = own.SelectMany(s => Flag().Matches(s.Body)).Select(m => m.Value).ToHashSet(StringComparer.Ordinal);
+            problems.AddRange(Every(command).SelectMany(c => c.Options).Where(o => !o.Hidden && o.Name.StartsWith("--", StringComparison.Ordinal) && !named.Contains(o.Name))
+                .Select(o => $"{command.Name} {o.Name}").Distinct().Order(StringComparer.Ordinal));
+        }
+
+        return problems;
+    }
+
+    [Fact]
+    public void Every_option_of_every_command_is_in_the_command_reference()
+    {
+        Assert.Empty(UndocumentedOptions(Page("docs/COMMANDS.md")));
+        Assert.Contains("--policies", UndocumentedOptions(Page("docs/COMMANDS.md").Replace("--policies", "--policy", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Every_option_of_every_command_is_in_that_commands_own_section()
+    {
+        var page = Page("docs/COMMANDS.md");
+        Assert.Empty(UndocumentedSectionOptions(page));
+
+        // An option named only in another command's section is still missing from its own.
+        var dlp = page.IndexOf("\n## dlp\n", StringComparison.Ordinal);
+        var next = page.IndexOf("\n## ", dlp + 1, StringComparison.Ordinal);
+        var withoutOut = page[..dlp] + page[dlp..next].Replace("--out", "--outfile", StringComparison.Ordinal) + page[next..];
+        Assert.Contains("dlp --out", UndocumentedSectionOptions(withoutOut));
+        Assert.Empty(UndocumentedOptions(withoutOut));
+        Assert.Contains("mcp: no section", UndocumentedSectionOptions(page.Replace("\n## mcp\n", "\n## mcpx\n", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void The_rule_table_matches_the_analyzer()
     {
@@ -407,20 +459,13 @@ public partial class DocsDriftTests
         Assert.Equal(["line 2 has 1501 characters"], LongLines("short\n" + new string('x', 1501) + "\n" + new string('y', 1500)));
     }
 
-    // The deploy note names what diff doesn't compare in the verify role's words (step 3 of its Verify section), and the diff docs say it too.
+    // What the verify role stated when it was evaluated (kept under its blob pin until a later role milestone).
     [Fact]
-    public void What_diff_does_not_compare_is_named_alike_in_the_verify_skill_the_diff_docs_and_the_deploy_note()
+    public void The_verify_skill_names_what_diff_did_not_compare_when_the_role_was_evaluated()
     {
-        var parts = PowerOps.Core.Deploy.DeployReviews.NotComparedByDiff;
-        var phrase = $"{string.Join(", ", parts.SkipLast(1))} or {parts[^1]}";
         var step = File.ReadAllLines(Repo("skills", "powerops-verify", "SKILL.md")).Single(l => l.StartsWith("3. `diff` compares", StringComparison.Ordinal));
-        var commands = Page("docs/COMMANDS.md");
-        var start = commands.IndexOf("\n## diff\n", StringComparison.Ordinal);
-        var diff = commands[start..commands.IndexOf("\n## ", start + 1, StringComparison.Ordinal)];
 
-        Assert.Equal(6, parts.Count);
-        Assert.Contains(phrase, step, StringComparison.Ordinal);
-        Assert.Contains(phrase, diff, StringComparison.Ordinal);
+        Assert.Contains("security roles, tables, columns, forms, views or app modules and their role maps", step, StringComparison.Ordinal);
     }
 
     private static IEnumerable<string> Leaves(Command command, string prefix) =>
@@ -448,7 +493,7 @@ public partial class DocsDriftTests
         var leaves = Leaves(Tree, "").ToList();
         var readme = Page("README.md");
 
-        Assert.Equal(20, leaves.Count);
+        Assert.Equal(21, leaves.Count);
         Assert.Empty(CommandRowProblems(readme, leaves));
         Assert.Equal(["no row for doctor"], CommandRowProblems(readme.Replace("| [`doctor`]", "| [`dr`]"), leaves));
         Assert.Equal(["two rows for rules"], CommandRowProblems(readme.Replace("| [`diff`]", "| [`rules`]"), leaves.Where(l => l != "diff")));

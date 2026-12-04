@@ -129,7 +129,7 @@
               },
               "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md",
               "help": {
-                "text": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency."
+                "text": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -157,7 +157,7 @@
               },
               "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md",
               "help": {
-                "text": "Turn the flow on before export, or remove it from the solution if it is no longer needed."
+                "text": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -475,7 +475,7 @@
               "id": "PO034",
               "name": "RoleWritesUnusedTable",
               "shortDescription": {
-                "text": "Security role can create or write a table that no component in the solution uses"
+                "text": "Security role can create or write a table that no component PowerOps reads in the solution uses"
               },
               "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md",
               "help": {
@@ -517,7 +517,7 @@
               "id": "PO037",
               "name": "CatchTellsNoOne",
               "shortDescription": {
-                "text": "Flow catches a failure, tells no one and ends as succeeded"
+                "text": "Flow catches a failure, tells no one and may end as succeeded"
               },
               "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md",
               "help": {
@@ -741,7 +741,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Service desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Service desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -756,7 +756,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "ce91ccd86f3ebd5fbaec92bec294e767c6002bd64afd01e090f7b7fe2d1a69ca"
+            "poFinding/v1": "26d1d184c374d137d397e0b0ba7cf623c0332c799323a8b622cf8d8b51ddc088"
           }
         },
         {
@@ -1309,7 +1309,7 @@
                   "uri": "tests/fixtures/alm-makers/Workflows/DeleteProjectCleanUp-6F3FF001-D7EC-EA11-A817-000D3A1ABE26.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 152
                 }
               }
             }
@@ -1332,7 +1332,7 @@
                   "uri": "tests/fixtures/alm-makers/Workflows/BuildRequestCancellation-05878F85-5A13-EB11-A813-000D3AA3E77C.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 144
                 }
               }
             }
@@ -1454,6 +1454,52 @@
           ],
           "partialFingerprints": {
             "poFinding/v1": "df51d0424885591575675eb3c9350226547861c3ec746dff785af2d5c43ce8c3"
+          }
+        },
+        {
+          "ruleId": "PO037",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "Flow 'CreateProject' has a failure handler 'Compose' that tells no one, so the run may end as succeeded."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/alm-makers/Workflows/CreateProject-0405E906-DAE1-EA11-A813-000D3A56B702.json"
+                },
+                "region": {
+                  "startLine": 458
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "d2da5f0663653ed9f772513c8b5f85a23aaa91a1b43c857b9780beba696e8e61"
+          }
+        },
+        {
+          "ruleId": "PO037",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "Flow 'DeployToStage' has a failure handler 'Set_variable' that tells no one, so the run may end as succeeded."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/alm-makers/Workflows/DeployToStage-692CD95A-C0E2-EA11-A813-000D3A1ABE26.json"
+                },
+                "region": {
+                  "startLine": 628
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "8fd333de67da6716c3d3d50c0e187933b9e3b8563731615c133018613a2826a1"
           }
         },
         {
@@ -1645,7 +1691,7 @@
           "ruleIndex": 6,
           "level": "warning",
           "message": {
-            "text": "Flow 'Deprecated | Admin | Sync Audit Logs' holds a default for environment variable 'admin_AdminMail' that looks like an email address."
+            "text": "Flow 'Deprecated | Admin | Sync Audit Logs' and 1 other flow hold a default for environment variable 'admin_AdminMail' that looks like an email address."
           },
           "locations": [
             {
@@ -1654,82 +1700,13 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 67
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "71f0d620867e19e09b8d7ee33bade17ed163a3442621c222df5cbedd377c1401"
-          }
-        },
-        {
-          "ruleId": "PO007",
-          "ruleIndex": 6,
-          "level": "warning",
-          "message": {
-            "text": "Flow 'Deprecated | [Child] Admin | Sync Logs' holds a default for environment variable 'admin_AdminMail' that looks like an email address."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json"
-                },
-                "region": {
-                  "startLine": 1
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "poFinding/v1": "b06528ea238703eac989f9d96088fb5cf51bb84717015f63c0da25eb40aba5a0"
-          }
-        },
-        {
-          "ruleId": "PO007",
-          "ruleIndex": 6,
-          "level": "warning",
-          "message": {
-            "text": "Flow 'Deprecated | Admin | Sync Audit Logs' holds a default for environment variable 'admin_PowerAutomateEnvironmentVariable' that looks like a URL."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
-                },
-                "region": {
-                  "startLine": 1
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "poFinding/v1": "b16203255ebd301ad949b1fdd8982924a1f0267cc1264eae0403e4015bdb7953"
-          }
-        },
-        {
-          "ruleId": "PO007",
-          "ruleIndex": 6,
-          "level": "warning",
-          "message": {
-            "text": "Flow 'Deprecated | [Child] Admin | Sync Logs' holds a default for environment variable 'admin_PowerAutomateEnvironmentVariable' that looks like a URL."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json"
-                },
-                "region": {
-                  "startLine": 1
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "poFinding/v1": "2223619d0e15faf33fa513af1d59744f495841d280ee50cb7ae255b2dd0ce8ca"
+            "poFinding/v1": "3ac040edaf60cc3685eb5c73de063d570c4667d39991a1dde68605002a7ea85c"
           }
         },
         {
@@ -1746,7 +1723,7 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 59
                 }
               }
             }
@@ -1884,13 +1861,36 @@
                   "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 345
                 }
               }
             }
           ],
           "partialFingerprints": {
             "poFinding/v1": "c87800626127faf64eb9cb14a6c508bc7e569dccde4beebb7d15b87f4fc1fc06"
+          }
+        },
+        {
+          "ruleId": "PO037",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "Flow 'Deprecated | Admin | Sync Audit Logs' has a failure handler 'Catch_-_not_ready_to_take_last_run_date' that tells no one, so the run may end as succeeded."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/coe-auditlogs/Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json"
+                },
+                "region": {
+                  "startLine": 715
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "8b8ec889f910f18f827b7e078d389e7447cf744aeb8dc97e9106b38133fd31f9"
           }
         },
         {
@@ -1967,7 +1967,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Front desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Front desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -1982,7 +1982,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "30478da1ca8f6b112166900d919bd36d9e8340c13bde4eac22f478ad1afd799c"
+            "poFinding/v1": "dba5f26e83346ec1f564d2bc92cc965f9ec730814b04ef0d15dafa779244e943"
           }
         },
         {
@@ -1990,7 +1990,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'IT staff' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'IT staff' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -2005,7 +2005,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "bc15babb0571014a24c5e37c483f75c3ea1e208de4040ef5d3f17fe6c7ac8caa"
+            "poFinding/v1": "e688e3a37b05ec15664251c9ba49e0259f2353db684ca1600aa0e51ac5ec1b2b"
           }
         },
         {
@@ -2013,7 +2013,7 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "Flow 'Quarterly cleanup' has a failure handler 'Catch' that tells no one, so the run ends as succeeded."
+            "text": "Flow 'Quarterly cleanup' has a failure handler 'Catch' that tells no one, so the run may end as succeeded."
           },
           "locations": [
             {
@@ -2022,13 +2022,13 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Quarterlycleanup-00000000-0000-0000-0000-000000000091.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 37
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "e31e369dfe256f036ea9d5a3da7f5e4f62d1732bfd94833bf354224746653c97"
+            "poFinding/v1": "b4fd0325e8718d3589168ee5b79bc1c4d1b47d73e02b8645cf2a2f34ad0ce038"
           }
         },
         {
@@ -2045,7 +2045,7 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Quarterlycleanup-00000000-0000-0000-0000-000000000091.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 26
                 }
               }
             }
@@ -2068,7 +2068,7 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Quarterlycleanup-00000000-0000-0000-0000-000000000091.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 12
                 }
               }
             }
@@ -2091,7 +2091,7 @@
                   "uri": "tests/fixtures/flow-limits/Workflows/Requestlongapproval-00000000-0000-0000-0000-000000000092.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 31
                 }
               }
             }
@@ -2114,7 +2114,7 @@
                   "uri": "tests/fixtures/flow-navigation/Workflows/Reviewexpenses-00000000-0000-0000-0000-000000000061.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 57
                 }
               }
             }
@@ -2137,7 +2137,7 @@
                   "uri": "tests/fixtures/flow-navigation/Workflows/Reviewexpenses-00000000-0000-0000-0000-000000000061.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 41
                 }
               }
             }
@@ -2183,7 +2183,7 @@
                   "uri": "tests/fixtures/flow-secrets/Workflows/Callpartnerapi-00000000-0000-0000-0000-000000000093.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 41
                 }
               }
             }
@@ -2206,7 +2206,7 @@
                   "uri": "tests/fixtures/flow-secrets/Workflows/Callpartnerapi-00000000-0000-0000-0000-000000000093.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 25
                 }
               }
             }
@@ -2243,7 +2243,53 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "Flow 'Skipped body' has a failure handler 'Pick_code' that tells no one, so the run ends as succeeded."
+            "text": "Flow 'PowerOps capture' has a failure handler 'Catch' that tells no one, so the run may end as succeeded."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/flowtests/capture/solution/Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json"
+                },
+                "region": {
+                  "startLine": 1454
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "8c31c1ae78cccf814cdb6a05c051bac3b9b7efaeeb36c69da3313c7ab8486ece"
+          }
+        },
+        {
+          "ruleId": "PO037",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "Flow 'PowerOps capture' has a failure handler 'Mixed_after' that tells no one, so the run may end as succeeded."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/flowtests/capture/solution/Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json"
+                },
+                "region": {
+                  "startLine": 1479
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "5655fac5d5d7b4ae2905bd31c09529245ce506c7b02c83481a360d64aaf75792"
+          }
+        },
+        {
+          "ruleId": "PO037",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "Flow 'Skipped body' has a failure handler 'Pick_code' that tells no one, so the run may end as succeeded."
           },
           "locations": [
             {
@@ -2252,13 +2298,13 @@
                   "uri": "tests/fixtures/flowtests/skipped-body/Workflows/Skippedbody-00000000-0000-0000-0000-000000000071.json"
                 },
                 "region": {
-                  "startLine": 1
+                  "startLine": 34
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "5bee080306777a48bfb845085e144a7620aa4529fd7a629124f28d0b5c26c4dc"
+            "poFinding/v1": "41d390371b43214040db39fd1bc6be65c585c969fd363869df6f1713ffb5e02a"
           }
         },
         {
@@ -2381,7 +2427,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -2401,7 +2447,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "4267405585dbf828d3adab08147cea48cee94e0fe64cafdfcf19652b05baef99"
+            "poFinding/v1": "b4fd206478ce5ac22d189c392fb0f274f6dd99574ea6af3e9d09bba477f5bb0e"
           }
         },
         {
@@ -2409,7 +2455,7 @@
           "ruleIndex": 33,
           "level": "warning",
           "message": {
-            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs."
+            "text": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs."
           },
           "locations": [
             {
@@ -2429,7 +2475,7 @@
             }
           ],
           "partialFingerprints": {
-            "poFinding/v1": "4267405585dbf828d3adab08147cea48cee94e0fe64cafdfcf19652b05baef99"
+            "poFinding/v1": "b4fd206478ce5ac22d189c392fb0f274f6dd99574ea6af3e9d09bba477f5bb0e"
           }
         },
         {

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Entity xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name LocalizedName="Asset" OriginalName="Asset">cnt_Asset</Name>
+  <EntityInfo>
+    <entity Name="cnt_Asset">
+      <LocalizedNames>
+        <LocalizedName description="Asset" languagecode="1033" />
+      </LocalizedNames>
+      <LocalizedCollectionNames>
+        <LocalizedCollectionName description="Assets" languagecode="1033" />
+      </LocalizedCollectionNames>
+      <EntitySetName>cnt_assets</EntitySetName>
+      <attributes>
+        <attribute PhysicalName="cnt_AssetId">
+          <Type>primarykey</Type>
+          <Name>cnt_assetid</Name>
+          <LogicalName>cnt_assetid</LogicalName>
+          <RequiredLevel>systemrequired</RequiredLevel>
+          <displaynames>
+            <displayname description="Asset" languagecode="1033" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="cnt_Name">
+          <Type>nvarchar</Type>
+          <Name>cnt_name</Name>
+          <LogicalName>cnt_name</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <displaynames>
+            <displayname description="Name" languagecode="1033" />
+          </displaynames>
+        </attribute>
+        <attribute PhysicalName="cnt_ServiceDate">
+          <Type>datetime</Type>
+          <Name>cnt_servicedate</Name>
+          <LogicalName>cnt_servicedate</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <displaynames>
+            <displayname description="Service Date" languagecode="1033" />
+          </displaynames>
+        </attribute>
+      </attributes>
+    </entity>
+  </EntityInfo>
+</Entity>

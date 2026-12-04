@@ -298,9 +298,9 @@ public class YamlReaderTests
         Assert.Equal("solutions/PowerOpsSeed/solution.yml", s.ManifestFile);
         Assert.Collection(
             s.RootComponents,
-            c => Assert.Equal(new RootComponent("1", "pops_workitem", null), c),
-            c => Assert.Equal(new RootComponent("29", null, "4c8dd007-dfcb-f111-a05c-0022480697a8"), c),
-            c => Assert.Equal(new RootComponent("300", "pops_workitems_2af60", null), c));
+            c => Assert.Equal(new RootComponent("1", "pops_workitem", null, 0), c),
+            c => Assert.Equal(new RootComponent("29", null, "4c8dd007-dfcb-f111-a05c-0022480697a8", 0), c),
+            c => Assert.Equal(new RootComponent("300", "pops_workitems_2af60", null, 0), c));
         Assert.Equal(2, s.ConnectionReferences.Count);
         Assert.NotNull(Assert.Single(s.Workflows).ClientData);
         var v = Assert.Single(s.EnvironmentVariables);
@@ -334,7 +334,7 @@ public class YamlReaderTests
 
         var f = Assert.Single(Formulas(t));
 
-        Assert.Equal(new CanvasFormula("Contoso Tracker", "Gallery1", "Items", "='Work Items'", SrcDir + "Screen1.pa.yaml"), f);
+        Assert.Equal(new CanvasFormula("Contoso Tracker", "Gallery1", "Items", "='Work Items'", SrcDir + "Screen1.pa.yaml", "Screen1") { ControlPath = "Screen1/Gallery1" }, f);
     }
 
     [Fact]
@@ -591,5 +591,347 @@ public class YamlReaderTests
         Assert.Equal("Button1", f.Control);
         Assert.Equal("=Launch(\"https://contoso.sharepoint.com/sites/ops\")", f.Formula);
         Assert.StartsWith("canvasapps/pops_workitems_2af60/pops_workitems_2af60_DocumentUri/Src/", f.File);
+    }
+
+    [Fact]
+    public void Duplicate_workflow_id_across_yaml_workflows_throws_InvalidDataException()
+    {
+        using var t = Layout(components: false)
+            .Write("solutions/Demo/solutioncomponents.yml", """
+                SolutionComponents:
+                  Component:
+                  - '@path': /publishers/demopub
+                  - '@path': /modernflows/f1/workflow.yml
+                  - '@path': /modernflows/f2/workflow.yml
+                """)
+            .Write("modernflows/f1/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '{11111111-1111-1111-1111-111111111111}'
+                  '@Name': First
+                  Category: 5
+                  StateCode: 1
+                """)
+            .Write("modernflows/f2/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '{11111111-1111-1111-1111-111111111111}'
+                  '@Name': Second
+                  Category: 5
+                  StateCode: 0
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate WorkflowId", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_workflow_ids_across_compact_and_hyphenated_spellings_in_yaml_throw_InvalidDataException()
+    {
+        using var t = Layout(components: false)
+            .Write("solutions/Demo/solutioncomponents.yml", """
+                SolutionComponents:
+                  Component:
+                  - '@path': /publishers/demopub
+                  - '@path': /modernflows/f1/workflow.yml
+                  - '@path': /modernflows/f2/workflow.yml
+                """)
+            .Write("modernflows/f1/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '11111111111111111111111111111111'
+                  '@Name': First
+                  Category: 5
+                  StateCode: 1
+                """)
+            .Write("modernflows/f2/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '{11111111-1111-1111-1111-111111111111}'
+                  '@Name': Second
+                  Category: 5
+                  StateCode: 0
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate WorkflowId", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_workflow_ids_across_wrapped_compact_and_hyphenated_spellings_in_yaml_throw_InvalidDataException()
+    {
+        using var t = Layout(components: false)
+            .Write("solutions/Demo/solutioncomponents.yml", """
+                SolutionComponents:
+                  Component:
+                  - '@path': /publishers/demopub
+                  - '@path': /modernflows/f1/workflow.yml
+                  - '@path': /modernflows/f2/workflow.yml
+                """)
+            .Write("modernflows/f1/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '{11111111111111111111111111111111}'
+                  '@Name': First
+                  Category: 5
+                  StateCode: 1
+                """)
+            .Write("modernflows/f2/workflow.yml", """
+                Workflow:
+                  '@WorkflowId': '11111111-1111-1111-1111-111111111111'
+                  '@Name': Second
+                  Category: 5
+                  StateCode: 0
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate WorkflowId", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Demo", "Changed")]
+    [InlineData("Changed", "Demo")]
+    public void Duplicate_yaml_mapping_keys_throw_InvalidDataException(string first, string second)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /publishers/demopub\n")
+            .Write("solutions/Demo/solution.yml", $"""
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: {first}
+                    UniqueName: {second}
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate YAML key 'UniqueName'", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_connection_reference_logical_name_across_yaml_files_throws_InvalidDataException()
+    {
+        using var t = Layout(components: false)
+            .Write("solutions/Demo/solutioncomponents.yml", """
+                SolutionComponents:
+                  Component:
+                  - '@path': /publishers/demopub
+                  - '@path': /connectionreferences/a/connectionreference.yml
+                  - '@path': /connectionreferences/b/connectionreference.yml
+                """)
+            .Write("connectionreferences/a/connectionreference.yml", """
+                connectionreference:
+                  '@connectionreferencelogicalname': demo_shared
+                  connectorid: /providers/Microsoft.PowerApps/apis/shared_teams
+                """)
+            .Write("connectionreferences/b/connectionreference.yml", """
+                connectionreference:
+                  '@connectionreferencelogicalname': DEMO_SHARED
+                  connectorid: /providers/Microsoft.PowerApps/apis/shared_sharepointonline
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains("duplicate connectionreference 'DEMO_SHARED'", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Demo, Changed]", "multiple UniqueName elements")]
+    [InlineData("[Changed, Demo]", "multiple UniqueName elements")]
+    [InlineData("{first: Demo, last: Changed}", "must be a scalar value")]
+    [InlineData("{a: De, b: mo}", "must be a scalar value")]
+    [InlineData("[]", "missing UniqueName")]
+    [InlineData("\"\"", "empty UniqueName")]
+    public void Malformed_or_non_scalar_manifest_uniquename_throws_InvalidDataException(string expr, string expectedText)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /publishers/demopub\n")
+            .Write("solutions/Demo/solution.yml", $"""
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: {expr}
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.StartsWith(SolutionYml(t), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedText, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""
+        SolutionComponents:
+        - Component:
+          - '@path': /publishers/demopub
+        - Component:
+          - '@path': /publishers/demopub
+        """)]
+    [InlineData("""
+        SolutionComponents:
+        - Component:
+          - '@path': /connectionreferences/cr_a
+        - Component:
+          - '@path': /connectionreferences/cr_b
+        """)]
+    public void Duplicate_solution_components_container_throws_InvalidDataException(string yaml)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("connectionreferences/cr_a/connectionreference.yml", "connectionreference:\n  '@connectionreferencelogicalname': cr_a\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_teams\n")
+            .Write("connectionreferences/cr_b/connectionreference.yml", "connectionreference:\n  '@connectionreferencelogicalname': cr_b\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_sharepointonline\n")
+            .Write("solutions/Demo/solutioncomponents.yml", yaml)
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("solutions/Demo/solutioncomponents.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("multiple SolutionComponents elements", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("defaultvalue: [hello, 'https://contoso.crm.dynamics.com/api']", "multiple defaultvalue elements")]
+    [InlineData("defaultvalue: ['https://contoso.crm.dynamics.com/api', hello]", "multiple defaultvalue elements")]
+    [InlineData("type: [100000000, 100000001]", "multiple type elements")]
+    [InlineData("isrequired: [0, 1]", "multiple isrequired elements")]
+    public void Duplicate_yaml_environment_variable_field_throws_InvalidDataException(string line, string expectedText)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /environmentvariabledefinitions/demo_var\n")
+            .Write("environmentvariabledefinitions/demo_var/environmentvariabledefinition.yml", $"""
+                environmentvariabledefinition:
+                  '@schemaname': demo_var
+                  {line}
+                """)
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("environmentvariabledefinition.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedText, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_yaml_environment_variable_value_throws_InvalidDataException()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /environmentvariabledefinitions/demo_var\n")
+            .Write("environmentvariabledefinitions/demo_var/environmentvariabledefinition.yml", "environmentvariabledefinition:\n  '@schemaname': demo_var\n  type: 100000000\n")
+            .Write("environmentvariabledefinitions/demo_var/environmentvariablevalues/environmentvariablevalue.yml", "environmentvariablevalue:\n  value: [a, b]\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("environmentvariablevalue.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("multiple value elements", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("---\nImportExportXml:\n  SolutionManifest:\n    UniqueName: Second\n")]
+    [InlineData("---\ninvalid: [\n")]
+    public void Multiple_or_malformed_trailing_yaml_document_throws_InvalidDataException(string tail)
+    {
+        using var t = Layout();
+        var solPath = SolutionYml(t);
+        File.WriteAllText(solPath, File.ReadAllText(solPath) + "\n" + tail);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(solPath));
+        Assert.StartsWith(solPath, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("- path: /publishers/demopub\n")]
+    [InlineData("- /publishers/demopub\n")]
+    [InlineData("- '@path': \"\"\n")]
+    public void Component_row_missing_path_attribute_throws_InvalidDataException(string compRows)
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", $"SolutionComponents:\n  Component:\n  {compRows}")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("solutioncomponents.yml", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("missing required '@path' attribute", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_empty_yaml_connection_references_throw_InvalidDataException()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /connectionreferences/cr_a\n  - '@path': /connectionreferences/cr_b\n")
+            .Write("connectionreferences/cr_a/connectionreference.yml", "connectionreference:\n  '@connectionreferencelogicalname': \"\"\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_teams\n")
+            .Write("connectionreferences/cr_b/connectionreference.yml", "connectionreference:\n  connectorid: /providers/Microsoft.PowerApps/apis/shared_sharepointonline\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("duplicate connectionreference ''", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_yaml_environment_variable_schemaname_throws_InvalidDataException()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /environmentvariabledefinitions/ev_a\n  - '@path': /environmentvariabledefinitions/ev_b\n")
+            .Write("environmentvariabledefinitions/ev_a/environmentvariabledefinition.yml", "environmentvariabledefinition:\n  '@schemaname': demo_same\n  type: 100000000\n")
+            .Write("environmentvariabledefinitions/ev_b/environmentvariabledefinition.yml", "environmentvariabledefinition:\n  '@schemaname': DEMO_SAME\n  type: 100000000\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
+        Assert.Contains("duplicate environmentvariabledefinition", ex.Message, StringComparison.Ordinal);
     }
 }

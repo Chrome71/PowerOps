@@ -6,8 +6,51 @@ namespace PowerOps.Core.Output;
 
 public static class MarkdownReport
 {
-    /// <summary>Writes a GitHub-flavoured Markdown report (for job summaries and PR comments) with "\n" line endings.</summary>
-    public static void Write(AnalysisResult result, TextWriter writer)
+    /// <summary>GitHub rejects PR comments over 65,536 characters; stay well below, as <see cref="DiffReport.MarkdownLimit"/> does.</summary>
+    public const int Limit = 60_000;
+
+    /// <summary>
+    /// Writes a GitHub-flavoured Markdown report (for job summaries and PR comments) with "\n" line endings. A report longer than <paramref name="maxChars"/> becomes an excerpt:
+    /// the summary, then one table of whole rows, errors first, and a note on how many findings it left out.
+    /// </summary>
+    public static void Write(AnalysisResult result, TextWriter writer) => Write(result, writer, Limit);
+
+    /// <inheritdoc cref="Write(AnalysisResult, TextWriter)"/>
+    public static void Write(AnalysisResult result, TextWriter writer, int maxChars)
+    {
+        var full = new StringWriter();
+        WriteFull(result, full);
+        writer.Write(full.GetStringBuilder().Length <= maxChars ? full.ToString() : Excerpt(result, maxChars));
+    }
+
+    private static string Excerpt(AnalysisResult result, int maxChars)
+    {
+        var findings = result.Solutions
+            .SelectMany(s => s.Findings.Select(f => (Solution: s.Solution.UniqueName, Finding: f)))
+            .OrderBy(x => x.Finding.Severity == Severity.Error ? 0 : 1)
+            .ToList();
+        string More(int shown) =>
+            $"\n_Showing {shown} of {findings.Count} findings, errors first, and no not-checked notes, to fit in a pull request comment. Use `--format json` or `--out` for the full report._\n";
+
+        var text = new StringBuilder($"## PowerOps analyze\n\n**{TextReport.Summary(result)}**\n\n| Severity | Rule | Solution | File | Message | Fix |\n|---|---|---|---|---|---|\n");
+        var reserve = More(findings.Count).Length;
+        var shown = 0;
+        foreach (var (solution, f) in findings)
+        {
+            var row = $"| {(f.Severity == Severity.Error ? "error" : "warning")} | [{f.RuleId}]({Analyzer.HelpUri(f.RuleId)}) | {DiffReport.Escape(solution)} | {DiffReport.Escape(f.File)} | {DiffReport.Escape(f.Message)} | {DiffReport.Escape(Analyzer.Find(f.RuleId)?.Fix)} |\n";
+            if (text.Length + row.Length + reserve > maxChars)
+            {
+                break;
+            }
+
+            text.Append(row);
+            shown++;
+        }
+
+        return text.Append(More(shown)).ToString();
+    }
+
+    private static void WriteFull(AnalysisResult result, TextWriter writer)
     {
         writer.Write($"## PowerOps analyze\n\n**{TextReport.Summary(result)}**\n");
         foreach (var s in result.Solutions)

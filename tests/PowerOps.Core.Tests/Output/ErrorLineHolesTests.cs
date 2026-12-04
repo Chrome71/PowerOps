@@ -51,6 +51,7 @@ public class ErrorLineHolesTests
         // A SafeWrite refusal: the path in it is cleaned by SafeWrite.Refusal (see SafeWrite.cs).
         "src/PowerOps.Cli/AnalyzeCommand.cs: {refusal.Text}",
         "src/PowerOps.Cli/DiffCommand.cs: {refusal.Text}",
+        "src/PowerOps.Cli/DlpCommand.cs: {refusal.Text}",
         "src/PowerOps.Cli/InventoryCommand.cs: {refusal.Text}",
         "src/PowerOps.Cli/SettingsCommand.cs: {refusal.Text}",
         "src/PowerOps.Cli/TestCommand.cs: {refusal.Text}",

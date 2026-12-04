@@ -11,9 +11,6 @@ public sealed record ZipUnpack(string? Digest, string? Failure);
 /// <summary>Which review reports under docs/plans cover a zip that a deploy imports, and what the other reviews of its solution say about it.</summary>
 public static class DeployReviews
 {
-    /// <summary>What <c>diff</c> doesn't compare, in the words of the verify role (skills/powerops-verify/SKILL.md, Verify step 3).</summary>
-    public static readonly IReadOnlyList<string> NotComparedByDiff = ["security roles", "tables", "columns", "forms", "views", "app modules and their role maps"];
-
     private const string Verify = "verify.md";
     private const string Security = "security-solution.md";
 
@@ -73,7 +70,7 @@ public static class DeployReviews
 
     /// <summary>For each zip that no report records (<see cref="Recorded"/> false), keyed by its file name, the notes on the ready reviews of a solution with its unique name: one per input whose digest is still the reviewed one, with what <c>diff</c> finds between it and the zip, or one line counting the reviews whose input changed since. An input that is missing, passes through a link, leaves <paramref name="root"/> or can't be read gives no note. No sentence holds a full path.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Evidence(string root, IReadOnlyList<PlanReviews> plans, IReadOnlyList<DeployZip> zips) =>
-        Evidence(root, plans, zips, path => SolutionLoader.Load(path));
+        Evidence(root, plans, zips, path => SolutionLoader.Load(path, new LoadContext { IncludeStructure = true }));
 
     internal static IReadOnlyDictionary<string, IReadOnlyList<string>> Evidence(string root, IReadOnlyList<PlanReviews> plans, IReadOnlyList<DeployZip> zips, Func<string, Solution> load)
     {
@@ -118,7 +115,7 @@ public static class DeployReviews
             {
                 if (Changes(inputs[reviewed.Key].Solution, zip.Solution) is { } changes)
                 {
-                    notes.Add($"{Folders(reviewed.Select(r => r.Plan))}: reviewed '{reviewed.Key}' (digest current); diff against the zip: {changes}; not compared by diff: {string.Join(", ", NotComparedByDiff)}; this is evidence, not a link");
+                    notes.Add($"{Folders(reviewed.Select(r => r.Plan))}: reviewed '{reviewed.Key}' (digest current); diff against the zip: {changes}; business-rule XAML compared by name, category and state only; this is evidence, not a link");
                 }
             }
 
@@ -142,7 +139,9 @@ public static class DeployReviews
         {
             var diff = SolutionDiff.Compare(input, zip);
             var changes = diff.Changes.Count(c => !(c.Component == "solution" && c.Key == "managed"));
-            return $"{Count(changes, "change")} besides the managed flag" + (diff.NotCompared.Count > 0 ? $"; diff could not read {Count(diff.NotCompared.Count, "part")}" : "");
+            var unread = diff.Unread.Count == 0 ? "" : $"; diff could not read {Count(diff.Unread.Count, "part")}";
+            var uncompared = diff.Uncompared.Count == 0 ? "" : $"; {Count(diff.Uncompared.Count, "part")} not compared";
+            return $"{Count(changes, "change")} besides the managed flag{unread}{uncompared}";
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {

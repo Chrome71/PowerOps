@@ -135,6 +135,28 @@ public class DeploymentSettingsTests
         Assert.Equal(["duplicate connectionReference a_Ref", "duplicate environmentVariable a_Env"], Run(s, json));
     }
 
+    [Theory]
+    [InlineData("""{"EnvironmentVariables":[{"SchemaName":"a_Env","Value":"v","Value":"w"}]}""")]
+    [InlineData("""{"EnvironmentVariables":[{"SchemaName":"a_Env","Value":"v","value":"w"}]}""")]
+    [InlineData("""{"EnvironmentVariables":[],"EnvironmentVariables":[{"SchemaName":"a_Env","Value":"v"}]}""")]
+    [InlineData("""{"Other":{"x":{"y":1,"y":2}},"EnvironmentVariables":[{"SchemaName":"a_Env","Value":"v"}]}""")]
+    public void An_object_member_named_twice_is_an_error_not_a_duplicate_problem(string json)
+    {
+        var e = Assert.Throws<InvalidDataException>(() => DeploymentSettings.Validate(Sln([B.Env("a_Env")]), json));
+
+        Assert.StartsWith("an object has a member named twice (byte ", e.Message);
+        Assert.DoesNotContain("Value", e.Message);
+    }
+
+    [Fact]
+    public void The_same_member_in_two_array_entries_is_a_duplicate_problem_not_an_error()
+    {
+        var s = Sln([B.Env("a_Env")]);
+
+        Assert.Equal(["duplicate environmentVariable a_Env"], Run(s, """{"EnvironmentVariables":[{"SchemaName":"a_Env","Value":"v"},{"SchemaName":"a_Env","Value":"w"}]}"""));
+        Assert.Empty(Run(s, """{"EnvironmentVariables":[{"SchemaName":"a_Env","Value":"v"}],"X":[{"a":1},{"a":2}]}"""));
+    }
+
     [Fact]
     public void Problems_are_sorted_by_type_name_and_kind()
     {

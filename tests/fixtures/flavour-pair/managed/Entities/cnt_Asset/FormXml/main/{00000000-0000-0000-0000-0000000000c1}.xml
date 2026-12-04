@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<forms xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <systemform>
+    <formid>{00000000-0000-0000-0000-0000000000c1}</formid>
+    <IntroducedVersion>1.0</IntroducedVersion>
+    <form>
+      <tabs>
+        <tab verticallayout="true" id="{00000000-0000-0000-0000-0000000000c2}" IsUserDefined="1">
+          <labels>
+            <label description="General" languagecode="1033" />
+          </labels>
+          <columns>
+            <column width="100%">
+              <sections>
+                <section showlabel="false" showbar="false" id="{00000000-0000-0000-0000-0000000000c3}">
+                  <rows>
+                    <row>
+                      <cell id="{00000000-0000-0000-0000-0000000000c4}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                        <control id="cnt_name" datafieldname="cnt_name" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{00000000-0000-0000-0000-0000000000c5}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                        <control id="cnt_servicedate" datafieldname="cnt_servicedate" />
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+              </sections>
+            </column>
+          </columns>
+        </tab>
+      </tabs>
+    </form>
+  </systemform>
+</forms>

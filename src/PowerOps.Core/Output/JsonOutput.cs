@@ -5,8 +5,8 @@ public static class JsonOutput
 {
     public const int SchemaVersion = 1;
 
-    /// <summary><c>diff</c> is at 3: it gained closed-enum values (BUILD-PLAN decision 48 for 2, M53's <c>same-version</c> risk for 3).</summary>
-    public const int DiffSchemaVersion = 3;
+    /// <summary><c>diff</c> is at 9: canonicalizer 6 (workflow action-map member order preserved to match simulator tie-breaking); 8 added canonicalizer 5 (case-colliding JSON key order, all-zero mantissa and leading-zero exponent normalization; workflow digests cover StateCode, ModernFlowType and ClientData); 7 added canonicalizer 4; 6 added canonicalizer 3; 5 added canonicalizer 2 and <c>componentFamily</c>; 4 gained structural components, canonicalizer version, <c>complete</c>, closed-enum <c>unread</c>/<c>uncompared</c>, <c>mode</c>, and digests.</summary>
+    public const int DiffSchemaVersion = 9;
 
     /// <summary><c>deploy plan</c> is at 3: its <c>kind</c> enum gained <c>agent</c> (M73, 2) and <c>stays</c> (M106, 3), and <c>deploy apply</c> reads only plan files of this version.</summary>
     public const int DeployPlanSchemaVersion = 3;
@@ -14,6 +14,6 @@ public static class JsonOutput
     /// <summary><c>drift</c> is at 2: its <c>kind</c> enum gained <c>agent-missing</c> and <c>agent-published</c> (M76).</summary>
     public const int DriftSchemaVersion = 2;
 
-    /// <summary><c>inventory</c> is at 2: its <c>licenceDrivers[].id</c> enum gained <c>agent-flow</c> and <c>ai-builder-action</c> (M123).</summary>
-    public const int InventorySchemaVersion = 2;
+    /// <summary><c>inventory</c> is at 3: its <c>licenceDrivers[].id</c> enum gained <c>code-app</c> (Wave C); 2 gained <c>agent-flow</c> and <c>ai-builder-action</c> (M123).</summary>
+    public const int InventorySchemaVersion = 3;
 }

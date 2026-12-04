@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -15,6 +16,10 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private const int MaxName = 100;
     private const string Gap = @"(?:[\s'""]|\\\r?\n)*";
+    private const string Gap1 = @"(?:[\s'""]|\\\r?\n)+";
+
+    // msagent's options, each after a gap, with the true or false its recursive bool switches take; atomic, so a long run of dashes can't backtrack.
+    private const string Opts = $@"(?>(?:{Gap1}-[^\s'""\\]*(?:{Gap1}(?:true|false)(?![\w-]))?)*)";
 
     private const string RouteModelApps = "model-apps' solution-settings.js import builds its own import request, so its options can't be checked";
     private const string RoutePowerPages = "power-pages' import-solution sends the zip in a request body, so its zip and environment can't be checked";
@@ -36,15 +41,36 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private const string RouteCopilotPublish = "pac copilot publish publishes an agent that no plan holds";
     private const string RouteCopilotInit = "pac copilot init may import a solution that no plan holds";
     private const string RouteManageAgent = "copilot-studio's manage-agent push and publish change an agent that no plan holds";
+    private const string RouteMsagent = "msagent agent deploy and agent package upload send an agent that no plan holds to an environment";
     private const string RouteSettingsApply = "powerops settings apply --apply imports a zip that no review check covers";
     private const string RouteDeployApply = "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip";
+    private const string RoutePluginPush = "pac plugin push updates a plug-in that no plan holds";
+    private const string RouteDataImport = "pac data import writes records that no plan holds";
+    private const string RouteSolutionDelete = "pac solution delete deletes a solution, which no plan holds";
+    private const string RouteSolutionPublish = "pac solution publish publishes customizations that no plan holds";
+    private const string RouteConnectorCreate = "pac connector create creates a connector that no plan holds";
+    private const string RouteDeleteAndPromote = "DeleteAndPromote applies a staged upgrade that no plan holds";
+    private const string RoutePlanSignOff = "powerops plan sign-off records the person's sign-off, which an agent never gives";
 
     private const string CantRead = "the command holds an import that the gate can't read";
     private const string Stray = "the command has a word the gate doesn't read";
     private const string PathHint = "must be a literal absolute path (no $, backtick, escape, ~ or wildcard)";
     private const string AnsiC = "the command has a $'...' word with an escape, which the gate can't read";
+    private const string Alone = "an import, or a deploy apply or settings apply call, must be the only command (no ;, &&, ||, &, |, newline or parentheses)";
 
-    private static readonly string[] Routes = [RouteModelApps, RoutePowerPages, RoutePipeline, RouteTemplate, RoutePackage, RouteUpgrade, RoutePcf, RouteApplication, RouteCode, RouteCatalog, RouteAppPackage, RoutePaPush, RoutePagesUpload, RoutePagesCodeSite, RoutePagesMigrate, RouteGenpage, RouteCopilotPush, RouteCopilotPublish, RouteCopilotInit, RouteManageAgent, RouteSettingsApply, RouteDeployApply];
+    private static readonly string[] Routes = [RouteModelApps, RoutePowerPages, RoutePipeline, RouteTemplate, RoutePackage, RouteUpgrade, RoutePcf, RouteApplication, RouteCode, RouteCatalog, RouteAppPackage, RoutePaPush, RoutePagesUpload, RoutePagesCodeSite, RoutePagesMigrate, RouteGenpage, RouteCopilotPush, RouteCopilotPublish, RouteCopilotInit, RouteManageAgent, RouteMsagent, RouteSettingsApply, RouteDeployApply, RoutePluginPush, RouteDataImport, RouteSolutionDelete, RouteSolutionPublish, RouteConnectorCreate, RouteDeleteAndPromote, RoutePlanSignOff];
+
+    // Programs that run another command from their arguments or input: the gate can't read what they run, so a command holding one blocks when it names pac or holds a marker.
+    private static readonly string[] Wrappers = ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "xargs", "env", "sudo", "doas", "exec", "nohup", "time", "timeout", "nice", "stdbuf", "watch", "pwsh", "powershell", "cmd"];
+
+    // Wrappers whose string arguments can be re-evaluated by a nested shell, so single quotes in the outer command do not prevent variable/command expansion.
+    private static readonly string[] EvalWrappers = ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "watch", "pwsh", "powershell", "cmd"];
+
+    // Non-Power-Platform CLIs whose own option values may legitimately use variable expansion before a shared subcommand phrase (`sf -o "$ORG" data import tree`).
+    private static readonly string[] SafeWriteClis = ["sf", "docker", "git", "gh"];
+
+    // Shell keywords and builtins that immediately precede an inner command word in the same tokenized segment (`if $P ...`, `while ! $P ...`, `if ...; then cmd`).
+    private static readonly string[] CommandPrefixes = ["if", "while", "until", "then", "do", "else", "elif", "!", "coproc", "command", "builtin", "setsid"];
 
     private static readonly Dictionary<string, string> Canonical = new(StringComparer.Ordinal)
     {
@@ -87,8 +113,16 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private sealed record Given(string Value, bool Literal);
 
     // settings apply and deploy apply mark PowerOps's own imports (decision 74): text the gate doesn't read as a powerops call blocks like a pac import.
-    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init)|(?<![\\w-])agent{Opts}{Gap}(?:deploy|package{Opts}{Gap}upload))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])|DeleteAndPromote|UninstallSolution|PublishAllXml|PublishXml", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Markers();
+
+    // Every disjunct of Markers() requires at least one of these contiguous ASCII substrings (case-insensitive).
+    private static readonly SearchValues<string> MarkerVerbs = SearchValues.Create(
+        ["import", "upgrade", "deploy", "solution-settings.js", "encode-solution-file", "push", "install", "upload", "migrate-datamodel", "publish", "init", "manage-agent.bundle", "apply", "deleteandpromote", "uninstallsolution"],
+        StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesMarker(string text) =>
+        (!Ascii.IsValid(text) || text.AsSpan().ContainsAny(MarkerVerbs)) && Markers().IsMatch(text);
 
     // An optional fd number and a redirection operator, then nothing, &digit or a plain target: a redirection that holds no word the shell would expand.
     [GeneratedRegex(@"^[0-9]*(?:>>|&>|>|<)(?:&[0-9]|[A-Za-z0-9/._-]*)$")]
@@ -98,12 +132,107 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"\$'[^']*\\")]
     private static partial Regex AnsiCEscape();
 
-    [GeneratedRegex(@"(?<!\w)pac(?:\.exe)?(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // pac, or the NuGet package that dnx runs as pac.
+    [GeneratedRegex(@"(?<!\w)(?:pac(?:\.exe)?|Microsoft\.PowerApps\.CLI(?:\.Tool)?)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PacWord();
+
+    // pac's write subcommands and powerops plan sign-off are common words elsewhere (docker plugin push, sf data import, a commit message), so they count only in a segment that names pac or powerops,
+    // or whose command word the shell builds; in PowerShell, only in a command that names pac or powerops or holds a variable or subexpression.
+    [GeneratedRegex($"(?<![\\w-])(?:solution{Gap1}(?:delete|publish)|plugin{Gap1}push|data{Gap1}import|connector{Gap1}create)(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PacWrites();
+
+    [GeneratedRegex($"(?<![\\w-])plan{Gap1}sign-off(?![\\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SignOff();
+
+    [GeneratedRegex(@"(?<!\w)powerops(?:\.exe)?(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PowerOpsWord();
+
+    // The Dataverse Web API actions that write outside any plan, wherever they are named.
+    [GeneratedRegex("DeleteAndPromote|UninstallSolution|PublishAllXml|PublishXml", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WebApiActions();
+
+    // A PowerShell variable or subexpression ($x, ${x}, $(...), $env:x), which can hold pac or powerops.
+    [GeneratedRegex(@"\$[\w{(:]")]
+    private static partial Regex PowerShellVariable();
+
+    // A shell function definition, f() or f ( ), whose body can run pac under another name.
+    [GeneratedRegex(@"\(\s*\)")]
+    private static partial Regex FunctionDefinition();
+
+    // A %XX escape, which a Web API URL decodes: Import%53olution is ImportSolution.
+    [GeneratedRegex("%[0-9A-Fa-f]{2}")]
+    private static partial Regex PercentEscape();
+
+    // A brace group with no space in it, which the shell expands: {imp,}ort is import.
+    [GeneratedRegex(@"\{[^{}\s]*\}")]
+    private static partial Regex BraceGroup();
+
+    // What the shell drops when it joins a word: quotes (and the $ of $'...' and $"..."), backslashes and braces.
+    [GeneratedRegex(@"\$(?=['""])|[""'\\{}]")]
+    private static partial Regex Joiners();
+
+    // What PowerShell drops when it joins strings: + between them, quotes, backticks and parentheses.
+    [GeneratedRegex(@"\s*\+\s*|[""'`()]")]
+    private static partial Regex PowerShellJoiners();
 
     // NAME= or NAME+= in a word's raw text: a shell assignment, which a quoted or escaped name is not.
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\+?=")]
     private static partial Regex Assignment();
+
+    // Unmodeled bash case/esac keywords that alter paren/pipeline structure in a prefix containing '|'.
+    [GeneratedRegex(@"\b(?:case|esac)\b", RegexOptions.NonBacktracking)]
+    private static partial Regex CaseKeyword();
+
+    // Standalone display-only single-quoted cat heredoc with no pipelines, redirections, or command substitution in the delimiter.
+    [GeneratedRegex(@"^[ \t]*cat[ \t]+<<(-?)[ \t]*'([A-Za-z0-9_.-]+)'[ \t]*\n", RegexOptions.NonBacktracking)]
+    private static partial Regex DisplayOnlyQuotedCatHeredoc();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])(?:sh|bash|zsh|dash|ksh|fish|eval|watch|pwsh|powershell|cmd)(?:\.exe)?(?![A-Za-z0-9_.-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EvalWrapperWord();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])eval(?![A-Za-z0-9_.-])|(?<!\S)-[A-Za-z]*s(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EvalOrStdinFlag();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])env\s+-[A-Za-z0-9]*S(?:\s|$|[)\]`""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EnvSplitInSubst();
+
+    private static readonly HashSet<string> EnvMutators = new(StringComparer.Ordinal)
+    {
+        "export", "declare", "typeset", "readonly", "local", "env", "read", "printf", "mapfile", "readarray",
+        "getopts", "for", "select", "eval", "source", ".", "exec", "command", "builtin", "set", "let", "trap", "function",
+    };
+
+    [GeneratedRegex(@"\b(?:BASH_ENV|ENV)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex StartupEnvVarName();
+
+    [GeneratedRegex(@"\$\{(?:BASH_ENV|ENV):?=", RegexOptions.CultureInvariant)]
+    private static partial Regex StartupEnvParamAssign();
+
+    // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
+    // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
+    private static string Normalize(string text)
+    {
+        var unescaped = text.IndexOf("\\\n", StringComparison.Ordinal) >= 0 ? text.Replace("\\\n", "", StringComparison.Ordinal) : text;
+        var unbraced = unescaped.IndexOf('{') >= 0 ? BraceGroup().Replace(unescaped, m => m.Value.Replace(",", "", StringComparison.Ordinal)) : unescaped;
+        var joined = Joiners().Replace(unbraced, "");
+        return joined.IndexOf('%') >= 0 ? Decode(Decode(joined)) : joined;
+    }
+
+    private static string Decode(string text) => text.IndexOf('%') >= 0 ? PercentEscape().Replace(text, m => ((char)Convert.ToInt32(m.Value[1..], 16)).ToString()) : text;
+
+    private static bool HasMarker(string text)
+    {
+        if (Marks(text))
+        {
+            return true;
+        }
+
+        var normalized = Normalize(text);
+        return !string.Equals(normalized, text, StringComparison.Ordinal) && Marks(normalized);
+    }
+
+    private static bool Marks(string text) =>
+        MatchesMarker(text) || (PacWrites().IsMatch(text) && PacWord().IsMatch(text)) || (SignOff().IsMatch(text) && PowerOpsWord().IsMatch(text));
 
     // On Windows two slashes or backslashes in any mix (\\host, /\host, \\?\, \\.\) open another host or a device, which can send the user's NTLM credentials; on Unix // is / and /\x is a root file named \x, so nothing real is lost.
     public static bool IsNetworkPath(string value) => value.Length >= 2 && value[0] is '/' or '\\' && value[1] is '/' or '\\';
@@ -256,9 +385,32 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     {
         if (powershell)
         {
-            return Markers().IsMatch(command) || PacWord().IsMatch(command)
+            // String concatenation ('pa'+'c') and backtick escapes are joined first.
+            var concatenated = Normalize(PowerShellJoiners().Replace(command, ""));
+            var same = string.Equals(concatenated, command, StringComparison.Ordinal);
+            var writes = PacWrites().IsMatch(command)
+                || (!same && PacWrites().IsMatch(concatenated))
+                || SignOff().IsMatch(command)
+                || (!same && SignOff().IsMatch(concatenated));
+            return HasMarker(command)
+                || PacWord().IsMatch(command)
+                || (!same && (Marks(concatenated) || PacWord().IsMatch(concatenated)))
+                || (writes && PowerShellVariable().IsMatch(command))
                 ? new ImportRead.Blocked(["imports are read only in Bash commands, not in PowerShell"], true)
                 : new ImportRead.NotImport();
+        }
+
+        if (IsDisplayOnlyQuotedCatHeredoc(command))
+        {
+            var normalized = Normalize(command);
+            if (!MatchesMarker(command)
+                && (string.Equals(normalized, command, StringComparison.Ordinal) || !MatchesMarker(normalized))
+                && !WebApiActions().IsMatch(normalized)
+                && !(PacWrites().IsMatch(command) && PacWord().IsMatch(command))
+                && !(PacWrites().IsMatch(normalized) && PacWord().IsMatch(normalized)))
+            {
+                return new ImportRead.NotImport();
+            }
         }
 
         var segments = Tokenize(command, out var unclosed);
@@ -269,9 +421,13 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         var recognized = new HashSet<Segment>();
+        var built = new HashSet<Segment>();
         var imports = new List<Segment>();
+        var applies = new List<Segment>();
         var rest = command.ToCharArray();
-        var candidate = false;
+        var hasExpansion = command.Contains('$') || command.Contains('`');
+        var maySetStartupEnv = unclosed || MaySetStartupEnvVar(segments);
+        var (candidate, wrapped, evalReadsInput) = (false, false, false);
         foreach (var segment in segments)
         {
             var words = segment.Words;
@@ -281,6 +437,27 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             var program = assigned == 0 ? FileName(words[0].Value).ToLowerInvariant() : "";
             var run = words.Take(assigned).All(w => w.Literal) ? words[assigned..] : [];
             var bin = run.Length > 0 ? Bin(FileName(run[0].Value).ToLowerInvariant()) : "";
+
+            // The word the shell runs, read as the shell would join it, whatever the assignments before it hold.
+            var shellWords = words[assigned..];
+            var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
+            wrapped |= Wrappers.Contains(baseRun);
+            if (!evalReadsInput && hasExpansion
+                && RunsEvalWrapper(segment, out var evalIdx)
+                && (EvalWrapperReadsDynamicScript(segment, evalIdx)
+                    || HasOpenPipeFeeding(command, segment.Start, skipCrudeHeuristic: IsLiteralNoOpEval(command, segment, evalIdx, maySetStartupEnv))))
+            {
+                evalReadsInput = true;
+            }
+
+            // A command word the shell builds ($CMD, ${P}c, `}` split out of `${...}`, or after shell prefixes `if`/`while`/`until`/`then`/`do`/`!`/`builtin`/`setsid`/`command`/`{`/wrappers) can be pac or powerops. Bare `[`, `[[` and `{` are shell syntax tokens, not dynamic words.
+            var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
+            if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')' || (shellWords.Length > 1 && shellWords[0].Raw.StartsWith('}') && shellWords.Skip(1).Any(w => !w.Redirect))))
+                || (progIdx < words.Length && !words[progIdx].Literal && !IsBracketTest(words[progIdx]))
+                || (progUnsure && wrapperStart >= 0 && words.Skip(wrapperStart + 1).Any(w => !w.Literal && !IsBracketTest(w))))
+            {
+                built.Add(segment);
+            }
             if (program is "pac" or "pac.exe")
             {
                 candidate = true;
@@ -338,15 +515,30 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     case "copilot init":
                         lines.Add(RouteCopilotInit);
                         break;
+                    case "plugin push":
+                        lines.Add(RoutePluginPush);
+                        break;
+                    case "data import":
+                        lines.Add(RouteDataImport);
+                        break;
+                    case "solution delete":
+                        lines.Add(RouteSolutionDelete);
+                        break;
+                    case "solution publish":
+                        lines.Add(RouteSolutionPublish);
+                        break;
+                    case "connector create":
+                        lines.Add(RouteConnectorCreate);
+                        break;
                     // A site-settings write of the preview group pac power-pages, unrouted by decision Q1 of M85; a pass must hold no marker.
-                    case "power-pages upload-certificate" when words.Length > 2 && !Markers().IsMatch(string.Join(' ', words.Skip(3).Select(w => w.Value))):
+                    case "power-pages upload-certificate" when words.Length > 2 && !HasMarker(string.Join(' ', words.Skip(3).Select(w => w.Value))):
                         break;
                     case "model genpage" when words.Length > 3 && (!words[3].Literal || words[3].Value.Equals("upload", StringComparison.OrdinalIgnoreCase)):
                         lines.Add(words[3].Literal ? RouteGenpage : CantRead);
                         break;
                     default:
                         // An option before the subcommand must not hide an import.
-                        if (Markers().IsMatch(Join(segment)))
+                        if (HasMarker(Join(segment)))
                         {
                             lines.Add(CantRead);
                         }
@@ -354,12 +546,20 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                         break;
                 }
             }
+            else if (program is "msagent" or "msagent.exe")
+            {
+                recognized.Add(segment);
+                if (MsagentLine(command, segment) is { } line)
+                {
+                    lines.Add(line);
+                }
+            }
             else if (program is "node" or "node.exe" && words.Length >= 2)
             {
                 var verb = words.Length >= 3 ? words[2].Value : "";
 
                 // A recognized segment's text is not scanned for markers, so a pass must hold none: a backtick in a word runs a command.
-                var clean = !Markers().IsMatch(string.Join(' ', words.Skip(2).Select(w => w.Value)));
+                var clean = !HasMarker(string.Join(' ', words.Skip(2).Select(w => w.Value)));
                 switch (FileName(words[1].Value).ToLowerInvariant())
                 {
                     case "solution-settings.js" when verb == "import":
@@ -404,6 +604,15 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 {
                     lines.Add(line);
                 }
+                else if (words.Length > 2 && words[1].Value.ToLowerInvariant() is "settings" or "deploy" && words[2].Value.Equals("apply", StringComparison.OrdinalIgnoreCase))
+                {
+                    applies.Add(segment);
+                }
+            }
+            else if (shellWords.Length > 0 && !shellWords[0].Literal && baseRun == "pac")
+            {
+                // A program word that the shell joins into pac, such as {pac,}, runs pac unread.
+                lines.Add(CantRead);
             }
         }
 
@@ -413,9 +622,54 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             Array.Fill(rest, ' ', segment.Start, segment.End - segment.Start);
         }
 
-        if (Markers().IsMatch(new string(rest)) || segments.Where(s => !recognized.Contains(s)).Any(s => Markers().IsMatch(Join(s))))
+        // A write word pairs with pac or powerops across the command when a segment defines an alias/function or invokes a dynamically built command word, else only within its own segment.
+        static Word[] ShellWords(Segment s) => [.. s.Words.Skip(UnwindToProgramIndex(s.Words, out _, out _))];
+        var defines = FunctionDefinition().IsMatch(command) || segments.Any(s => ShellWords(s) is [{ Value: "alias" or "function" }, ..]);
+        var left = new string(rest);
+        var leftNormalized = Normalize(left);
+        var leftSameNormalized = string.Equals(leftNormalized, left, StringComparison.Ordinal);
+        var joined = Normalize(PowerShellJoiners().Replace(command, ""));
+        var joinedSameLeft = string.Equals(joined, left, StringComparison.Ordinal);
+        var anyDynamic = segments.Any(s => s.Words.Any(w => !w.Literal));
+        var hasWrite = PacWrites().IsMatch(left)
+            || (!joinedSameLeft && PacWrites().IsMatch(joined))
+            || SignOff().IsMatch(left)
+            || (!joinedSameLeft && SignOff().IsMatch(joined));
+        var definesWithWrite = defines && (HasMarker(left) || (hasWrite && anyDynamic));
+        var builtWithWrite = built.Count > 0 && hasWrite;
+        if (!evalReadsInput && hasExpansion)
+        {
+            evalReadsInput = segments.Any(s => s.Words.Any(w => WordRunsQuotedEvalWrapper(command, s, w, maySetStartupEnv)));
+        }
+
+        var evalWithWrite = evalReadsInput && hasWrite && hasExpansion;
+        var leftHasMarker = MatchesMarker(left) || (!leftSameNormalized && MatchesMarker(leftNormalized));
+        if (leftHasMarker || definesWithWrite || builtWithWrite || evalWithWrite
+            || segments.Where(s => !recognized.Contains(s)).Any(s => SegmentMarked(command, s, built.Contains(s), left, leftHasMarker)))
         {
             lines.Add(CantRead);
+        }
+
+        // sh -c, xargs, pwsh -c and the like run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere.
+        if (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined)))
+        {
+            lines.Add(CantRead);
+        }
+
+        foreach (Match action in WebApiActions().Matches(Normalize(command)))
+        {
+            lines.Add(action.Value.ToLowerInvariant() switch
+            {
+                "deleteandpromote" => RouteDeleteAndPromote,
+                "uninstallsolution" => RouteSolutionDelete,
+                _ => RouteSolutionPublish,
+            });
+        }
+
+        // A call the gate lets through must be the whole command: a sibling could change the zip, the plan or the reviews around it (cp evil.zip a.zip; pac solution import ...).
+        if (imports.Concat(applies).FirstOrDefault() is { } only && (segments.Count > 1 || !Blank(command[..only.Start]) || !Blank(command[only.End..])))
+        {
+            lines.Add(Alone);
         }
 
         if (unclosed && (candidate || lines.Contains(CantRead)))
@@ -434,7 +688,1266 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     private static string Join(Segment segment) => string.Join(' ', segment.Words.Select(w => w.Value));
 
-    private static bool Marked(IEnumerable<Word> words) => Markers().IsMatch(string.Join(' ', words.Select(w => w.Value)));
+    private static string BaseName(string raw)
+    {
+        var name = FileName(Normalize(raw)).ToLowerInvariant();
+        return name.EndsWith(".exe", StringComparison.Ordinal) ? name[..^4] : name;
+    }
+
+    private static bool IsBracketTest(Word w) => w.Raw is "[" or "[[" or "{";
+
+    private static bool IsAssignment(Word w) => Assignment().IsMatch(w.Raw.Replace("\\\n", ""));
+
+    private static bool IsEnvSplitStringOption(string opt)
+    {
+        if (opt.Length >= 2 && opt[0] == '-' && opt[1] != '-')
+        {
+            for (var k = 1; k < opt.Length; k++)
+            {
+                if (opt[k] == 'S')
+                {
+                    return true;
+                }
+
+                if (opt[k] is not ('i' or 'v' or '0'))
+                {
+                    break;
+                }
+            }
+
+            return false;
+        }
+
+        var eq = opt.IndexOf('=');
+        var name = eq >= 0 ? opt[..eq] : opt;
+        return name.Length >= 3 && "--split-string".StartsWith(name, StringComparison.Ordinal);
+    }
+
+    private static bool HasInputRedirect(Word[] words, int scriptIndex)
+    {
+        for (var k = 0; k < words.Length; k++)
+        {
+            if (k == scriptIndex)
+            {
+                continue;
+            }
+
+            var w = words[k];
+            if (!w.Redirect || !w.Raw.Contains('<'))
+            {
+                continue;
+            }
+
+            var trimmed = w.Raw.TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+            if (trimmed == "</dev/null")
+            {
+                continue;
+            }
+
+            if (trimmed == "<" && k + 1 < words.Length && words[k + 1].Literal && !words[k + 1].Redirect && words[k + 1].Value == "/dev/null")
+            {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    // Advances past leading assignments, shell CommandPrefixes, and non-eval Wrappers (with their options) to the index of the launched command word. Unknown wrapper options set unsure=true so callers fail closed.
+    private static int UnwindToProgramIndex(Word[] words, out bool unsure, out int wrapperStart)
+    {
+        unsure = false;
+        wrapperStart = -1;
+        var i = 0;
+        while (i < words.Length)
+        {
+            while (i < words.Length && IsAssignment(words[i]))
+            {
+                i++;
+            }
+
+            if (i >= words.Length)
+            {
+                return i;
+            }
+
+            if ((words[i].Literal && CommandPrefixes.Contains(words[i].Value)) || words[i].Raw == "{")
+            {
+                var prefix = words[i].Value;
+                if (prefix is "command" or "builtin" or "setsid" && wrapperStart < 0)
+                {
+                    wrapperStart = i;
+                }
+
+                i++;
+                if (prefix is "command" or "builtin" or "setsid")
+                {
+                    while (i < words.Length && words[i].Value.StartsWith('-'))
+                    {
+                        if (!words[i].Literal)
+                        {
+                            unsure = true;
+                            return i;
+                        }
+
+                        var opt = words[i].Value;
+                        if (opt == "--")
+                        {
+                            i++;
+                            break;
+                        }
+
+                        var knownSwitch = prefix switch
+                        {
+                            "command" => opt is "-p" or "-v" or "-V",
+                            "setsid" => opt is "-c" or "-f" or "-w" or "--ctty" or "--fork" or "--wait",
+                            _ => false,
+                        };
+                        if (!knownSwitch)
+                        {
+                            unsure = true;
+                            return i;
+                        }
+
+                        i++;
+                    }
+                }
+
+                continue;
+            }
+
+            var baseName = BaseName(words[i].Raw);
+            if (!Wrappers.Contains(baseName) || EvalWrappers.Contains(baseName))
+            {
+                return i;
+            }
+
+            if (wrapperStart < 0)
+            {
+                wrapperStart = i;
+            }
+
+            i++;
+            while (i < words.Length && words[i].Value.StartsWith('-'))
+            {
+                if (!words[i].Literal)
+                {
+                    unsure = true;
+                    return i;
+                }
+
+                var opt = words[i].Value;
+                if (opt == "--")
+                {
+                    i++;
+                    break;
+                }
+
+                if (baseName == "env" && IsEnvSplitStringOption(opt))
+                {
+                    unsure = true;
+                    return i;
+                }
+
+                if (opt.StartsWith("--", StringComparison.Ordinal) && opt.Contains('='))
+                {
+                    i++;
+                    continue;
+                }
+
+                var consumesNext = baseName switch
+                {
+                    "env" => opt is "-u" or "-C" or "-a" or "--unset" or "--chdir" or "--argv0",
+                    "sudo" => opt is "-C" or "-D" or "-g" or "-h" or "-p" or "-R" or "-r" or "-T" or "-t" or "-U" or "-u"
+                        or "--close-from" or "--chdir" or "--group" or "--host" or "--prompt" or "--chroot" or "--role" or "--command-timeout" or "--type" or "--other-user" or "--user",
+                    "doas" => opt is "-a" or "-C" or "-u",
+                    "xargs" => opt is "-a" or "-d" or "-E" or "-I" or "-L" or "-l" or "-n" or "-P" or "-s"
+                        or "--arg-file" or "--delimiter" or "--eof" or "--replace" or "--max-lines" or "--max-args" or "--max-procs" or "--max-chars" or "--process-slot-var",
+                    "nice" => opt is "-n" or "--adjustment",
+                    "timeout" => opt is "-k" or "-s" or "--kill-after" or "--signal",
+                    "time" => opt is "-f" or "-o" or "--format" or "--output",
+                    "stdbuf" => opt is "-i" or "-o" or "-e" or "--input" or "--output" or "--error",
+                    "exec" => opt == "-a",
+                    _ => false,
+                };
+                if (consumesNext)
+                {
+                    i++;
+                    if (i < words.Length)
+                    {
+                        i++;
+                    }
+
+                    continue;
+                }
+
+                var knownBool = baseName switch
+                {
+                    "env" => opt is "-i" or "-0" or "-v" or "--ignore-environment" or "--null" or "--debug" or "--default-signal" or "--ignore-signal" or "--block-signal",
+                    "sudo" => opt is "-A" or "-b" or "-E" or "-e" or "-H" or "-i" or "-K" or "-k" or "-l" or "-N" or "-n" or "-P" or "-S" or "-s" or "-V" or "-v"
+                        or "--askpass" or "--background" or "--preserve-env" or "--set-home" or "--login" or "--remove-timestamp" or "--reset-timestamp" or "--list" or "--no-update" or "--non-interactive" or "--preserve-groups" or "--stdin" or "--shell" or "--validate",
+                    "doas" => opt is "-L" or "-n" or "-s",
+                    "xargs" => opt is "-0" or "-o" or "-p" or "-r" or "-t" or "-x" or "--null" or "--open-tty" or "--interactive" or "--no-run-if-empty" or "--verbose" or "--exit",
+                    "timeout" => opt is "-v" or "--foreground" or "--preserve-status" or "--verbose",
+                    "time" => opt is "-p" or "-v" or "-a" or "-q" or "--portability" or "--verbose" or "--append" or "--quiet",
+                    "exec" => opt is "-c" or "-l",
+                    _ => false,
+                };
+                if (!knownBool)
+                {
+                    var attachedValue = opt.Length > 2 && opt[0] == '-' && opt[1] != '-' && (baseName switch
+                    {
+                        "env" => opt[1] is 'u' or 'C' or 'a',
+                        "sudo" => opt[1] is 'C' or 'D' or 'g' or 'h' or 'p' or 'R' or 'r' or 'T' or 't' or 'U' or 'u',
+                        "doas" => opt[1] is 'a' or 'C' or 'u',
+                        "xargs" => opt[1] is 'a' or 'd' or 'E' or 'I' or 'L' or 'l' or 'n' or 'P' or 's',
+                        "nice" => opt[1] == 'n',
+                        "timeout" => opt[1] is 'k' or 's',
+                        "time" => opt[1] is 'f' or 'o',
+                        "stdbuf" => opt[1] is 'i' or 'o' or 'e',
+                        "exec" => opt[1] == 'a',
+                        _ => false,
+                    });
+                    if (attachedValue)
+                    {
+                        i++;
+                        continue;
+                    }
+
+                    unsure = true;
+                    return i;
+                }
+
+                i++;
+            }
+
+            if (baseName == "timeout" && i < words.Length && !words[i].Value.StartsWith('-'))
+            {
+                i++;
+            }
+        }
+
+        return i;
+    }
+
+    // True when the launched command word of the segment is an eval wrapper (or wrapper option unwinding is unsure and an eval wrapper or `env -S` appears in the launched tail).
+    private static bool RunsEvalWrapper(Segment segment, out int evalIndex)
+    {
+        evalIndex = UnwindToProgramIndex(segment.Words, out var unsure, out var wrapperStart);
+        if (evalIndex < segment.Words.Length && EvalWrappers.Contains(BaseName(segment.Words[evalIndex].Raw)))
+        {
+            return true;
+        }
+
+        if (unsure && wrapperStart >= 0)
+        {
+            for (var k = wrapperStart + 1; k < segment.Words.Length; k++)
+            {
+                if (EvalWrappers.Contains(BaseName(segment.Words[k].Raw)))
+                {
+                    evalIndex = k;
+                    return true;
+                }
+            }
+
+            if (BaseName(segment.Words[wrapperStart].Raw) == "env"
+                && segment.Words.Skip(wrapperStart + 1).Any(w => IsEnvSplitStringOption(w.Value)))
+            {
+                evalIndex = wrapperStart;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // True when an eval wrapper executes a non-literal script operand, embeds `$`/backticks in `-c` script text, or reads stdin via an input redirection (`<`, `<<`, `<<<`, `< <(...)`).
+    private static bool EvalWrapperReadsDynamicScript(Segment segment, int evalIndex)
+    {
+        var words = segment.Words;
+        if (words.Take(evalIndex + 1).Any(w => !w.Literal))
+        {
+            return true;
+        }
+
+        var wrapper = BaseName(words[evalIndex].Raw);
+        if (wrapper is "sh" or "bash" or "zsh" or "dash" or "ksh" or "fish")
+        {
+            var j = evalIndex + 1;
+            var hasC = false;
+            while (j < words.Length && (words[j].Value.StartsWith('-') || words[j].Value.StartsWith('+')))
+            {
+                if (!words[j].Literal)
+                {
+                    return true;
+                }
+
+                var opt = words[j].Value;
+                j++;
+                if (opt == "--")
+                {
+                    break;
+                }
+
+                if (opt is "-o" or "+o" or "-O" or "+O" or "--rcfile" or "--init-file")
+                {
+                    if (j < words.Length)
+                    {
+                        if (!words[j].Literal)
+                        {
+                            return true;
+                        }
+
+                        j++;
+                    }
+
+                    continue;
+                }
+
+                if (!opt.StartsWith("--", StringComparison.Ordinal) && opt.StartsWith('-') && opt.Contains('c', StringComparison.Ordinal))
+                {
+                    hasC = true;
+                }
+                else if (wrapper == "fish" && (opt is "-C" or "--command" || opt.StartsWith("--command=", StringComparison.Ordinal)))
+                {
+                    hasC = true;
+                }
+            }
+
+            if (hasC)
+            {
+                return j >= words.Length
+                    || !words[j].Literal
+                    || words[j].Value.Contains('$')
+                    || words[j].Value.Contains('`')
+                    || HasInputRedirect(words, j);
+            }
+
+            return words.Skip(evalIndex + 1).Any(w => !w.Literal);
+        }
+
+        if (wrapper is "eval" or "watch" or "pwsh" or "powershell")
+        {
+            return words.Take(evalIndex + 1).Any(w => !w.Literal)
+                || words.Skip(evalIndex + 1).Any(w => !w.Literal || w.Value.Contains('$') || w.Value.Contains('`'));
+        }
+
+        if (wrapper == "env")
+        {
+            return words.Skip(evalIndex + 1).Any(w => !w.Literal || w.Value.Contains('$') || w.Value.Contains('`'));
+        }
+
+        return words.Any(w => !w.Literal);
+    }
+
+    private static bool IsDisplayOnlyQuotedCatHeredoc(string command)
+    {
+        var m = DisplayOnlyQuotedCatHeredoc().Match(command);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        var stripTabs = m.Groups[1].Value.Length > 0;
+        var delim = m.Groups[2].Value.AsSpan();
+        var pos = m.Length;
+        while (pos < command.Length)
+        {
+            var nl = command.IndexOf('\n', pos);
+            var lineEnd = nl >= 0 ? nl : command.Length;
+            var line = command.AsSpan(pos, lineEnd - pos);
+            if (stripTabs)
+            {
+                line = line.TrimStart('\t');
+            }
+
+            pos = nl >= 0 ? nl + 1 : command.Length;
+            if (line.Equals(delim, StringComparison.Ordinal))
+            {
+                return IsAsciiBlank(command[pos..]);
+            }
+        }
+
+        return false;
+    }
+
+    // True when an unquoted, uncommented pipeline (`|` or `|&`, never `||` or `>|`) remains open feeding `command[..end]`.
+    private static bool HasOpenPipeFeeding(string command, int end, bool skipCrudeHeuristic = false)
+    {
+        var prefix = command.AsSpan(0, end);
+        if (!skipCrudeHeuristic
+            && prefix.Contains('|')
+            && (prefix.Contains('#')
+                || prefix.Contains("<<", StringComparison.Ordinal)
+                || prefix.Contains("\\\n", StringComparison.Ordinal)
+                || CaseKeyword().IsMatch(command[..end])))
+        {
+            return true;
+        }
+
+        var scopes = new List<string>();
+        var pipeDepth = -1;
+        var pipeHasRhsToken = false;
+        var atCommandPos = true;
+
+        void PopScope(string kind)
+        {
+            var idx = scopes.LastIndexOf(kind);
+            if (idx < 0)
+            {
+                return;
+            }
+
+            scopes.RemoveRange(idx, scopes.Count - idx);
+            if (pipeDepth > scopes.Count)
+            {
+                pipeDepth = -1;
+                pipeHasRhsToken = false;
+            }
+        }
+
+        void MarkRhsToken()
+        {
+            if (pipeDepth >= 0 && scopes.Count >= pipeDepth)
+            {
+                pipeHasRhsToken = true;
+            }
+        }
+
+        for (var i = 0; i < end; i++)
+        {
+            var c = command[i];
+            switch (c)
+            {
+                case ' ' or '\t' or '\r':
+                    break;
+                case '\'':
+                    MarkRhsToken();
+                    atCommandPos = false;
+                    var sq = command.IndexOf('\'', i + 1);
+                    i = sq >= 0 && sq < end ? sq : end;
+                    break;
+                case '"':
+                    MarkRhsToken();
+                    atCommandPos = false;
+                    i = SkipDoubleQuoted(command, i, end);
+                    break;
+                case '\\':
+                    if (i + 1 < end && command[i + 1] == '\n')
+                    {
+                        i++;
+                    }
+                    else
+                    {
+                        MarkRhsToken();
+                        atCommandPos = false;
+                        i++;
+                    }
+
+                    break;
+                case '#' when i == 0 || command[i - 1] == '\n' || (command[i - 1] is ' ' or '\t' or ';' or '|' or '&' or '(' && IsUnescapedBefore(command, i - 2)):
+                    var nl = command.IndexOf('\n', i + 1);
+                    i = nl >= 0 && nl < end ? nl - 1 : end;
+                    break;
+                case '(':
+                    MarkRhsToken();
+                    scopes.Add("(");
+                    atCommandPos = true;
+                    break;
+                case ')':
+                    var parenIdx = scopes.LastIndexOf("(");
+                    var caseIdx = scopes.LastIndexOf("case");
+                    if (parenIdx >= 0 && parenIdx > caseIdx)
+                    {
+                        PopScope("(");
+                        atCommandPos = false;
+                    }
+                    else
+                    {
+                        // Pattern terminator inside `case ... in pat) ...` or unmatched `)`
+                        atCommandPos = true;
+                    }
+
+                    break;
+                case '{' when atCommandPos && (i + 1 >= end || command[i + 1] is ' ' or '\t' or '\n' or '\r' or ';' or '(' or '<' or '>' or '|' or '&'):
+                    MarkRhsToken();
+                    scopes.Add("{");
+                    atCommandPos = true;
+                    break;
+                case '}':
+                    if (atCommandPos
+                        && (i + 1 >= end || command[i + 1] is ' ' or '\t' or '\n' or ';' or '&' or '|' or '<' or '>' or ')')
+                        && scopes.LastOrDefault() == "{")
+                    {
+                        PopScope("{");
+                        atCommandPos = false;
+                    }
+                    else
+                    {
+                        MarkRhsToken();
+                        atCommandPos = false;
+                    }
+
+                    break;
+                case '`':
+                    MarkRhsToken();
+                    atCommandPos = false;
+                    i = SkipBacktick(command, i, end);
+                    break;
+                case '>':
+                    if (i + 1 < end && command[i + 1] is '|' or '&')
+                    {
+                        i++;
+                    }
+
+                    atCommandPos = false;
+                    break;
+                case '<':
+                    if (i + 2 < end && command[i + 1] == '<' && command[i + 2] == '<')
+                    {
+                        i += 2;
+                        MarkRhsToken();
+                    }
+                    else if (i + 1 < end && command[i + 1] is '&' or '>')
+                    {
+                        i++;
+                    }
+
+                    atCommandPos = false;
+                    break;
+                case '|':
+                    var next = i + 1 < end ? command[i + 1] : '\0';
+                    if (next == '|')
+                    {
+                        i++;
+                        if (pipeDepth >= 0 && scopes.Count <= pipeDepth)
+                        {
+                            pipeDepth = -1;
+                            pipeHasRhsToken = false;
+                        }
+
+                        atCommandPos = true;
+                    }
+                    else
+                    {
+                        if (next == '&')
+                        {
+                            i++;
+                        }
+
+                        pipeDepth = pipeDepth < 0 ? scopes.Count : Math.Min(pipeDepth, scopes.Count);
+                        pipeHasRhsToken = false;
+                        atCommandPos = true;
+                    }
+
+                    break;
+                case '&':
+                    var nextAmp = i + 1 < end ? command[i + 1] : '\0';
+                    if (nextAmp == '>')
+                    {
+                        i++;
+                        atCommandPos = false;
+                        break;
+                    }
+
+                    if (nextAmp == '&')
+                    {
+                        i++;
+                    }
+
+                    if (pipeDepth >= 0 && scopes.Count <= pipeDepth)
+                    {
+                        pipeDepth = -1;
+                        pipeHasRhsToken = false;
+                    }
+
+                    atCommandPos = true;
+                    break;
+                case ';':
+                    if (pipeDepth >= 0 && scopes.Count <= pipeDepth)
+                    {
+                        pipeDepth = -1;
+                        pipeHasRhsToken = false;
+                    }
+
+                    atCommandPos = true;
+                    break;
+                case '\n':
+                    if (pipeDepth >= 0 && scopes.Count <= pipeDepth && pipeHasRhsToken)
+                    {
+                        pipeDepth = -1;
+                        pipeHasRhsToken = false;
+                    }
+
+                    atCommandPos = true;
+                    break;
+                default:
+                    if (c is '$' && i + 1 < end && command[i + 1] == '{')
+                    {
+                        MarkRhsToken();
+                        atCommandPos = false;
+                        i = SkipParamExpansion(command, i, end);
+                        break;
+                    }
+
+                    if (c is '$' && i + 1 < end && command[i + 1] == '(')
+                    {
+                        MarkRhsToken();
+                        i++;
+                        if (i + 1 < end && command[i + 1] == '(')
+                        {
+                            // $((...)) arithmetic — track as nested "("
+                            scopes.Add("(");
+                        }
+                        else
+                        {
+                            scopes.Add("(");
+                        }
+
+                        atCommandPos = true;
+                        break;
+                    }
+
+                    MarkRhsToken();
+                    if (atCommandPos && (char.IsAsciiLetter(c) || c == '_'))
+                    {
+                        var start = i;
+                        while (i + 1 < end && (char.IsAsciiLetterOrDigit(command[i + 1]) || command[i + 1] == '_'))
+                        {
+                            i++;
+                        }
+
+                        var kw = command[start..(i + 1)];
+                        var sepAfter = i + 1 >= end || command[i + 1] is ' ' or '\t' or '\n' or ';' or '&' or '|' or '(' or '{' or ')';
+                        if (sepAfter)
+                        {
+                            switch (kw)
+                            {
+                                case "if" or "while" or "until" or "for" or "select" or "case":
+                                    scopes.Add(kw);
+                                    atCommandPos = kw is "if" or "while" or "until";
+                                    break;
+                                case "then" or "do" or "else" or "elif" or "time" or "coproc":
+                                    atCommandPos = true;
+                                    break;
+                                case "fi":
+                                    if (scopes.LastOrDefault() == "if")
+                                    {
+                                        PopScope("if");
+                                    }
+
+                                    atCommandPos = false;
+                                    break;
+                                case "done":
+                                    if (scopes.LastOrDefault() is "while" or "until" or "for" or "select")
+                                    {
+                                        PopScope(scopes[^1]);
+                                    }
+
+                                    atCommandPos = false;
+                                    break;
+                                case "esac":
+                                    if (scopes.LastOrDefault() == "case")
+                                    {
+                                        PopScope("case");
+                                    }
+
+                                    atCommandPos = false;
+                                    break;
+                                default:
+                                    // Keep atCommandPos if this was an env assignment `VAR=1 cmd`? Lookahead `=` handled below.
+                                    atCommandPos = i + 1 < end && command[i + 1] == '=';
+                                    break;
+                            }
+                        }
+                        else
+                        {
+                            atCommandPos = i + 1 < end && command[i + 1] == '=';
+                        }
+                    }
+                    else if (c == '!' && atCommandPos && (i + 1 >= end || command[i + 1] is ' ' or '\t'))
+                    {
+                        atCommandPos = true;
+                    }
+                    else if (!char.IsAsciiDigit(c) || atCommandPos)
+                    {
+                        atCommandPos = false;
+                    }
+
+                    break;
+            }
+        }
+
+        return pipeDepth >= 0;
+    }
+
+    private static int SkipBacktick(string s, int start, int end)
+    {
+        for (var i = start + 1; i < end; i++)
+        {
+            if (s[i] == '\\' && i + 1 < end)
+            {
+                i++;
+            }
+            else if (s[i] == '`')
+            {
+                return i;
+            }
+        }
+
+        return end;
+    }
+
+    private static int SkipDoubleQuoted(string s, int start, int end)
+    {
+        for (var i = start + 1; i < end; i++)
+        {
+            var ch = s[i];
+            if (ch == '\\' && i + 1 < end)
+            {
+                i++;
+            }
+            else if (ch == '"')
+            {
+                return i;
+            }
+            else if (ch == '`')
+            {
+                i = SkipBacktick(s, i, end);
+            }
+            else if (ch == '$' && i + 1 < end && s[i + 1] == '(')
+            {
+                i = SkipCommandSubst(s, i, end);
+            }
+            else if (ch == '$' && i + 1 < end && s[i + 1] == '{')
+            {
+                i = SkipParamExpansion(s, i, end, inDoubleQuotes: true);
+            }
+        }
+
+        return end;
+    }
+
+    private static int SkipParamExpansion(string s, int start, int end, bool inDoubleQuotes = false)
+    {
+        var braceDepth = 1;
+        for (var i = start + 2; i < end; i++)
+        {
+            var ch = s[i];
+            if (ch == '\\' && i + 1 < end)
+            {
+                i++;
+            }
+            else if (!inDoubleQuotes && ch == '\'')
+            {
+                var q = s.IndexOf('\'', i + 1);
+                i = q >= 0 && q < end ? q : end;
+            }
+            else if (ch == '"')
+            {
+                i = SkipDoubleQuoted(s, i, end);
+            }
+            else if (ch == '`')
+            {
+                i = SkipBacktick(s, i, end);
+            }
+            else if (ch == '$' && i + 1 < end && s[i + 1] == '(')
+            {
+                i = SkipCommandSubst(s, i, end);
+            }
+            else if (ch == '$' && i + 1 < end && s[i + 1] == '{')
+            {
+                braceDepth++;
+                i++;
+            }
+            else if (ch == '}')
+            {
+                braceDepth--;
+                if (braceDepth == 0)
+                {
+                    return i;
+                }
+            }
+        }
+
+        return end;
+    }
+
+    private static int SkipCommandSubst(string s, int start, int end)
+    {
+        var parenDepth = 1;
+        for (var i = start + 2; i < end; i++)
+        {
+            var ch = s[i];
+            if (ch == '\\' && i + 1 < end)
+            {
+                i++;
+            }
+            else if (ch == '\'')
+            {
+                var q = s.IndexOf('\'', i + 1);
+                i = q >= 0 && q < end ? q : end;
+            }
+            else if (ch == '"')
+            {
+                i = SkipDoubleQuoted(s, i, end);
+            }
+            else if (ch == '`')
+            {
+                i = SkipBacktick(s, i, end);
+            }
+            else if (ch == '#' && (i == start + 2 || s[i - 1] == '\n' || (s[i - 1] is ' ' or '\t' or ';' or '|' or '&' or '(' && IsUnescapedBefore(s, i - 2))))
+            {
+                var nl = s.IndexOf('\n', i + 1);
+                i = nl >= 0 && nl < end ? nl - 1 : end;
+            }
+            else if (ch == '$' && i + 1 < end && s[i + 1] == '{')
+            {
+                i = SkipParamExpansion(s, i, end);
+            }
+            else if (ch == '(')
+            {
+                parenDepth++;
+            }
+            else if (ch == ')')
+            {
+                parenDepth--;
+                if (parenDepth == 0)
+                {
+                    return i;
+                }
+            }
+        }
+
+        return end;
+    }
+
+    // A marker in the segment's words, or a write word in its words/raw text with pac/powerops named, a built command word, an eval wrapper with $ or backticks, or a dynamic prefix before/in the write subcommand.
+    private static bool SegmentMarked(string command, Segment segment, bool built, string left, bool leftHasMarker)
+    {
+        var (text, raw) = (Join(segment), command[segment.Start..segment.End]);
+        var textNorm = Normalize(text);
+        var textSameNorm = string.Equals(textNorm, text, StringComparison.Ordinal);
+        var rawSameText = string.Equals(raw, text, StringComparison.Ordinal);
+        var rawNorm = rawSameText ? textNorm : Normalize(raw);
+        bool Has(Regex regex) => regex.IsMatch(text)
+            || (!textSameNorm && regex.IsMatch(textNorm))
+            || (!rawSameText && regex.IsMatch(raw))
+            || (!string.Equals(rawNorm, raw, StringComparison.Ordinal) && !string.Equals(rawNorm, textNorm, StringComparison.Ordinal) && regex.IsMatch(rawNorm));
+        var evalInSegment = RunsEvalWrapper(segment, out _) && (raw.Contains('$') || raw.Contains('`'));
+        var segmentHasMarker = string.Equals(text, left, StringComparison.Ordinal)
+            ? leftHasMarker
+            : MatchesMarker(text) || (!textSameNorm && MatchesMarker(textNorm));
+        return segmentHasMarker
+            || (Has(PacWrites()) && (built || evalInSegment || Has(PacWord()) || HasDynamicPrefix(segment, text, PacWrites())))
+            || (Has(SignOff()) && (built || evalInSegment || Has(PowerOpsWord()) || HasDynamicPrefix(segment, text, SignOff())));
+    }
+
+    private static bool IsSafeInlineOption(string cli, Word w)
+    {
+        var eq = w.Raw.IndexOf('=');
+        if (eq < 2)
+        {
+            return false;
+        }
+
+        var opt = w.Raw[..eq];
+        if (!opt.StartsWith('-') || opt == "--" || !opt.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            return false;
+        }
+
+        if (cli == "git" && (opt.StartsWith("-c", StringComparison.Ordinal) || opt is "--config-env" or "--exec-path" or "--upload-pack"))
+        {
+            return false;
+        }
+
+        if (cli == "docker" && opt == "--entrypoint")
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    // True when a matched write subcommand can be controlled by a non-literal word or command substitution. The four safe CLIs (`sf`, `docker`, `git`, `gh`) allow plain `$VAR` option values immediately after a literal `-flag` or inline `-flag="$VAR"` (excluding `git -c` / `docker --entrypoint`), and `git`/`gh` also require the write phrase to stay inside one word (such as commit/PR text).
+    private static bool HasDynamicPrefix(Segment segment, string text, Regex writeRegex)
+    {
+        var cmdIdx = UnwindToProgramIndex(segment.Words, out var unsure, out _);
+        while (cmdIdx < segment.Words.Length && IsAssignment(segment.Words[cmdIdx]))
+        {
+            cmdIdx++;
+        }
+
+        var first = !unsure && cmdIdx < segment.Words.Length ? segment.Words[cmdIdx] : null;
+        var cli = first is not null ? BaseName(first.Raw) : "";
+        var safeCli = first is not null
+            && first.Literal
+            && SafeWriteClis.Contains(cli)
+            && segment.Words.Take(cmdIdx).All(w => w.Literal);
+
+        var matches = writeRegex.Matches(text);
+        if (matches.Count == 0)
+        {
+            return segment.Words.Any(w => !w.Literal);
+        }
+
+        foreach (Match m in matches)
+        {
+            var firstChar = m.Index;
+            var lastChar = m.Index + m.Length - 1;
+            var pos = 0;
+            var startWord = -1;
+            var endWord = -1;
+            for (var i = 0; i < segment.Words.Length; i++)
+            {
+                var nextPos = pos + segment.Words[i].Value.Length;
+                if (startWord < 0 && firstChar < nextPos)
+                {
+                    startWord = i;
+                }
+
+                if (lastChar < nextPos)
+                {
+                    endWord = i;
+                    break;
+                }
+
+                pos = nextPos + 1;
+            }
+
+            if (endWord < 0 || startWord < 0)
+            {
+                if (segment.Words.Any(w => !w.Literal))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (!safeCli || (cli is "git" or "gh" && startWord != endWord))
+            {
+                if (segment.Words.Take(endWord + 1).Any(w => !w.Literal))
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                for (var i = 0; i <= endWord; i++)
+                {
+                    var w = segment.Words[i];
+                    if (w.Raw.Contains('`') || w.Raw.Contains("$("))
+                    {
+                        return true;
+                    }
+
+                    if (!w.Literal)
+                    {
+                        if (i >= startWord || i <= cmdIdx)
+                        {
+                            return true;
+                        }
+
+                        if (!IsSafeInlineOption(cli, w))
+                        {
+                            if (i <= cmdIdx + 1 || w.Value.StartsWith('-'))
+                            {
+                                return true;
+                            }
+
+                            var prev = segment.Words[i - 1];
+                            if (!prev.Literal
+                                || !prev.Value.StartsWith('-')
+                                || prev.Value == "--"
+                                || (cli == "git" && prev.Value is "-c" or "--config-env" or "--exec-path" or "--upload-pack")
+                                || (cli == "docker" && prev.Value == "--entrypoint"))
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // Words of a powerops call, so a plan sign-off among them counts.
+    private static bool Marked(IEnumerable<Word> words) => HasMarker("powerops " + string.Join(' ', words.Select(w => w.Value)));
+
+    private static bool IsAsciiBlank(string text) => text.Replace("\\\n", "", StringComparison.Ordinal).All(c => c is ' ' or '\t' or '\n' or '\r');
+
+    private static bool Blank(string text) => string.IsNullOrWhiteSpace(text.Replace("\\\n", "", StringComparison.Ordinal));
+
+    private static bool IsUnescapedBefore(string s, int index)
+    {
+        var backslashes = 0;
+        for (var j = index; j >= 0 && s[j] == '\\'; j--)
+        {
+            backslashes++;
+        }
+
+        return (backslashes & 1) == 0;
+    }
+
+    private static string UnescapeBacktick(string raw)
+    {
+        if (!raw.Contains('\\', StringComparison.Ordinal))
+        {
+            return raw;
+        }
+
+        var sb = new System.Text.StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '\\' && i + 1 < raw.Length && raw[i + 1] is '$' or '`' or '\\' or '"')
+            {
+                sb.Append(raw[++i]);
+            }
+            else
+            {
+                sb.Append(raw[i]);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool MentionsStartupEnvVar(Word w) =>
+        StartupEnvVarName().IsMatch(w.Raw)
+        || StartupEnvVarName().IsMatch(w.Value)
+        || StartupEnvVarName().IsMatch(Normalize(w.Raw));
+
+    private static bool IsStartupEnvAssignment(string text)
+    {
+        if (!Assignment().IsMatch(text))
+        {
+            return false;
+        }
+
+        var eq = text.IndexOf('=');
+        var name = eq > 0 && text[eq - 1] == '+' ? text[..(eq - 1)] : text[..eq];
+        return name is "ENV" or "BASH_ENV";
+    }
+
+    private static bool HasDynamicVarNameTarget(string progName, int argOffset, Word w)
+    {
+        if (w.Literal)
+        {
+            return false;
+        }
+
+        if (progName is "export" or "declare" or "typeset" or "readonly" or "local")
+        {
+            if (w.Value.StartsWith('-') || w.Value.StartsWith('+'))
+            {
+                return false;
+            }
+
+            var raw = w.Raw;
+            var eq = raw.IndexOf('=');
+            var target = eq >= 0 ? raw[..eq] : raw;
+            return target.IndexOfAny(['$', '`', '{']) >= 0;
+        }
+
+        if (progName == "for")
+        {
+            return argOffset == 1;
+        }
+
+        return false;
+    }
+
+    private static bool MaySetStartupEnvVar(IReadOnlyList<Segment> segments)
+    {
+        foreach (var seg in segments)
+        {
+            var words = seg.Words;
+            if (words.Length == 0)
+            {
+                continue;
+            }
+
+            var progIdx = UnwindToProgramIndex(words, out var unsure, out _);
+            var prefixEnd = Math.Min(progIdx, words.Length);
+            for (var k = 0; k < prefixEnd; k++)
+            {
+                var rawNoCont = words[k].Raw.Replace("\\\n", "", StringComparison.Ordinal);
+                if (IsStartupEnvAssignment(rawNoCont)
+                    || IsStartupEnvAssignment(Normalize(rawNoCont))
+                    || (!words[k].Literal && MentionsStartupEnvVar(words[k])))
+                {
+                    return true;
+                }
+            }
+
+            if (progIdx >= words.Length)
+            {
+                continue;
+            }
+
+            var progWord = words[progIdx];
+            var progName = BaseName(progWord.Raw);
+            var canMutateEnv = unsure || !progWord.Literal || EnvMutators.Contains(progName);
+            for (var k = progIdx; k < words.Length; k++)
+            {
+                var w = words[k];
+                if (canMutateEnv)
+                {
+                    if (MentionsStartupEnvVar(w)
+                        || (k > progIdx && HasDynamicVarNameTarget(progName, k - progIdx, w))
+                        || (!w.Literal && w.Raw.IndexOf('=') is int eq && eq >= 0 && w.Raw[..eq].IndexOfAny(['$', '`', '{']) >= 0))
+                    {
+                        return true;
+                    }
+                }
+                else if (!w.Literal
+                    && (StartupEnvParamAssign().IsMatch(w.Raw)
+                        || ((w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`')) && MentionsStartupEnvVar(w))))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsLiteralNoOpEval(string command, Segment segment, int evalIndex, bool maySetStartupEnv)
+    {
+        var words = segment.Words;
+        if (evalIndex != 0
+            || evalIndex + 2 >= words.Length
+            || maySetStartupEnv
+            || Previous(command, segment.Start) == ')'
+            || Next(command, segment.End) == '('
+            || !words[0].Literal)
+        {
+            return false;
+        }
+
+        return BaseName(words[0].Raw) is "sh" or "bash" or "dash" or "zsh" or "ksh"
+            && !words[1].Redirect && words[1].Literal && words[1].Value == "-c"
+            && !words[2].Redirect && words[2].Literal && words[2].Value.Trim() is "true" or ":"
+            && !HasInputRedirect(words, 2)
+            && !words.Skip(3).Any(w => w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`'));
+    }
+
+    private static IEnumerable<string> QuotedSubstitutionSpans(string raw)
+    {
+        var inDouble = false;
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (!inDouble && ch == '\'')
+            {
+                var q = raw.IndexOf('\'', i + 1);
+                i = q >= 0 ? q : raw.Length;
+            }
+            else if (ch == '\\' && i + 1 < raw.Length)
+            {
+                i++;
+            }
+            else if (ch == '"')
+            {
+                inDouble = !inDouble;
+            }
+            else if (ch == '$' && i + 1 < raw.Length && raw[i + 1] == '(')
+            {
+                var end = SkipCommandSubst(raw, i, raw.Length);
+                yield return raw[i..Math.Min(end + 1, raw.Length)];
+                i = end;
+            }
+            else if (ch == '`')
+            {
+                var end = SkipBacktick(raw, i, raw.Length);
+                yield return raw[i..Math.Min(end + 1, raw.Length)];
+                i = end;
+            }
+        }
+    }
+
+    private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w, bool maySetStartupEnv, int depth = 0)
+    {
+        if (w.Literal || (!w.Raw.Contains("$(", StringComparison.Ordinal) && !w.Raw.Contains('`')))
+        {
+            return false;
+        }
+
+        foreach (var sub in QuotedSubstitutionSpans(w.Raw))
+        {
+            string inner;
+            if (sub.StartsWith("$(", StringComparison.Ordinal) && sub.EndsWith(')'))
+            {
+                inner = sub[2..^1];
+            }
+            else if (sub.Length >= 2 && sub[0] == '`' && sub[^1] == '`')
+            {
+                inner = UnescapeBacktick(sub[1..^1]);
+            }
+            else
+            {
+                var normSub = Normalize(sub);
+                if (EvalWrapperWord().IsMatch(normSub) || EnvSplitInSubst().IsMatch(normSub))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (depth >= 8)
+            {
+                return true;
+            }
+
+            if (inner.Contains("<<", StringComparison.Ordinal) && (EvalWrapperWord().IsMatch(Normalize(inner)) || EnvSplitInSubst().IsMatch(Normalize(inner))))
+            {
+                return true;
+            }
+
+            var innerSegments = Tokenize(inner, out var innerUnclosed);
+            if (innerUnclosed)
+            {
+                return true;
+            }
+
+            var innerMaySetStartupEnv = maySetStartupEnv || MaySetStartupEnvVar(innerSegments);
+            foreach (var innerSeg in innerSegments)
+            {
+                if (RunsEvalWrapper(innerSeg, out var innerEvalIdx))
+                {
+                    var innerWrapper = BaseName(innerSeg.Words[innerEvalIdx].Raw);
+                    var innerRaw = inner[innerSeg.Start..innerSeg.End];
+                    if (innerWrapper is "eval" or "env"
+                        || EvalWrapperReadsDynamicScript(innerSeg, innerEvalIdx)
+                        || EvalOrStdinFlag().IsMatch(Normalize(innerRaw))
+                        || HasInputRedirect(innerSeg.Words, innerEvalIdx)
+                        || HasOpenPipeFeeding(inner, innerSeg.Start, skipCrudeHeuristic: IsLiteralNoOpEval(inner, innerSeg, innerEvalIdx, innerMaySetStartupEnv))
+                        || HasInputRedirect(segment.Words, 0)
+                        || HasOpenPipeFeeding(command, segment.Start))
+                    {
+                        return true;
+                    }
+                }
+
+                foreach (var iw in innerSeg.Words)
+                {
+                    if (WordRunsQuotedEvalWrapper(inner, innerSeg, iw, innerMaySetStartupEnv, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
 
     // The character after at, or before at, past spaces, tabs and backslash-newline pairs; '\0' at the end of the text.
     private static char Next(string s, int at)
@@ -470,6 +1983,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         var group = words.Length > 1 ? words[1].Value.ToLowerInvariant() : "";
+        if (group == "plan" && words.Length > 2)
+        {
+            // An option before sign-off must not hide it either.
+            return !Plain(words[2]) ? CantRead
+                : words.Skip(2).Any(w => w.Value.Equals("sign-off", StringComparison.OrdinalIgnoreCase)) ? RoutePlanSignOff
+                : Marked(words.Skip(1)) ? CantRead : null;
+        }
+
         if (group is not ("settings" or "deploy") || words.Length < 3)
         {
             return Marked(words.Skip(1)) ? CantRead : null;
@@ -539,6 +2060,26 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             : group == "settings" ? RouteSettingsApply
             : given.Contains("--require-reviews") ? null
             : RouteDeployApply;
+    }
+
+    // msagent (ECO-0023): the route is read first, from the literal words; a call that isn't one passes only when every word is plain.
+    private static string? MsagentLine(string command, Segment segment)
+    {
+        var words = segment.Words;
+        var said = words.Skip(1).Where(w => w.Literal).Select(w => w.Value.ToLowerInvariant()).ToList();
+        var agent = said.IndexOf("agent");
+        var package = agent < 0 ? -1 : said.IndexOf("package", agent + 1);
+        if (words[0].Literal && agent >= 0 && (said.IndexOf("deploy", agent + 1) > 0 || (package > 0 && said.IndexOf("upload", package + 1) > 0)))
+        {
+            return RouteMsagent;
+        }
+
+        // A bare > or < takes the next word as its target; with none, the tokenizer cut the redirection off (>|, <&0).
+        var plain = words.Select((w, j) => w.Redirect
+            ? PlainRedirect().IsMatch(w.Raw) && (w.Raw[^1] is not ('>' or '<') || (j + 1 < words.Length && !words[j + 1].Redirect))
+            : Plain(w) && !w.Value.StartsWith('@')).All(ok => ok);
+        var cut = Next(command, segment.End) == '(' || Previous(command, segment.Start) == ')';
+        return !plain || cut || MatchesMarker(Join(segment)) ? CantRead : null;
     }
 
     private static string FileName(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];

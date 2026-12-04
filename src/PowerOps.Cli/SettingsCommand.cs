@@ -49,7 +49,7 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var json = DeploymentSettings.Generate(SolutionLoader.Load(path));
+            var json = DeploymentSettings.Generate(Load(path, error));
             if (file is not null)
             {
                 SafeWrite.WriteText(file, json, [path]);
@@ -86,7 +86,7 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var loaded = SolutionLoader.Load(path);
+            var loaded = Load(path, error);
             if (Problems(loaded, file, error) is not (var problems, var sha256))
             {
                 return InternalError;
@@ -104,6 +104,15 @@ public static class SettingsCommand
             return problems.Count > 0 ? 1 : 0;
         }));
         return command;
+    }
+
+    // Loads the solution and notes each link inside it that was not followed, as analyze does.
+    private static Solution Load(string path, TextWriter error)
+    {
+        var context = new LoadContext();
+        var loaded = SolutionLoader.Load(path, context);
+        TextReport.WriteNotes(context.SkippedLinks, error);
+        return loaded;
     }
 
     // The problems of the settings file for the solution and the SHA-256 of its bytes; null after an error line that starts with the path.
@@ -189,7 +198,7 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var loaded = SolutionLoader.Load(path);
+            var loaded = Load(path, error);
             if (Problems(loaded, file, error) is not (var problems, _))
             {
                 return InternalError;
@@ -232,12 +241,21 @@ public static class SettingsCommand
             }
 
             environment = Field(who.Stdout, "Friendly Name:");
-            var id = Field(who.Stdout, "Environment ID:");
-            if (environment is null || id is null)
+            var rawId = Field(who.Stdout, "Environment ID:");
+            if (environment is null || rawId is null)
             {
                 environment = null;
                 return Finish(InternalError, "failed", $"`pac org who` printed no environment name or id. {PlanFacts.SignInFix}");
             }
+
+            // The id goes back to pac as an argument, so only a GUID is passed on; the value read is never echoed.
+            if (!Guid.TryParse(rawId, out var guid))
+            {
+                environment = null;
+                return Finish(InternalError, "failed", $"`pac org who` printed an environment id that is not a GUID; nothing was imported. {PlanFacts.SignInFix}");
+            }
+
+            var id = guid.ToString("D");
 
             if (applying && !string.Equals(name, environment, StringComparison.Ordinal))
             {
@@ -320,7 +338,12 @@ public static class SettingsCommand
     // The flow's state in the target, or null when pac fails or prints something unreadable.
     private static string? ReadFlow(Func<IReadOnlyList<string>, TimeSpan, PacResult> pac, string environmentId, Workflow flow)
     {
-        var id = Guid.Parse(flow.Id).ToString("D");
+        if (!Guid.TryParse(flow.Id, out var guid))
+        {
+            return null;
+        }
+
+        var id = guid.ToString("D");
         var result = pac(["power-automate", "list-cloud-flows", "--environment", environmentId, "--workflow-id", id, "--json"], ReadTimeout);
         if (Failed(result, "pac power-automate list-cloud-flows", ReadTimeout) is not null)
         {

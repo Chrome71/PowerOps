@@ -1,0 +1,21 @@
+savedquery:
+  IsCustomizable: 1
+  isdefault: 1
+  savedqueryid: '{00000000-0000-0000-0000-000000000031}'
+  querytype: 0
+  fetchxml:
+    fetch:
+      '@version': 1.0
+      '@mapping': logical
+      entity:
+        '@name': stx_item
+        filter:
+          '@type': and
+          condition:
+            '@attribute': statecode
+            '@operator': eq
+            '@value': 1
+  LocalizedNames:
+    LocalizedName:
+      '@description': Active Items
+      '@languagecode': 1033

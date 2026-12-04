@@ -129,6 +129,78 @@ public class ErrorRuleTests
         Assert.Empty(Run(new PO004UndefinedChildFlow(), s));
     }
 
+    [Theory]
+    [InlineData("d1d1d1d1222243338444555566667777", "{d1d1d1d1222243338444555566667777}", true)]
+    [InlineData("d1d1d1d1222243338444555566667777", "(d1d1d1d1222243338444555566667777)", true)]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777", "(d1d1d1d1-2222-4333-8444-555566667777}", false)]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777", "d1d1d1d1-2222-4333-8444-555566667777)", false)]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777", "{d1d1d1d1-2222-4333-8444-555566667777", false)]
+    [InlineData("d1d1d1d1222243338444555566667777", "{{d1d1d1d1222243338444555566667777}}", false)]
+    [InlineData("d1d1d1d1222243338444555566667777", "{ {d1d1d1d1222243338444555566667777} }", false)]
+    public void PO004_accepts_matched_wrappers_and_rejects_mismatched_wrappers(string childId, string callRef, bool resolves)
+    {
+        var s = B.Empty() with { Workflows = [B.Flow(children: [callRef]), B.Flow(id: childId, name: "Child")] };
+        var findings = Run(new PO004UndefinedChildFlow(), s);
+        if (resolves)
+        {
+            Assert.Empty(findings);
+        }
+        else
+        {
+            Assert.Single(findings);
+        }
+    }
+
+    [Fact]
+    public void PO004_normalizes_braced_guids_and_ignores_compose_payload_workflowReferenceName()
+    {
+        var childId = "11111111-2222-3333-4444-555555555555";
+        var absentId = "99999999-2222-3333-4444-555555555555";
+        var child = B.Flow(id: $"{{{childId}}}", name: "Child");
+        var bracedCall = B.Flow(children: [$"{{{childId.ToUpperInvariant()}}}"]);
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), B.Empty() with { Workflows = [bracedCall, child] }));
+
+        var declaredBraced = B.Empty() with { Workflows = [bracedCall], MissingDependencies = [B.Dep("29", null, childId)] };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), declaredBraced));
+
+        var composePayload = B.Empty() with
+        {
+            Workflows = [B.Flow() with { ClientData = """{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"Compose","inputs":{"workflowReferenceName":"__ID__"}}}}}}""".Replace("__ID__", absentId, StringComparison.Ordinal) }],
+        };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), composePayload));
+
+        var realMissing = B.Empty() with { Workflows = [B.Flow(children: [$"{{{absentId.ToUpperInvariant()}}}"])] };
+        Assert.Equal(absentId, Assert.Single(Run(new PO004UndefinedChildFlow(), realMissing)).Component);
+    }
+
+    [Theory]
+    [InlineData("22222222-3333-4444-5555-666666666666")]
+    [InlineData("{22222222-3333-4444-5555-666666666666}")]
+    public void PO004_requires_category5_local_cloud_flow_and_type29_dependency(string callRef)
+    {
+        const string canonicalId = "22222222-3333-4444-5555-666666666666";
+        var parent = B.Flow(children: [callRef]);
+
+        var localCloud = B.Empty() with { Workflows = [parent, B.Flow(id: canonicalId, name: "CloudChild", category: 5)] };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), localCloud));
+
+        var localClassic = B.Empty() with { Workflows = [parent, new Workflow(canonicalId, "ClassicChild", 0, 1, "Workflows/ClassicChild.xaml", null)] };
+        var classicHit = Assert.Single(Run(new PO004UndefinedChildFlow(), localClassic));
+        Assert.Equal(canonicalId, classicHit.Component);
+
+        var tableDep = B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("1", null, canonicalId)] };
+        var tableHit = Assert.Single(Run(new PO004UndefinedChildFlow(), tableDep));
+        Assert.Equal(canonicalId, tableHit.Component);
+
+        var workflowDep = B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("29", null, canonicalId)] };
+        Assert.Empty(Run(new PO004UndefinedChildFlow(), workflowDep));
+
+        const string otherId = "99999999-3333-4444-5555-666666666666";
+        var contradictoryDep = B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("29", canonicalId, otherId)] };
+        var contradictoryHit = Assert.Single(Run(new PO004UndefinedChildFlow(), contradictoryDep));
+        Assert.Equal(canonicalId, contradictoryHit.Component);
+    }
+
     private const string Manifest = "solutions/Demo/solution.yml";
 
     private static Solution Yaml(string[] folders, params RootComponent[] roots) =>
@@ -193,6 +265,30 @@ public class ErrorRuleTests
         var s = Yaml([], new RootComponent("61", "demo_web", null), new RootComponent("29", null, null), new RootComponent("1", null, null));
 
         Assert.Empty(Run(new PO013RootComponentWithoutSourceFolder(), s));
+    }
+
+    [Theory]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "aaaaaaaa-1111-4222-8333-444455556666", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "{AAAAAAAA-1111-4222-8333-444455556666}", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "(aaaaaaaa-1111-4222-8333-444455556666)", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "aaaaaaaa111142228333444455556666", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "{aaaaaaaa111142228333444455556666}", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "(aaaaaaaa111142228333444455556666)", true)]
+    [InlineData("modernflows/aaaaaaaa111142228333444455556666", "aaaaaaaa-1111-4222-8333-444455556666", true)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "(aaaaaaaa-1111-4222-8333-444455556666}", false)]
+    [InlineData("modernflows/aaaaaaaa-1111-4222-8333-444455556666", "bbbbbbbb-1111-4222-8333-444455556666", false)]
+    public void PO013_matches_type29_folder_by_guid_equivalence_and_rejects_malformed_wrappers(string folder, string rootId, bool quiet)
+    {
+        var s = Yaml([folder], new RootComponent("29", null, rootId));
+        var findings = Run(new PO013RootComponentWithoutSourceFolder(), s);
+        if (quiet)
+        {
+            Assert.Empty(findings);
+        }
+        else
+        {
+            Assert.Single(findings);
+        }
     }
 
     [Theory]

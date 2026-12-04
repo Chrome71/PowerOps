@@ -95,8 +95,15 @@ public class OutputHygieneCommandTests : IDisposable
         var diff = Run("diff", other, linked);
         var test = Run("test", linked, "--tests", Path.Combine(Golden.RepoRoot, "tests", "fixtures", "flowtests", "seed"));
 
-        Assert.Contains(Lines(diff.Err), l => l.StartsWith("note: ", StringComparison.Ordinal) && l.Contains("Other/Customizations.xml"));
-        Assert.Single(Lines(diff.Err));
+        // The link note, then the diff's own line: the linked file is not compared, in the new version only.
+        Assert.Collection(
+            Lines(diff.Err),
+            l => Assert.True(l.StartsWith("note: ", StringComparison.Ordinal) && l.Contains("Other/Customizations.xml"), l),
+            l => Assert.Equal("note: Other/Customizations.xml: 1 file not compared by diff", l));
+        using var json = System.Text.Json.JsonDocument.Parse(Run("diff", other, linked, "--format", "json").Out);
+        var link = Assert.Single(json.RootElement.GetProperty("uncompared").EnumerateArray());
+        Assert.Equal(("file", "Other/Customizations.xml", "new"), (link.GetProperty("kind").GetString(), link.GetProperty("source").GetString(), link.GetProperty("side").GetString()));
+        Assert.False(json.RootElement.GetProperty("complete").GetBoolean());
         Assert.Contains(Lines(test.Err), l => l.StartsWith("note: ", StringComparison.Ordinal) && l.Contains("Other/Customizations.xml"));
     }
 

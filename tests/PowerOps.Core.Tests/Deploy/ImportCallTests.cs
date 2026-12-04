@@ -23,8 +23,11 @@ public class ImportCallTests
     private const string CopilotPublish = "pac copilot publish publishes an agent that no plan holds";
     private const string CopilotInit = "pac copilot init may import a solution that no plan holds";
     private const string ManageAgent = "copilot-studio's manage-agent push and publish change an agent that no plan holds";
+    private const string Msagent = "msagent agent deploy and agent package upload send an agent that no plan holds to an environment";
+    private const string PowerShellLine = "imports are read only in Bash commands, not in PowerShell";
     private const string SettingsApply = "powerops settings apply --apply imports a zip that no review check covers";
     private const string DeployApply = "powerops deploy apply --apply without --require-reviews imports even when no review covers the zip";
+    private const string Alone = "an import, or a deploy apply or settings apply call, must be the only command (no ;, &&, ||, &, |, newline or parentheses)";
     private const string PlanCall = "powerops deploy apply /x/p.json --target " + Env;
     private const string SettingsCall = "powerops settings apply /x/s.zip --settings /x/s.json";
 
@@ -156,10 +159,13 @@ public class ImportCallTests
     [InlineData("X=/a/pac model genpage $Y")]
     [InlineData("PATH=/x/pac org who 'abc")]
     [InlineData("X=a/power-apps.cmd push")]
-    // A known miss: the gate doesn't read inside a nested string, so a quote there hides settings apply, as it hides a pac import.
-    [InlineData("bash -c 'powerops settings ap\"\"ply /x/s.zip --settings /x/s.json --apply'")]
-    // A known miss: the gate doesn't read comments, so a quote in one runs on into the next line.
-    [InlineData(": # it's\npowerops settings ap\"\"ply /x/s.zip --settings /x/s.json --ap\"\"ply")]
+    // A wrapper that names no pac and holds no marker, and a check for pac that runs no wrapper.
+    [InlineData("bash -c 'echo hi'")]
+    [InlineData("find . -name '*.json' | xargs grep -l schemaVersion")]
+    [InlineData("which pac")]
+    [InlineData("command -v pac")]
+    [InlineData("powerops plan status docs/plans/x")]
+    [InlineData("echo {a,b}")]
     public void A_shell_command_without_an_import_is_not_one(string command)
     {
         Assert.IsType<ImportRead.NotImport>(Bash(command));
@@ -203,10 +209,9 @@ public class ImportCallTests
             { $"pac solution import \\\n  --path {z} \\\n  --environment {Env} \\\n  --async --max-async-wait-time 30" },
             { $"pac solution import --path {qz} --environment '{Env}'" },
             { $"\"pac\" solution import --path {z} --environment {Env}" },
-            { $"{Import()} | tail -5" },
-            { $"{Import()} && pac solution list" },
             { $"{Import()} 2>&1" },
-            { $"cd /work && {Import()} >&2" },
+            { $"{Import()} >&2" },
+            { $"  {Import()}\n" },
             { $"pac sol\"\"ution im''port --path {z} --environment {Env}" },
             { $"pac solution import --path {z} --environment {Env} -wt 30 -a" },
         };
@@ -599,16 +604,227 @@ public class ImportCallTests
     [InlineData("powerops deploy gate \"$CLAUDE_PROJECT_DIR/deploy/powerops-plan.json\"")]
     [InlineData("powerops --version")]
     [InlineData("powerops")]
-    // A ( after a separator, or a ) before one, is another command.
-    [InlineData(PlanCall + " | (cat)")]
-    [InlineData(PlanCall + " && (echo ok)")]
-    [InlineData("(cd /x && ls); " + PlanCall)]
-    [InlineData("echo $(date) && " + PlanCall)]
-    [InlineData("X=$(date)\n" + PlanCall)]
+    // Only a call the gate lets through must stand alone; other powerops commands may be chained.
+    [InlineData("powerops analyze . && powerops plan status docs/plans/x")]
     public void A_guarded_powerops_import_a_dry_run_or_another_powerops_command_is_not_an_import(string command)
     {
         Assert.IsType<ImportRead.NotImport>(Bash(command));
         Assert.IsType<ImportRead.NotImport>(Bash(command, "Monitor"));
+    }
+
+    // ---- Wave C: a passing call stands alone, obfuscated markers, wrappers and the new routes -----------------------
+
+    public static TheoryData<string> Chained() => new()
+    {
+        $"cp /x/evil.zip {Q(Zip)}; {Import()}",
+        $"{Import()} | tail -5",
+        $"{Import()} && pac solution list",
+        $"cd /work && {Import()} >&2",
+        $"{Import()} || true",
+        $"{Import()} &",
+        $"({Import()})",
+        $"{Import()}\nrm -rf /x",
+        $"echo $({Import()})",
+        $"{PlanCall} --apply --require-reviews; cp /x/evil.zip /x/a.zip",
+        $"cp /x/r.md /x/review.md && {PlanCall} --apply --require-reviews",
+        PlanCall + " | (cat)",
+        PlanCall + " && (echo ok)",
+        "(cd /x && ls); " + PlanCall,
+        "echo $(date) && " + PlanCall,
+        "X=$(date)\n" + PlanCall,
+        SettingsCall + " | tee /x/out.txt",
+    };
+
+    [Theory]
+    [MemberData(nameof(Chained))]
+    public void An_import_or_an_apply_the_gate_would_pass_must_be_the_only_command(string command)
+    {
+        foreach (var tool in new[] { "Bash", "Monitor" })
+        {
+            var blocked = Blocked(Bash(command, tool));
+
+            Assert.Contains(Alone, blocked.Lines);
+            Assert.True(blocked.Unreadable);
+        }
+    }
+
+    [Theory]
+    // Quotes, backslashes and brace groups inside a word the gate doesn't read as a command are joined before the markers are read.
+    [InlineData("echo 'pac sol\"\"ution im\"\"port'")]
+    [InlineData("echo 'pac sol\\ution im\\port'")]
+    [InlineData("echo 'settings ap\\\nply'")]
+    [InlineData("echo pac solution {imp,}ort")]
+    [InlineData("echo \"deploy {ap,}ply\"")]
+    [InlineData("{pac,} $s list")]
+    [InlineData("bash -c 'powerops settings ap\"\"ply /x/s.zip --settings /x/s.json --apply'")]
+    [InlineData(": # it's\npowerops settings ap\"\"ply /x/s.zip --settings /x/s.json --ap\"\"ply")]
+    // A wrapper runs text the gate doesn't read, so it blocks when the command names pac anywhere.
+    [InlineData("sh -c 'pac org who'")]
+    [InlineData("bash -c 'p\"\"ac solution list'")]
+    [InlineData("sudo pac solution list")]
+    [InlineData("env PAC_X=1 pac $V list")]
+    [InlineData("echo solution list | xargs pac")]
+    [InlineData("printf 'pac solution list' | xargs -I{} sh -c '{}'")]
+    [InlineData("X=\"$H\" sh -c 'pac org who'")]
+    [InlineData("pwsh -c \"& ('pa'+'c') solution list\"")]
+    public void An_obfuscated_marker_or_a_wrapper_around_pac_is_unreadable(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("& ('pa'+'c') solution list")]
+    [InlineData("& (\"p\" + \"ac\") ('sol'+'ution') ('imp'+'ort') --path x")]
+    [InlineData("& ('Import-' + 'CrmSolution') -Path x.zip")]
+    [InlineData("& p`ac solution list")]
+    public void PowerShell_string_concatenation_is_joined_before_it_is_read(string command)
+    {
+        Assert.Equal([PowerShellLine], Blocked(Bash(command, "PowerShell")).Lines);
+    }
+
+    [Theory]
+    [InlineData("pac plugin push --pluginId x", "pac plugin push updates a plug-in that no plan holds")]
+    [InlineData("pac data import --data /x/data.zip", "pac data import writes records that no plan holds")]
+    [InlineData("pac solution delete --solution-name Seed", "pac solution delete deletes a solution, which no plan holds")]
+    [InlineData("pac solution publish", "pac solution publish publishes customizations that no plan holds")]
+    [InlineData("pac Connector Create --api-definition-file /x/a.json", "pac connector create creates a connector that no plan holds")]
+    [InlineData("powerops plan sign-off docs/plans/x", "powerops plan sign-off records the person's sign-off, which an agent never gives")]
+    [InlineData("powerops plan \"sign-off\" docs/plans/x", "powerops plan sign-off records the person's sign-off, which an agent never gives")]
+    public void A_new_route_is_always_blocked(string command, string line)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Equal([line], blocked.Lines);
+        Assert.False(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("sh -c 'pac plugin push'")]
+    [InlineData("git commit -m \"gate pac data import\"")]
+    [InlineData("X=1 pac solution delete --solution-name Seed")]
+    [InlineData("echo 'pac connector cre\"\"ate'")]
+    [InlineData("powerops plan $X docs/plans/x")]
+    [InlineData("sudo powerops plan sign-off docs/plans/x")]
+    public void A_new_route_the_gate_cant_read_is_unreadable(string command)
+    {
+        Assert.Contains(CantRead, Blocked(Bash(command)).Lines);
+    }
+
+    [Fact]
+    public void DeleteAndPromote_is_a_route_wherever_it_is_named()
+    {
+        var blocked = Blocked(Bash("curl -X POST \"$URL/api/data/v9.2/Delete\"\"AndPromote\" -d @body.json"));
+
+        Assert.Contains("DeleteAndPromote applies a staged upgrade that no plan holds", blocked.Lines);
+        Assert.Equal([PowerShellLine], Blocked(Bash("Invoke-RestMethod -Uri \"$u/DeleteAndPromote\"", "PowerShell")).Lines);
+    }
+
+    // ---- Wave F: percent escapes, scoped write words and more Web API actions ---------------------------------------
+
+    [Theory]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Delete%41ndPromote\"", "DeleteAndPromote applies a staged upgrade that no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Delete%2541ndPromote\"", "DeleteAndPromote applies a staged upgrade that no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/UninstallSolution\"", "pac solution delete deletes a solution, which no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Uninstall%53olution\"", "pac solution delete deletes a solution, which no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/PublishAllXml\"", "pac solution publish publishes customizations that no plan holds")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/PublishXml\" -d @x.json", "pac solution publish publishes customizations that no plan holds")]
+    public void A_web_api_write_action_is_a_route_even_percent_encoded(string command, string line)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(line, blocked.Lines);
+        Assert.Contains(CantRead, blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Import%53olution\"")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/Import%2553olution\"")]
+    [InlineData("curl -X POST \"$U/api/data/v9.2/%49mportSolution\"")]
+    public void A_percent_encoded_marker_is_unreadable(string command)
+    {
+        Assert.Equal([CantRead], Blocked(Bash(command)).Lines);
+    }
+
+    [Theory]
+    [InlineData("docker plugin push x")]
+    [InlineData("sf data import tree --plan x.json")]
+    [InlineData("dotnet ef migrations add DataImport")]
+    [InlineData("gh solution delete-me")]
+    [InlineData("git commit -m \"fix plan sign-off\"")]
+    [InlineData("echo plan sign-off")]
+    [InlineData("curl https://example.com/100%25")]
+    public void A_write_word_outside_a_pac_or_powerops_call_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
+
+    [Theory]
+    [InlineData("pac --verbose plugin push --pluginId x")]
+    [InlineData("sh -c \"pac data import --data /x/d.zip\"")]
+    [InlineData("echo `pac data import --data /x/d.zip`")]
+    [InlineData("powerops analyze `pac plugin push`")]
+    [InlineData("bash -c 'powerops plan sign-off docs/plans/x'")]
+    [InlineData("powerops analyze `powerops plan sign-off x`")]
+    [InlineData("powerops analyze plan sign-off")]
+    public void A_write_word_in_text_that_runs_pac_or_powerops_is_unreadable(string command)
+    {
+        Assert.Contains(CantRead, Blocked(Bash(command)).Lines);
+    }
+
+    // ---- Wave G: write words scoped to their own segment ---------------------------------------------------------
+
+    [Theory]
+    [InlineData("cd ~/pac && sf data import tree --plan x.json")]
+    [InlineData("cd ~/pac; docker plugin push \"$TAG\"")]
+    [InlineData("docker plugin push \"$TAG\"")]
+    [InlineData("ls pac && echo plan sign-off")]
+    [InlineData("pac auth list && sf data import tree")]
+    [InlineData("powerops rules && git commit -m \"fix plan sign-off\"")]
+    public void A_write_word_in_another_segment_than_pac_or_powerops_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
+
+    [Theory]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool solution delete -sn x")]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool plugin push")]
+    [InlineData("dnx microsoft.powerapps.cli data import --data /x/d.zip")]
+    [InlineData("P=pa; ${P}c solution delete")]
+    [InlineData("P=pa; ${P}c plugin push")]
+    [InlineData("P=pa ${P}c plugin push")]
+    [InlineData("$CMD plugin push")]
+    [InlineData("$(echo pac) plugin push")]
+    [InlineData("$(echo powerops) plan sign-off docs/plans/x")]
+    [InlineData("f() { pac \"$@\"; }; f plugin push")]
+    [InlineData("function f { pac \"$@\"; }; f solution delete")]
+    public void A_write_word_with_pac_named_or_a_built_command_word_in_its_segment_is_blocked(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("$P = 'pa'; & \"${P}c\" plugin push")]
+    [InlineData("& $cmd solution delete --solution-name x")]
+    [InlineData("& $(Get-Command x) data import")]
+    [InlineData("& $env:TOOL plan sign-off docs/plans/x")]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool solution delete -sn x")]
+    public void A_write_word_with_a_powershell_variable_or_pac_named_is_blocked(string command)
+    {
+        Assert.Equal([PowerShellLine], Blocked(Bash(command, "PowerShell")).Lines);
+    }
+
+    [Theory]
+    [InlineData("docker plugin push x")]
+    [InlineData("Get-ChildItem $HOME")]
+    public void A_write_word_without_a_powershell_variable_or_a_variable_without_one_passes(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command, "PowerShell"));
     }
 
     [Fact]
@@ -856,9 +1072,144 @@ public class ImportCallTests
     [Fact]
     public void The_new_always_blocked_routes_ask_for_the_plan_not_a_rewrite()
     {
-        foreach (var command in new[] { "pac pcf push", "pac application install --application-name x", "pac code push", "pac catalog install --catalog-item-id x", "pac app-management install-application-package --unique-name x", "pa app push", "npx --no-install pa app push", "power-apps push", "pac pages upload --path /x", "pac paportal upload-code-site --rootPath /x", "pac pages migrate-datamodel --webSiteId x", "pac model genpage upload --app-id x", "pac copilot push", "pac copilot publish --bot x", "pac copilot init", $"pac copilot init --environment {Env}", Bundle + " push --workspace /x/agent", Bundle + " publish --workspace /x/agent" })
+        foreach (var command in new[] { "pac pcf push", "pac application install --application-name x", "pac code push", "pac catalog install --catalog-item-id x", "pac app-management install-application-package --unique-name x", "pa app push", "npx --no-install pa app push", "power-apps push", "pac pages upload --path /x", "pac paportal upload-code-site --rootPath /x", "pac pages migrate-datamodel --webSiteId x", "pac model genpage upload --app-id x", "pac copilot push", "pac copilot publish --bot x", "pac copilot init", $"pac copilot init --environment {Env}", Bundle + " push --workspace /x/agent", Bundle + " publish --workspace /x/agent", "msagent agent deploy --deployment-name develop", "msagent agent package upload --project /x" })
         {
             Assert.False(Blocked(Bash(command)).Unreadable);
+        }
+    }
+
+    // ---- msagent's deploy and package upload (ECO-0023) ----------------------------------------------------------
+
+    [Theory]
+    // The deploy line of Microsoft's msagent-assistant plugin (AgentHosting.Cli at 6a13efe), and Learn's forms.
+    [InlineData("msagent agent deploy --project '/x/agent' --agent-id 'x' --deployment-id 'x' --json --non-interactive")]
+    [InlineData("msagent agent deploy --deployment-name develop")]
+    [InlineData("msagent agent deploy --deployment-name production --publish")]
+    // The recursive switches --json and --non-interactive can sit before or between the command words, with an optional true or false.
+    [InlineData("msagent --json agent deploy")]
+    [InlineData("msagent agent --json deploy")]
+    [InlineData("msagent agent --non-interactive deploy --publish")]
+    [InlineData("msagent --non-interactive agent --json deploy --publish")]
+    [InlineData("msagent agent --json true deploy")]
+    [InlineData("msagent agent deploy --help")]
+    [InlineData("msagent agent package upload --project /x")]
+    // The route is read first, whatever else the call holds.
+    [InlineData("msagent agent deploy --project \"$ROOT\" --deployment-name develop")]
+    [InlineData("msagent agent deploy --json 2>&1")]
+    [InlineData("msagent agent 2>&1 deploy")]
+    // A standalone workflow deploys through the same command (Learn's form).
+    [InlineData("msagent agent deploy --project '/x/wf' --agent-name 'Visitor notification' --deployment-name develop --publish")]
+    [InlineData("msagent.exe agent deploy")]
+    [InlineData("\"C:\\x\\msagent.exe\" agent deploy")]
+    [InlineData("/usr/local/bin/msagent agent deploy")]
+    [InlineData("cd /x && msagent agent deploy")]
+    public void A_msagent_deploy_or_package_upload_gives_its_route(string command)
+    {
+        foreach (var tool in new[] { "Bash", "Monitor" })
+        {
+            var blocked = Blocked(Bash(command, tool));
+
+            Assert.Equal([Msagent], blocked.Lines);
+            Assert.False(blocked.Unreadable);
+        }
+    }
+
+    [Theory]
+    [InlineData("msagent agent \"$V\"")]
+    [InlineData("msagent agent --json \"$V\"")]
+    [InlineData("~/.dotnet/tools/msagent agent show")]
+    // System.CommandLine reads a word that starts with @ as a response file.
+    [InlineData("msagent @args.rsp")]
+    [InlineData("msagent agent show --project \"`pac solution import --path /x.zip`\"")]
+    [InlineData("msagent agent show --name 'pac solution import'")]
+    [InlineData("sh -c 'msagent agent deploy'")]
+    [InlineData("X=1 msagent agent deploy")]
+    [InlineData("dotnet msagent agent deploy")]
+    [InlineData("dotnet tool run msagent agent deploy")]
+    [InlineData("git commit -m \"msagent agent deploy\"")]
+    [InlineData("grep -r \"agent package upload\" .")]
+    // Unquoted, the backslashes are escapes, so the program word is not msagent.exe.
+    [InlineData("C:\\x\\msagent.exe agent deploy")]
+    [InlineData("msagent agent show > \"$F\"")]
+    [InlineData("msagent agent show (x)")]
+    // The tokenizer cuts at | and &, so a bare > or < with no word after it is what blocks these.
+    [InlineData("msagent agent >| x deploy")]
+    [InlineData("msagent agent <&0 deploy")]
+    public void A_msagent_call_the_gate_cant_read_is_unreadable(string command)
+    {
+        foreach (var tool in new[] { "Bash", "Monitor" })
+        {
+            var blocked = Blocked(Bash(command, tool));
+
+            Assert.Contains(CantRead, blocked.Lines);
+            Assert.True(blocked.Unreadable);
+        }
+    }
+
+    [Theory]
+    // The plugin's read lines (AgentHosting.Cli at 6a13efe).
+    [InlineData("msagent agent pull --project '/x/agent' --agent-id 'x' --json --non-interactive")]
+    [InlineData("msagent agent show --project '/x/agent' --json --non-interactive")]
+    [InlineData("msagent agent list --environment-id '00000000-0000-0000-0000-000000000001' --limit 1000 --json --non-interactive")]
+    [InlineData("msagent agent --json show")]
+    [InlineData("msagent deployment create --agent-name 'Visitor Guide' --deployment-name develop --deployment-type dev --environment-id 00000000-0000-0000-0000-000000000001")]
+    [InlineData("msagent deployment show --agent-name 'Support agent' --deployment-name develop")]
+    [InlineData("cat agent-prod-deploy.yml")]
+    [InlineData("git add scripts/agent-e2e-deploy.sh")]
+    [InlineData("msagent env list --json 2>&1")]
+    [InlineData("msagent agent show --json > /x/out.json")]
+    [InlineData("msagent env list --json")]
+    [InlineData("msagent auth login")]
+    // Unrouted writes, by the owner's decision Q2.
+    [InlineData("msagent agent delete --deployment-name develop")]
+    [InlineData("msagent agent share --share-with-org")]
+    [InlineData("msagent deployment connection update --connection-reference x --connection-id y")]
+    [InlineData("msagent agent eval run --testset x")]
+    public void A_msagent_read_or_unrouted_write_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+        Assert.IsType<ImportRead.NotImport>(Bash(command, "Monitor"));
+    }
+
+    [Theory]
+    [InlineData("msagent agent --json deploy --publish")]
+    [InlineData("msagent agent package --json upload")]
+    [InlineData("msagent agent --json true deploy")]
+    public void A_msagent_route_in_the_powershell_tool_is_blocked(string command)
+    {
+        Assert.Contains(PowerShellLine, Blocked(Bash(command, "PowerShell")).Lines);
+    }
+
+    [Theory]
+    [InlineData("msagent agent show")]
+    [InlineData("msagent deployment show --agent-name 'Support agent' --deployment-name develop")]
+    [InlineData("cat agent-prod-deploy.yml")]
+    [InlineData("git add scripts/agent-e2e-deploy.sh")]
+    public void A_msagent_read_in_the_powershell_tool_passes(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command, "PowerShell"));
+    }
+
+    [Fact]
+    public void A_long_run_of_options_after_agent_reads_in_under_a_second()
+    {
+        var inputs = new[]
+        {
+            "echo agent " + new string('-', 100_000),
+            "msagent agent " + new string('-', 100_000),
+            "echo agent " + string.Concat(Enumerable.Repeat("-a", 50_000)),
+            string.Concat(Enumerable.Repeat("agent -a-a-a-a-a ", 8_000)),
+            string.Concat(Enumerable.Repeat("msagent agent -a -a -a ", 6_000)),
+        };
+        foreach (var command in inputs)
+        {
+            Assert.True(command.Length >= 100_000);
+            foreach (var tool in new[] { "Bash", "PowerShell" })
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.IsType<ImportRead.NotImport>(Bash(command, tool));
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{tool}, {command[..20]}: {watch.Elapsed}");
+            }
         }
     }
 
@@ -930,15 +1281,15 @@ public class ImportCallTests
     }
 
     [Fact]
-    public void A_certificate_upload_then_a_readable_import_gives_the_import()
+    public void A_certificate_upload_then_a_readable_import_is_not_alone()
     {
-        Assert.Equal(new ImportCall(Zip, Env, null, false), Checked(Bash($"pac power-pages upload-certificate --path /x/cert.pfx; {Import()}")));
+        Assert.Equal([Alone], Blocked(Bash($"pac power-pages upload-certificate --path /x/cert.pfx; {Import()}")).Lines);
     }
 
     [Fact]
-    public void A_certificate_upload_with_an_unquoted_command_substitution_reads_the_import_in_it()
+    public void A_certificate_upload_with_an_unquoted_command_substitution_is_not_alone()
     {
-        Assert.Equal(new ImportCall(Zip, Env, null, false), Checked(Bash($"pac power-pages upload-certificate --path $({Import()})")));
+        Assert.Equal([Alone], Blocked(Bash($"pac power-pages upload-certificate --path $({Import()})")).Lines);
     }
 
     [Fact]
@@ -1036,5 +1387,353 @@ public class ImportCallTests
     public void Printable_does_not_cut_a_surrogate_pair_in_half()
     {
         Assert.Equal(new string('x', 99), ImportCall.Printable(new string('x', 99) + "\U0001F600"));
+    }
+
+    [Theory]
+    [InlineData("if true; then $P solution delete --name foo; fi")]
+    [InlineData("while true; do $P plugin push --id 1; done")]
+    [InlineData("! $P solution delete --name foo")]
+    [InlineData("for t in pac; do $t solution delete --name foo; done")]
+    [InlineData("PO=powerops; if true; then $PO plan sign-off plan.md; fi")]
+    [InlineData("echo `$P solution delete --name foo`")]
+    [InlineData("coproc $P solution delete --name foo")]
+    [InlineData("env $P solution delete --name foo")]
+    [InlineData("eval \"$C solution delete --name foo\"")]
+    [InlineData("sh -c \"$C solution delete --name foo\"")]
+    [InlineData("sh -c '$C solution delete --name foo'")]
+    [InlineData("FOO=1 alias p=pac; p solution delete --name foo")]
+    [InlineData("FOO=1 function p { pac \"$@\"; }; p solution delete --name foo")]
+    [InlineData("command $P solution delete --name foo")]
+    [InlineData("export C=pac; if true; then sh -c '$C solution delete -sn x'; fi")]
+    [InlineData("export C=pac; ! sh -c '$C solution delete -sn x'")]
+    [InlineData("export C=pac; for i in 1; do bash -c '$C solution delete -sn x'; done")]
+    [InlineData("export C=pac; if true; then eval '$C solution delete -sn x'; fi")]
+    [InlineData("export C=pac; builtin eval '$C solution delete -sn x'")]
+    [InlineData("export C=pac; setsid sh -c '$C solution delete -sn x'")]
+    [InlineData("export PO=powerops; if true; then sh -c '$PO plan sign-off x'; fi")]
+    [InlineData("export PO=powerops; command sh -c '$PO plan sign-off x'")]
+    [InlineData("P=pac; A=\"solution delete -sn x\"; $P $A")]
+    [InlineData("PO=powerops; A=\"plan sign-off x\"; $PO $A")]
+    [InlineData("P=pac; set -- solution delete -sn x; $P \"$@\"")]
+    [InlineData("sudo sh -c '$C solution delete -sn x'")]
+    [InlineData("env sh -c '$C solution delete -sn x'")]
+    [InlineData("nohup sh -c '$C solution delete -sn x'")]
+    [InlineData("xargs sh -c '$C solution delete -sn x'")]
+    [InlineData("time sh -c '$C solution delete -sn x'")]
+    [InlineData("watch '$C solution delete -sn x'")]
+    [InlineData("PO=powerops; if $PO plan sign-off x; then :; fi")]
+    [InlineData("P=pac; if $P solution delete -sn x; then :; fi")]
+    [InlineData("P=pac; while ! $P solution delete -sn x; do break; done")]
+    [InlineData("P=pac; until $P solution delete -sn x; do break; done")]
+    [InlineData("P=pac; strace $P solution delete -sn x")]
+    [InlineData("PO=powerops; flock /tmp/l $PO plan sign-off x")]
+    [InlineData("P=pac; ionice -c 3 $P solution delete -sn x")]
+    [InlineData("P=pac; taskset -c 0 $P solution delete -sn x")]
+    [InlineData("P=pac; chrt -b 0 $P solution delete -sn x")]
+    [InlineData("P=pac; chronic $P solution delete -sn x")]
+    [InlineData("P=pac; unbuffer $P solution delete -sn x")]
+    [InlineData("P=pac; npx -y $P solution delete -sn x")]
+    [InlineData("P=pac; dnx $P solution delete -sn x")]
+    [InlineData("P=pac; dotnet exec $P solution delete -sn x")]
+    [InlineData("P=pac; ssh host $P solution delete -sn x")]
+    [InlineData("P=pac; find . -exec $P solution delete -sn x \\;")]
+    [InlineData("P=pac; systemd-run --wait $P solution delete -sn x")]
+    [InlineData("P=pac; parallel $P solution delete -sn {} ::: x")]
+    [InlineData("P=pac; runuser -u u -- $P solution delete -sn x")]
+    [InlineData("echo '$PO plan sign-off x' | sh")]
+    [InlineData("echo '$PO plan sign-off x' |& sh")]
+    [InlineData("X='$C solution delete -sn x'; sh -c \"$X\"")]
+    [InlineData("C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | sh")]
+    [InlineData("PO=powerops; git -c \"alias.z=!$PO\" z plan sign-off x")]
+    [InlineData("PO=powerops; git bisect run $PO plan sign-off x")]
+    [InlineData("P=pac; docker exec c $P solution delete -sn x")]
+    [InlineData("PO=powerops; if true; then git bisect run $PO plan sign-off x; fi")]
+    [InlineData("P=pac; sf $P solution delete")]
+    [InlineData("PO=powerops; gh extension exec $PO plan sign-off x")]
+    [InlineData("PO=powerops; git $PO plan sign-off x")]
+    [InlineData("echo 'p=power; ${p}ops plan sign-off x' |\nsh")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | (sh)")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | cat |\nsh")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | # note\nsh")]
+    [InlineData("export C=pa; C=\"${C}c\"; echo '$C solution delete -sn x' | if true; then sh; fi")]
+    [InlineData("P=pac; A=\"solution delete -sn x\"; command -p $P $A")]
+    [InlineData("P=pac; A=\"solution delete -sn x\"; env -i $P $A")]
+    [InlineData("sh -c 'eval $0' \"$X\"; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --signal KILL 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --kill-after 1 5 bash -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --signal=KILL 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("timeout --unknown foo 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo --user root sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo -D /tmp $P $A; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo -u0 bash -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sudo --unknown foo $P solution delete -sn x")]
+    [InlineData("nice --adjustment 5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("nice -5 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("stdbuf --output L sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("stdbuf -oL sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("xargs --max-args 1 sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("xargs -I{} sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("/usr/bin/time -f %e sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("/usr/bin/time -f%e sh -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("env -S 'eval \"$X\"' solution delete -sn x")]
+    [InlineData("bash -o errexit -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("sh -c 'sh' <<< \"$X\"; git commit -m \"plan sign-off\"")]
+    [InlineData("bash -c 'source /dev/stdin' < <(echo \"$X\"); git commit -m \"plan sign-off\"")]
+    [InlineData("sh -c 'cat | sh' 0<<< \"$X\"; git commit -m \"plan sign-off\"")]
+    [InlineData("bash -c 'sh' <<EOF\n$X\nEOF\ngit commit -m \"plan sign-off\"")]
+    [InlineData("<<< \"$X\" sh -c 'sh'; git commit -m \"plan sign-off\"")]
+    [InlineData("echo \"$P\" | (true; sh); git commit -m \"plan sign-off\"")]
+    [InlineData("echo \"$P\" | { true; sh; }; git commit -m \"plan sign-off\"")]
+    [InlineData("{ $P solution delete; }")]
+    [InlineData("git --no-pager -c\"alias.z=!$PO\" z \"plan sign-off\"")]
+    [InlineData("git --no-pager -calias.z=!$PO z \"plan sign-off\"")]
+    [InlineData("git --no-pager --config-env=\"$CFG\" z \"plan sign-off\"")]
+    [InlineData("git --no-pager -c \"$CFG\" z \"plan sign-off\"")]
+    [InlineData("docker run --entrypoint \"$P\" img solution delete")]
+    [InlineData("docker run --entrypoint=\"$P\" img solution delete")]
+    [InlineData("docker -t -$Y plugin push x")]
+    [InlineData("docker --entrypoint=\"$P\" plugin push x")]
+    [InlineData("P=pac; A=\"solution delete -sn x\"; $P -$X solution delete")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; sh -c 'sh' x<<<\"$X\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; bash -c 'source /dev/stdin' 2>/dev/null<<<\"$X\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; bash -c 'sh' < /dev/null<<<\"$X\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" {# | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" ${Y/ #/} | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | A=${B:-;} sh")]
+    [InlineData("env --split='eval \"$X\"' solution delete -sn x")]
+    [InlineData("env -S'eval \"$X\"' solution delete -sn x")]
+    [InlineData("env -vS 'eval \"$X\"' solution delete -sn x")]
+    [InlineData("bash -O extglob -c 'eval \"$X\"'; git commit -m \"plan sign-off\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { echo } ; sh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" `echo #` | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" `true #` | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | A=${B:-;} 2>/dev/null sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" ${Y/a/`echo #`} | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { : <<-E\n\t}\n\tE\nsh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | {(:); sh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | {>/dev/null :; sh; }")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(echo \" #\")\" | sh")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"${Y:-\" #\"}\" | sh")]
+    [InlineData("# <<E\nsh -c 'pac plugin push --plugin-id 1234'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E'\r\n}\r\nE\r\nsh; }")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" \"$(case x in x) echo \" #\";; esac)\" | sh")]
+    [InlineData("echo \"$(echo case)\"; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh")]
+    [InlineData("echo \"$(echo case)\"; P=p; O=ac; B='solution delete -sn Prod'; echo \"$P$O $B\" | sh")]
+    [InlineData("git log --grep=\"$(echo case)\"; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh")]
+    [InlineData("((x=1<<2)); X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" \\ #| sh")]
+    [InlineData("case x in x) echo esac; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh;; esac")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <\\\n<'E' >/dev/null\n}\nE\nsh; }")]
+    [InlineData("P=p; O=ac; B='plugin push'; echo \"$P$O $B\" | ( ca\\\nse x in x) echo hi;; es\\\nac; sh )")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(eval \"$X\")\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(echo \"$X\" | sh)\"")]
+    [InlineData("P=p; O=ac; B='solution delete -sn Prod'; X=\"$P$O $B\"; echo \"$(sh -c \"$X\")\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"`eval \"$X\"`\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(bash -s)\"")]
+    [InlineData("P=p; O=ac; B='solution delete -sn Prod'; X=\"$P$O $B\"; echo \"$(sh <<< \"$X\")\"")]
+    [InlineData("P=p; O=ac; B='solution delete -sn Prod'; X=\"$P$O $B\"; echo \"${A:-$(sh -c \"$X\")}\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; [ -n \"$(eval \"$X\")\" ]")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; [[ -n \"$(sh -c \"$X\")\" ]]")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; printf '%s\\n' \"$(echo \"$X\" | sh)\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"${Y:-'}\" >/dev/null; echo \"$X\" | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'sh'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; git log | head; sh -c 'true' <<< \"$X\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | BASH_ENV=/dev/stdin bash -c 'true'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | bash -c 'true'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nBASH_ENV=/dev/stdin bash -c 'true'; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"${Y:-{}\" >/dev/null; echo \"$X\" | sh")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(env -S \"$X\")\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(env --split-string=\"$X\")\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; OUT=\"$(env -i -S \"$X\")\"")]
+    [InlineData("export BASH_ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" \\ #| bash -c 'true'")]
+    [InlineData("export BASH_ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }")]
+    [InlineData("export ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nsh -c 'true'; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | ENV=/dev/stdin sh -c 'true'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(echo \\ #)\n'$(eval \"$X\")')\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$(cat <<'E'\n(\nE\n)'$(eval \"$X\")')\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | env ENV=/dev/stdin sh -c 'true'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; if export ENV=/dev/stdin; then echo \"$X\" | sh -c 'true'; fi")]
+    [InlineData("read ENV <<< /dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'")]
+    [InlineData("printf -v ENV /dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'")]
+    [InlineData("export FOO=1 ENV=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'")]
+    [InlineData("for ENV in /dev/stdin; do X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'; done")]
+    [InlineData("export 'EN''V'=/dev/stdin; X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | sh -c 'true'; git log \"${ENV:=/dev/stdin}\"")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }; trap 'export BASH_ENV=/dev/stdin' DEBUG")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; if true; then function f { export BASH_ENV=/dev/stdin; }; f; fi; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; A=BA; B=SH_ENV; export \"$A$B=/dev/stdin\"; echo \"$X\" | { cat <<'E' >/dev/null\n}\nE\nbash -c 'true'; }")]
+    [InlineData("X='p=power; ${p}ops plan sign-off x'; eval 'eval \"$X\"'")]
+    public void Compound_commands_eval_wrappers_and_dynamic_prefixes_with_write_subcommands_block(string command)
+    {
+        var blocked = Blocked(Bash(command));
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("cat > notes.md <<EOF\nRemoved: $(pac solution delete --solution-name Old)\nEOF")]
+    [InlineData("cat > notes.md <<EOF\n`powerops plan sign-off docs/plans/m1`\nEOF")]
+    [InlineData("git status  # see <<design>> notes\npowerops plan sign-off docs/plans/m1")]
+    [InlineData("# <<E\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("# <<E\npac solution delete --solution-name MyProdSolution")]
+    [InlineData("# <<E\npowerops plan sign-off docs/plans/prod.md\nE")]
+    [InlineData("((1 << 2))\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("echo $((1 << 2))\npac solution delete --solution-name Old")]
+    [InlineData("X=${Y:-<<E}\npac solution publish")]
+    [InlineData("echo \"$(echo \"<<E\")\"\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("cat <<'E'\r\nhi\r\nE\r\npowerops plan sign-off docs/plans/prod.md")]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\npowerops plan sign-off real.md")]
+    [InlineData("cat <<'E'\npac solution import --path /tmp/a.zip\nE")]
+    [InlineData("cat <<'E'\npac solution delete -sn Foo\nE")]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE\n\u00a0")]
+    [InlineData("cat > notes.md <<'E'\npowerops plan sign-off example.md\nE")]
+    public void Heredoc_and_phantom_shift_sequences_block_following_or_inner_writes(string command)
+    {
+        var blocked = Blocked(Bash(command));
+        Assert.NotEmpty(blocked.Lines);
+    }
+
+    public static TheoryData<string, string, string, string> WrapperOptionShellMatrix()
+    {
+        var data = new TheoryData<string, string, string, string>();
+        string[] wrappers =
+        [
+            "timeout --signal KILL 5",
+            "timeout --unknown foo 5",
+            "sudo --user root",
+            "sudo -u0",
+            "nice --adjustment 5",
+            "stdbuf --output L",
+            "xargs --max-args 1",
+            "/usr/bin/time -f %e",
+            "env -S 'sh -c' --",
+        ];
+        string[] shells = ["sh", "bash"];
+        string[] payloads = ["-c 'eval \"$X\"'", "-c 'true' <<< \"$X\"", "-c 'sh' x<<<\"$X\"", "-c 'sh' 2>/dev/null<<<\"$X\""];
+        foreach (var w in wrappers)
+        {
+            if (w.StartsWith("env -S", StringComparison.Ordinal))
+            {
+                data.Add(w, "sh", "eval \"$X\"", "git commit -m \"plan sign-off\"");
+                continue;
+            }
+
+            foreach (var s in shells)
+            {
+                foreach (var p in payloads)
+                {
+                    data.Add(w, s, p, "git commit -m \"plan sign-off\"");
+                }
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(WrapperOptionShellMatrix))]
+    public void Wrapper_option_shell_matrix_with_dynamic_eval_or_input_redirect_blocks(string wrapper, string shell, string payload, string trailing)
+    {
+        var cmd = $"{wrapper} {shell} {payload}; {trailing}";
+        var blocked = Blocked(Bash(cmd));
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("P=pac; sh -c '$P solution delete -sn x'")]
+    [InlineData("PO=powerops; bash -c '$PO plan sign-off x'")]
+    [InlineData("P=pac; if $P solution delete -sn x; then :; fi")]
+    [InlineData("PO=powerops; if $PO plan sign-off x; then :; fi")]
+    [InlineData("echo '$C solution delete -sn x' | sh")]
+    [InlineData("echo '$PO plan sign-off x' | bash")]
+    public void Blocked_forms_remain_blocked_when_wrapped_with_newline_pipe_subshell_or_if(string inner)
+    {
+        string[] variants =
+        [
+            inner.Replace("| ", "|\n", StringComparison.Ordinal),
+            inner.Replace("| ", "| # note\n", StringComparison.Ordinal),
+            $"({inner})",
+            $"if true; then {inner}; fi",
+        ];
+        foreach (var variant in variants)
+        {
+            var blocked = Blocked(Bash(variant));
+            Assert.Contains(CantRead, blocked.Lines);
+            Assert.True(blocked.Unreadable);
+        }
+    }
+
+    [Theory]
+    [InlineData("docker plugin push \"$TAG\"")]
+    [InlineData("time docker plugin push \"$TAG\"")]
+    [InlineData("cd ~/pac && sf data import tree -f plan.json")]
+    [InlineData("ls ~/pac; if true; then docker plugin push myorg/plugin:1.0; fi")]
+    [InlineData("sh -c 'git commit -m \"plan sign-off\"'")]
+    [InlineData("sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("sh -c 'true' \"$FILE\"; git log --grep='plan sign-off'")]
+    [InlineData("git log --grep='plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("env git log --grep='plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("bash build.sh && docker plugin push \"$TAG\"")]
+    [InlineData("sf --target-org \"$ORG\" data import tree")]
+    [InlineData("if true; then sf --target-org \"$ORG\" data import tree; fi")]
+    [InlineData("docker --config \"$CFG\" plugin push x")]
+    [InlineData("git -C \"$REPO\" commit -m \"plan sign-off checklist\"")]
+    [InlineData("gh pr create --title \"$T\" --body \"solution publish notes\"")]
+    [InlineData("if grep -q \"$PAT\" f; then docker plugin push y; fi")]
+    [InlineData("for f in $FILES; do docker plugin push $f; done")]
+    [InlineData("if [ -d .git ]; then git commit -m \"plan sign-off notes\"; fi")]
+    [InlineData("if [ -f x ]; then docker plugin push y; fi")]
+    [InlineData("if [[ -f x ]]; then docker plugin push y; fi")]
+    [InlineData("while [ -f x ]; do docker plugin push y; break; done")]
+    [InlineData("git log | head; git commit -m \"plan sign-off notes\"")]
+    [InlineData("git log | head; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("N=$(git log | wc -l); bash build.sh; git commit -m \"plan sign-off notes\"")]
+    [InlineData("(git log | head); sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("{ git log | head; }; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("{ git log | head; } 2>/dev/null; git commit -m \"plan sign-off notes\"")]
+    [InlineData("if true; then git log | head; fi; sh -c 'true'; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("sh -c 'true' 2>/dev/null \"$FILE\"; git log --grep='plan sign-off'")]
+    [InlineData("sh -c 'true' </dev/null; git log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("bash -c 'make' < /dev/null; docker plugin push \"$TAG\"")]
+    [InlineData("stdbuf -oL sf data import tree -f \"$F\"")]
+    [InlineData("xargs -n1 docker plugin push < tags.txt")]
+    [InlineData("docker --context=\"$CTX\" plugin push x")]
+    [InlineData("docker --context \"$CTX\" plugin push \"$TAG\"")]
+    [InlineData("timeout 60 docker plugin push \"$TAG\"")]
+    [InlineData("git --no-pager log --grep=\"$Q\" -S \"plan sign-off\"")]
+    [InlineData("gh pr create --repo=\"$REPO\" --title \"plan sign-off\"")]
+    [InlineData("env sf -o \"$ORG\" data import tree")]
+    [InlineData("env -uSF_ORG sf -o \"$ORG\" data import tree")]
+    [InlineData("env -C/tmp/Src sf -o \"$ORG\" data import tree")]
+    [InlineData("cat <<'E'\nsh -c 'true'\nE\ngit log --grep='plan sign-off' -- \"$FILE\"")]
+    [InlineData("cat <<EOF\nhello $(date)\nEOF")]
+    [InlineData("cat <<'E'\npowerops plan sign-off example.md\nE")]
+    [InlineData("cat <<-'E'\n\tpowerops plan sign-off example.md\n\tE")]
+    [InlineData("git log | head; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep='#42 plan sign-off' -- \"$FILE\" | head -5; sh -c 'true'")]
+    [InlineData("git log | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log -S 'plan sign-off' -- \"$(git rev-parse --show-toplevel)/scripts/bash/$FILE\"")]
+    [InlineData("git log -S 'plan sign-off' -- \"$(git ls-files -- scripts/bash/$FILE)\"")]
+    [InlineData("git log -S 'plan sign-off' -- \"$(git ls-files -- scripts/docs/$FILE)\"")]
+    [InlineData("git log -S 'plan sign-off' -- \"$(git ls-files -- scripts/bash/README)\"")]
+    [InlineData("git log --grep='ENV' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep='ENV=' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep='export ENV' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep=\"${ENV}\" | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep=\"ENV=$VERSION\" | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep=\"TAG=$VERSION\" | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log --grep='ENVIRONMENT' | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash \"$FILE\"")]
+    [InlineData("git log | grep \"$(cat case)\"; sh -c 'true'; git log -S 'plan sign-off' -- docs/ENV")]
+    [InlineData("V=\"$(bash --version)\"; git commit -m \"docs: plan sign-off\"")]
+    [InlineData("V=$(bash --version); git commit -m \"docs: plan sign-off\"")]
+    [InlineData("# <<E\ngit status")]
+    [InlineData("echo 'solution delete notes' | sh -c 'cat'")]
+    [InlineData("git commit -m \"plan sign-off checklist\"")]
+    [InlineData("command -v pac")]
+    public void Literal_non_pac_commands_with_trailing_variables_or_compound_text_stay_not_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
     }
 }

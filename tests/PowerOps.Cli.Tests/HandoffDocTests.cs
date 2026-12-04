@@ -193,9 +193,22 @@ public partial class HandoffDocTests
         var section = page[page.IndexOf("What it doesn't do:", StringComparison.Ordinal)..page.IndexOf("\nSources: ", page.IndexOf("What it doesn't do:", StringComparison.Ordinal), StringComparison.Ordinal)];
 
         Assert.All(
-            new[] { "`copy_flow`", "`publish_flow`", "`update_flow`", "`pa app share`", "`pa connection create`", "`pa app add data-source`", "`manage_agents`", "`manage_workflows`", "`pac copilot quarantine`", "`merge-translation`", "Power BI Authoring MCP" },
+            new[] { "`copy_flow`", "`publish_flow`", "`update_flow`", "`pa app share`", "`pa connection create`", "`pa app add data-source`", "`manage_agents`", "`manage_workflows`", "`pac copilot quarantine`", "`merge-translation`", "Power BI Authoring MCP", "`agent delete`", "`agent share`", "`deployment connection`", "`agent eval run`" },
             item => Assert.Contains(item, section));
         Assert.All(PreviewGroups, group => Assert.Contains($"`{group}`", section));
+    }
+
+    // ECO-0023: the gate's msagent route, and the deny rules for msagent's other writes.
+    [Fact]
+    public void The_page_names_the_msagent_route_and_its_deny_rules()
+    {
+        var page = Page();
+        var always = page.Split('\n').Single(l => l.StartsWith("What the gate blocks always:", StringComparison.Ordinal));
+
+        Assert.Contains("`msagent agent deploy`", always);
+        Assert.Contains("`agent package upload`", always);
+        Assert.Contains("`\"Bash(msagent *)\"`", page);
+        Assert.Contains("`\"PowerShell(msagent *)\"`", page);
     }
 
     // M85: the deny rules to copy, the six gated tools and a glob for each preview group with writes, and Codex's allow-list.
@@ -306,6 +319,34 @@ public partial class HandoffDocTests
             },
             s => Assert.Contains(s, always));
         Assert.StartsWith("What it doesn't do:\n\n- It sees only the agent's own tool calls that the hooks match, and only while the hooks are installed: not the person's terminal, the MCP tool `deploy_apply` (which always checks the reviews itself) or the Action.\n", doesnt);
-        Assert.All(new[] { "runs `pac` or `powerops` itself", "a shell function", "words after a `#` comment that holds a quote", "`bash -c '... settings ap\"\"ply ...'`" }, s => Assert.Contains(s, unseen));
+        Assert.All(new[] { "runs `pac` or `powerops` itself", "a shell function", "`xargs -0` fed escaped words", "PowerShell's `-join`" }, s => Assert.Contains(s, unseen));
+
+        // Wave C: what the gate now reads is no longer listed as unseen.
+        Assert.DoesNotContain("settings ap\"\"ply", unseen);
+        Assert.DoesNotContain("comment that holds a quote", unseen);
+    }
+
+    // Wave C: the new routes, the whole-command rule and the joined reading are on the page as the gate applies them.
+    [Fact]
+    public void The_gate_section_names_the_new_routes_the_whole_command_rule_and_the_joined_reading()
+    {
+        var always = Page().Split('\n').Single(l => l.StartsWith("What the gate blocks always:", StringComparison.Ordinal));
+
+        Assert.All(
+            new[]
+            {
+                "`pac plugin push`", "`pac data import`", "`pac solution delete`", "`pac solution publish`", "`pac connector create`", "`DeleteAndPromote`", "`powerops plan sign-off`",
+                "must each be the whole command", "`cp evil.zip a.zip; pac solution import ...`",
+                "joins quotes, backslashes and brace groups", "`sh -c 'pac org who'`", "`echo solution list | xargs pac`", "`& ('p'+'ac') solution list`",
+            },
+            s => Assert.Contains(s, always));
+        foreach (var command in new[] { "pac plugin push", "pac data import", "pac solution delete", "pac solution publish", "pac connector create", "powerops plan sign-off docs/plans/x", "sh -c 'pac org who'", "echo solution list | xargs pac", "cp evil.zip a.zip; pac solution import" })
+        {
+            var hook = new JsonObject { ["tool_name"] = "Bash", ["tool_input"] = new JsonObject { ["command"] = command } };
+            Assert.IsType<ImportRead.Blocked>(ImportCall.Read(System.Text.Encoding.UTF8.GetBytes(hook.ToJsonString())));
+        }
+
+        var powershell = new JsonObject { ["tool_name"] = "PowerShell", ["tool_input"] = new JsonObject { ["command"] = "& ('p'+'ac') solution list" } };
+        Assert.IsType<ImportRead.Blocked>(ImportCall.Read(System.Text.Encoding.UTF8.GetBytes(powershell.ToJsonString())));
     }
 }

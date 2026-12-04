@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppModule>
+  <UniqueName>stx_PortalApp</UniqueName>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <Descriptions>
+    <Description description="Portal app" languagecode="1033" />
+  </Descriptions>
+  <AppModuleRoleMaps>
+    <Role id="{00000000-0000-0000-0000-000000000011}" />
+  </AppModuleRoleMaps>
+</AppModule>

@@ -111,6 +111,17 @@ public class SettingsApplyCommandTests : IDisposable
     }
 
     [Fact]
+    public void An_environment_id_that_is_not_a_guid_stops_before_any_flow_read_or_import()
+    {
+        var r = Run(call => call == "org who" ? Ok(Sample("org-who.txt").Replace(EnvironmentId, "--evil;rm")) : Ok(), "settings", "apply", SeedZip(), "--settings", Valid, "--apply", "--target", "Contoso Dev");
+
+        Assert.Equal(3, r.Code);
+        Assert.Equal(["org who"], r.Calls);
+        Assert.Contains("not a GUID", r.Out);
+        Assert.DoesNotContain("--evil", r.Out + r.Err);
+    }
+
+    [Fact]
     public void Validate_problems_stop_before_any_pac_call()
     {
         var r = Run(Pac(), "settings", "apply", SeedZip(), "--settings", Problems);

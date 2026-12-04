@@ -67,6 +67,16 @@ public class RoleReaderTests
     }
 
     [Fact]
+    public void Entity_set_names_are_read_only_for_a_solution_that_holds_a_role()
+    {
+        using var t = Folder().Write("Entities/pops_Person/Entity.xml", SolutionXml.Entity("pops_Person", "pops_people"));
+        Assert.Empty(SolutionLoader.Load(t.Path).EntitySets);
+
+        t.Write("Roles/Front desk.xml", RoleXml);
+        Assert.Equal("pops_Person", SolutionLoader.Load(t.Path).EntitySets["POPS_PEOPLE"]);
+    }
+
+    [Fact]
     public void Roles_are_read_in_path_order_from_one_level_and_the_folder_name_is_matched_ignoring_case()
     {
         using var t = Folder()

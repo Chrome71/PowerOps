@@ -15,7 +15,12 @@ $ powerops diff solution/previous solution/current
 PowerOpsSeed 1.0.0.0 → PowerOpsSeed 1.2.0.0
   changed solution version: 1.0.0.0 → 1.2.0.0
   added rootComponent 70:00000000-0000-0000-0000-000000000b21
-2 changes (1 added, 0 removed, 1 changed)
+  changed table pops_WorkItem: definition changed
+  added column pops_WorkItem.pops_notes
+4 changes (2 added, 0 removed, 2 changed)
+stderr:
+note: canvas app 'pops_workitems_2af60' source: neither version holds readable .msapp source, so its formulas are not compared
+note: FieldSecurityProfiles/: 1 file not compared by diff
 exit code: 1
 
 $ powerops settings validate solution/current --settings settings.json

@@ -1,0 +1,21 @@
+savedquery:
+  IsCustomizable: 1
+  isdefault: 1
+  savedqueryid: '{00000000-0000-0000-0000-000000000034}'
+  querytype: 0
+  fetchxml:
+    fetch:
+      '@mapping': logical
+      '@version': 1.0
+      entity:
+        '@name': stx_item
+        filter:
+          '@type': and
+          condition:
+            '@value': 0
+            '@operator': eq
+            '@attribute': statecode
+  LocalizedNames:
+    LocalizedName:
+      '@languagecode': 1033
+      '@description': Reorder View

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Entity xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name LocalizedName="Legacy" OriginalName="Legacy">stx_Legacy</Name>
+  <EntityInfo>
+    <entity Name="stx_Legacy">
+      <LocalizedNames>
+        <LocalizedName description="Legacy" languagecode="1033" />
+      </LocalizedNames>
+      <LocalizedCollectionNames>
+        <LocalizedCollectionName description="Legacies" languagecode="1033" />
+      </LocalizedCollectionNames>
+      <EntitySetName>stx_legacys</EntitySetName>
+      <attributes>
+        <attribute PhysicalName="stx_LegacyId">
+          <Type>primarykey</Type>
+          <Name>stx_legacyid</Name>
+          <LogicalName>stx_legacyid</LogicalName>
+          <RequiredLevel>systemrequired</RequiredLevel>
+          <displaynames>
+            <displayname description="Legacy" languagecode="1033" />
+          </displaynames>
+        </attribute>
+      </attributes>
+    </entity>
+  </EntityInfo>
+</Entity>

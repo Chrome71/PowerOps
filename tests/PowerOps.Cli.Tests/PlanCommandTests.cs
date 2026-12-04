@@ -432,4 +432,25 @@ public class PlanCommandTests : IDisposable
         Assert.Equal(2, writes.GetProperty("entries").GetInt32());
         Assert.Equal(1, writes.GetProperty("openCleanup").GetInt32());
     }
+
+    [Fact]
+    public void Edited_signed_off_plan_marks_text_line_and_emits_changed_signOff_while_keeping_status_and_date()
+    {
+        Plan("status: approved\nreview: skipped");
+        var plan = Path.Combine(PlanDir(), "plan.md");
+        Assert.Equal(0, Run("plan", "sign-off", PlanDir()).Code);
+        File.AppendAllText(plan, "post-sign-off body edit\n");
+
+        var (textCode, textOut, _) = Run("plan", "status", _temp);
+        var (jsonCode, jsonOut, _) = Run("plan", "status", _temp, "--json");
+
+        Assert.Equal(1, textCode);
+        Assert.Equal(1, jsonCode);
+        Assert.Contains(": signed-off (not valid: changed since sign-off), review skipped,", textOut);
+        using var doc = JsonDocument.Parse(jsonOut);
+        var entry = doc.RootElement.GetProperty("plans")[0];
+        Assert.Equal("signed-off", entry.GetProperty("status").GetString());
+        Assert.Equal(DateTime.Now.ToString("yyyy-MM-dd"), entry.GetProperty("signedOff").GetString());
+        Assert.Equal("changed", entry.GetProperty("signOff").GetString());
+    }
 }

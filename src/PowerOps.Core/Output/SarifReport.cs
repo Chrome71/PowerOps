@@ -37,12 +37,13 @@ public static class SarifReport
             {
                 var uri = ArtifactUri(zip ? s.Path : s.Path == "." ? f.File : s.Path + "/" + f.File);
                 var key = string.Join("|", s.Solution.UniqueName, f.RuleId, f.Component, f.Message);
+                // GitHub Code Scanning requires region.startLine >= 1; zip archives point at the .zip file so line 1 is emitted while logicalLocations names the workflow member inside.
                 results.Add(new Res(
                     f.RuleId,
                     ids.IndexOf(f.RuleId),
                     Level(f.Severity),
                     new Msg(f.Message),
-                    [new Loc(new Phys(new Art(uri), new Region(1)), zip ? [new Logical(f.File)] : null)],
+                    [new Loc(new Phys(new Art(uri), new Region(zip ? 1 : f.Line ?? 1)), zip ? [new Logical(f.File)] : null)],
                     new Dictionary<string, string> { ["poFinding/v1"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key))) }));
             }
         }

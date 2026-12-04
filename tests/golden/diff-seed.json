@@ -1,5 +1,6 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 9,
+  "canonicalizerVersion": 6,
   "old": {
     "uniqueName": "PowerOpsSeed",
     "version": "1.0.0.0"
@@ -16,7 +17,8 @@
       "risks": [
         "connection-reference",
         "same-version"
-      ]
+      ],
+      "mode": "semantic"
     },
     {
       "kind": "changed",
@@ -26,13 +28,28 @@
       "detail": "definition changed",
       "risks": [
         "same-version"
-      ]
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "8c2bac48cd4d5d0cd8c1c20c9da78e4ea0d93cb7fc0ca1912fc3830e0ec0799e",
+      "afterDigest": "df566f8ed3e7451ea33dfa1a76753aeb8639dc6bbf50ee77f94ffd3f91dfc6ad"
     }
   ],
-  "notCompared": [],
+  "notCompared": [
+    "canvas app 'pops_workitems_2af60' source: neither version holds readable .msapp source, so its formulas are not compared"
+  ],
   "summary": {
     "added": 1,
     "removed": 0,
     "changed": 1
-  }
+  },
+  "complete": false,
+  "unread": [],
+  "uncompared": [
+    {
+      "kind": "file",
+      "source": "CanvasApps/pops_workitems_2af60 (source)",
+      "side": "both",
+      "count": 1
+    }
+  ]
 }

@@ -79,7 +79,7 @@ public static class Expression
         {
             case JsonObject obj:
                 var copy = new JsonObject();
-                foreach (var (key, item) in obj)
+                foreach (var (key, item) in CanonicalProperties(obj))
                 {
                     copy[key] = EvaluateValue(item, context);
                 }
@@ -103,20 +103,41 @@ public static class Expression
             }
 
             var (name, value) = obj.Single();
-            var args = (value is JsonArray arr ? arr.ToArray() : [value]).Select(arg => EvaluateArgument(arg, context)).ToArray();
+            // The arguments of and, or and not are conditions themselves, so an unknown operator there stays unsupported.
+            var logical = name.Equals("and", StringComparison.OrdinalIgnoreCase) || name.Equals("or", StringComparison.OrdinalIgnoreCase) || name.Equals("not", StringComparison.OrdinalIgnoreCase);
+            var args = (value is JsonArray arr ? arr.ToArray() : [value]).Select(arg => logical ? EvaluateCondition(arg, context) : EvaluateArgument(arg, context)).ToArray();
             return ExpressionFunctions.Invoke(name, args, context)?.DeepClone();
         }
 
         return IsString(condition) ? Evaluate(condition!.GetValue<string>(), context) : condition?.DeepClone();
     }
 
-    // An argument may also be an array or an object of several properties: both are literals whose strings and function objects are evaluated.
+    private static readonly HashSet<string> ConditionOperators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "and", "or", "not", "equals", "greater", "greaterOrEquals", "less", "lessOrEquals", "contains", "startsWith", "endsWith", "empty",
+    };
+
+    // An argument may also be an array or an object: both are literals whose strings and condition objects are evaluated.
+    // A one-property object is a nested condition only when its key is a condition operator and its value has an operator's shape: an array of arguments,
+    // or for not a condition object or an expression. So {"status":"ok"}, {"empty":false} and {"contains":"text"} stay literals.
     private static JsonNode? EvaluateArgument(JsonNode? argument, IExpressionContext context) => argument switch
     {
         JsonArray arr => new JsonArray(arr.Select(item => EvaluateArgument(item, context)).ToArray()),
-        JsonObject { Count: not 1 } obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, EvaluateArgument(p.Value, context)))),
+        JsonObject { Count: 1 } call when IsOperatorCall(call.Single().Key, call.Single().Value) => EvaluateCondition(call, context),
+        JsonObject obj => new JsonObject(CanonicalProperties(obj).Select(p => KeyValuePair.Create(p.Key, EvaluateArgument(p.Value, context)))),
         _ => EvaluateCondition(argument, context),
     };
+
+    private static bool IsOperatorCall(string name, JsonNode? value) =>
+        ConditionOperators.Contains(name)
+        && (value is JsonArray
+            || (name.Equals("not", StringComparison.OrdinalIgnoreCase) && (value is JsonObject || (IsString(value) && value!.GetValue<string>().StartsWith('@')))));
+
+    /// <summary>Orders properties by case-insensitive key group while preserving relative document order within each collision group.</summary>
+    internal static IEnumerable<KeyValuePair<string, JsonNode?>> CanonicalProperties(JsonObject obj) =>
+        obj.GroupBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Select(p => p.Key).Min(StringComparer.Ordinal)!, StringComparer.Ordinal)
+            .SelectMany(g => g);
 
     /// <summary>The text form used by <c>@{...}</c>, <c>string()</c> and <c>concat()</c>, always in the invariant culture.</summary>
     internal static string ToText(JsonNode? value) => value switch
@@ -127,10 +148,146 @@ public static class Expression
             JsonValueKind.String => v.GetValue<string>(),
             JsonValueKind.True => "True",
             JsonValueKind.False => "False",
-            _ => v.ToJsonString(),
+            JsonValueKind.Number => ExpressionFunctions.CanonicalNumber(v),
+            _ => SerializeNode(v),
         },
-        _ => value.ToJsonString(),
+        _ => SerializeNode(value),
     };
+
+    private static string SerializeNode(JsonNode node)
+    {
+        var sb = new StringBuilder();
+        AppendCanonicalTextJson(sb, node);
+        return sb.ToString();
+    }
+
+    private static void AppendCanonicalTextJson(StringBuilder sb, JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                sb.Append("null");
+                break;
+            case JsonObject obj:
+                sb.Append('{');
+                var firstProp = true;
+                foreach (var prop in CanonicalProperties(obj))
+                {
+                    if (!firstProp)
+                    {
+                        sb.Append(',');
+                    }
+
+                    firstProp = false;
+                    AppendJsonString(sb, prop.Key);
+                    sb.Append(':');
+                    AppendCanonicalTextJson(sb, prop.Value);
+                }
+
+                sb.Append('}');
+                break;
+            case JsonArray arr:
+                sb.Append('[');
+                for (var i = 0; i < arr.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        sb.Append(',');
+                    }
+
+                    AppendCanonicalTextJson(sb, arr[i]);
+                }
+
+                sb.Append(']');
+                break;
+            case JsonValue v:
+                switch (v.GetValueKind())
+                {
+                    case JsonValueKind.Number:
+                        sb.Append(ExpressionFunctions.CanonicalNumber(v));
+                        break;
+                    case JsonValueKind.String:
+                        AppendJsonString(sb, v.GetValue<string>());
+                        break;
+                    case JsonValueKind.True:
+                        sb.Append("true");
+                        break;
+                    case JsonValueKind.False:
+                        sb.Append("false");
+                        break;
+                    default:
+                        sb.Append(v.ToJsonString());
+                        break;
+                }
+
+                break;
+            default:
+                sb.Append(node.ToJsonString());
+                break;
+        }
+    }
+
+    private static void AppendJsonString(StringBuilder sb, string s)
+    {
+        sb.Append('"');
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            switch (c)
+            {
+                case '"':
+                    sb.Append("\\\"");
+                    break;
+                case '\\':
+                    sb.Append("\\\\");
+                    break;
+                case '\b':
+                    sb.Append("\\b");
+                    break;
+                case '\f':
+                    sb.Append("\\f");
+                    break;
+                case '\n':
+                    sb.Append("\\n");
+                    break;
+                case '\r':
+                    sb.Append("\\r");
+                    break;
+                case '\t':
+                    sb.Append("\\t");
+                    break;
+                default:
+                    if (c < 0x20)
+                    {
+                        sb.Append($"\\u{(int)c:x4}");
+                    }
+                    else if (char.IsHighSurrogate(c))
+                    {
+                        if (i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                        {
+                            sb.Append(c);
+                            sb.Append(s[++i]);
+                        }
+                        else
+                        {
+                            sb.Append($"\\u{(int)c:x4}");
+                        }
+                    }
+                    else if (char.IsLowSurrogate(c))
+                    {
+                        sb.Append($"\\u{(int)c:x4}");
+                    }
+                    else
+                    {
+                        sb.Append(c);
+                    }
+
+                    break;
+            }
+        }
+
+        sb.Append('"');
+    }
 
     /// <summary>Reads a property (string key) or an item (integer key); <paramref name="optional"/> is the <c>?</c> operator.</summary>
     internal static JsonNode? Read(JsonNode? target, JsonNode? key, bool optional)
@@ -204,7 +361,7 @@ public static class Expression
     private static JsonNode? Eval(Node node, IExpressionContext context) => node switch
     {
         Literal l => l.Value,
-        Call { Name: "if", Args: [var test, var yes, var no] } => EvalIf(test, yes, no, context),
+        Call { Args: [var test, var yes, var no] } c when string.Equals(c.Name, "if", StringComparison.OrdinalIgnoreCase) => EvalIf(test, yes, no, context),
         Call c => ExpressionFunctions.Invoke(c.Name, c.Args.Select(a => Eval(a, context)).ToArray(), context),
         Access a => Read(Eval(a.Target, context), Eval(a.Key, context), a.Optional),
         _ => throw new InvalidOperationException(),
@@ -468,7 +625,26 @@ public static class Expression
 
             // a number past the double range is infinity, which JSON cannot write
             var d = double.Parse(number, NumberStyles.Float, CultureInfo.InvariantCulture);
-            return double.IsFinite(d) ? JsonValue.Create(d) : throw Bad("the number is too large");
+            if (!double.IsFinite(d))
+            {
+                throw Bad("the number is too large");
+            }
+
+            var rawSpan = number.AsSpan();
+            var neg = rawSpan[0] == '-';
+            var unsignedSpan = neg ? rawSpan[1..] : rawSpan;
+            var dotIdx = unsignedSpan.IndexOf('.');
+            var intSpan = dotIdx >= 0 ? unsignedSpan[..dotIdx] : unsignedSpan;
+            var trimmedInt = intSpan.TrimStart('0');
+            if (trimmedInt.IsEmpty)
+            {
+                trimmedInt = "0";
+            }
+
+            var jsonToken = dotIdx >= 0
+                ? string.Concat(neg ? "-" : "", trimmedInt, unsignedSpan[dotIdx..])
+                : string.Concat(neg ? "-" : "", trimmedInt);
+            return JsonNode.Parse(jsonToken)!;
         }
 
         private void SkipDigits()

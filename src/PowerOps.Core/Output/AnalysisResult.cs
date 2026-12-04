@@ -28,6 +28,9 @@ public sealed record AnalysisResult(IReadOnlyList<SolutionResult> Solutions)
     /// <summary>Findings dropped because they are in the baseline.</summary>
     public int Baselined { get; init; }
 
+    /// <summary>Baseline entries that matched no finding: a fixed finding, or a message or rule output that changed.</summary>
+    public int UnmatchedBaseline { get; init; }
+
     public int Errors => Count(Severity.Error);
 
     public int Warnings => Count(Severity.Warning);
@@ -35,8 +38,8 @@ public sealed record AnalysisResult(IReadOnlyList<SolutionResult> Solutions)
     private int Count(Severity severity) => Solutions.Sum(s => s.Findings.Count(f => f.Severity == severity));
 
     /// <summary>Discovers, loads and analyzes every solution under <paramref name="paths"/>; display paths are relative to <paramref name="baseDir"/> when underneath it.</summary>
-    public static AnalysisResult Run(IEnumerable<string> paths, string baseDir, LoadContext? context = null) =>
-        RunFound(paths.SelectMany(p => SolutionDiscovery.Find(p)), baseDir, context);
+    public static AnalysisResult Run(IEnumerable<string> paths, string baseDir, LoadContext? context = null, List<string>? unreadable = null) =>
+        RunFound(paths.SelectMany(p => SolutionDiscovery.Find(p, unreadable)), baseDir, context);
 
     /// <summary>As <see cref="Run"/>, for solutions already found with <see cref="SolutionDiscovery.Find"/>, so a caller that needs the list first walks the folders once.</summary>
     public static AnalysisResult RunFound(IEnumerable<string> found, string baseDir, LoadContext? context = null) =>
@@ -46,7 +49,7 @@ public sealed record AnalysisResult(IReadOnlyList<SolutionResult> Solutions)
     public static IReadOnlyList<LoadedSolution> LoadFound(IEnumerable<string> found, string baseDir, LoadContext? context = null) =>
         Each(found, baseDir, context, (shown, solution, yaml) =>
         {
-            _ = RuleHelpers.CloudFlows(solution).Count();
+            _ = RuleHelpers.ValidatedCloudFlows(solution);
             return new LoadedSolution(shown, solution, yaml);
         });
 

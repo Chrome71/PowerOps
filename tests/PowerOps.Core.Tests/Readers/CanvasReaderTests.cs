@@ -67,12 +67,47 @@ public class CanvasReaderTests
 
         Assert.Equal(
             [
-                new CanvasFormula("Work Items", "App", "OnStart", "=Set(counter, 1)", Msapp),
-                new CanvasFormula("Work Items", "Screen1", "Fill", "=Color.Red", Msapp),
-                new CanvasFormula("Work Items", "Button1", "OnSelect", "=Launch(\"https://contoso.sharepoint.com/sites/ops\")", Msapp),
+                new CanvasFormula("Work Items", "App", "OnStart", "=Set(counter, 1)", Msapp, "App") { Member = "Src/App.pa.yaml", ControlPath = "App" },
+                new CanvasFormula("Work Items", "Screen1", "Fill", "=Color.Red", Msapp, "Screen1") { Member = "Src/App.pa.yaml", ControlPath = "Screen1" },
+                new CanvasFormula("Work Items", "Button1", "OnSelect", "=Launch(\"https://contoso.sharepoint.com/sites/ops\")", Msapp, "Screen1") { Member = "Src/App.pa.yaml", ControlPath = "Screen1/Button1" },
             ],
             s.CanvasFormulas);
         Assert.Empty(s.CanvasAppsWithoutSource);
+    }
+
+    [Fact]
+    public void Each_formula_carries_its_msapp_member_and_the_path_of_controls_down_to_it()
+    {
+        const string Nested = """
+            Screens:
+              Screen1:
+                Children:
+                  - galOrders:
+                      Control: Gallery@2.15.0
+                      Children:
+                        - lblName:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Name
+                  - galItems:
+                      Control: Gallery@2.15.0
+                      Children:
+                        - lblName:
+                            Control: Label@2.5.1
+                            Properties:
+                              Text: =ThisItem.Name
+            """;
+        using var t = Folder().Write("CanvasApps/x.meta.xml", Meta());
+        SolutionZip.Msapp(MsappPath(t), ("Src/App.pa.yaml", AppYaml), ("Src/Screen1.pa.yaml", Nested));
+
+        var s = Read(t);
+
+        Assert.Equal(
+            [
+                ("Src/App.pa.yaml", "App"), ("Src/App.pa.yaml", "Screen1"), ("Src/App.pa.yaml", "Screen1/Button1"),
+                ("Src/Screen1.pa.yaml", "Screen1/galOrders/lblName"), ("Src/Screen1.pa.yaml", "Screen1/galItems/lblName"),
+            ],
+            s.CanvasFormulas.Select(f => (f.Member, f.ControlPath)));
     }
 
     [Fact]
@@ -155,9 +190,6 @@ public class CanvasReaderTests
     [Theory]
     [InlineData("Controls\\1.json")]
     [InlineData("Src/notes.txt")]
-    [InlineData("../Src/x.pa.yaml")]
-    [InlineData("/Src/x.pa.yaml")]
-    [InlineData("C:/Src/x.pa.yaml")]
     [InlineData("Other/Src/x.pa.yaml")]
     public void Other_entries_are_not_read_and_leave_the_app_without_source(string entry)
     {
@@ -168,6 +200,52 @@ public class CanvasReaderTests
 
         Assert.Empty(s.CanvasFormulas);
         Assert.Equal(Msapp, Assert.Single(s.CanvasAppsWithoutSource));
+    }
+
+    [Theory]
+    [InlineData("../Src/x.pa.yaml")]
+    [InlineData("/Src/x.pa.yaml")]
+    [InlineData("C:/Src/x.pa.yaml")]
+    public void An_msapp_entry_with_a_rooted_or_parent_path_is_refused_with_the_package_path(string entry)
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), (entry, AppYaml));
+
+        var e = Assert.Throws<InvalidDataException>(() => Read(t));
+
+        Assert.Contains($"{Msapp}: entry '{entry}'", e.Message);
+    }
+
+    [Theory]
+    [InlineData("../Assets/logo.png")]
+    [InlineData("/References/x.json")]
+    [InlineData("C:/Controls/1.json")]
+    public void An_unsafe_name_outside_the_source_is_skipped_and_the_source_is_still_read(string entry)
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), ("Src/App.pa.yaml", AppYaml), (entry, "x"));
+
+        Assert.NotEmpty(Read(t).CanvasFormulas);
+    }
+
+    [Theory]
+    [InlineData("Src/../Src/x.pa.yaml")]
+    [InlineData("./../Src/x.pa.yaml")]
+    public void An_unsafe_name_that_may_be_source_is_still_refused(string entry)
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), ("Src/App.pa.yaml", AppYaml), (entry, AppYaml));
+
+        Assert.Contains($"{Msapp}: entry '{entry}'", Assert.Throws<InvalidDataException>(() => Read(t)).Message);
+    }
+
+    [Fact]
+    public void A_dotted_source_entry_is_read_as_its_plain_name()
+    {
+        using var t = Folder();
+        SolutionZip.Msapp(MsappPath(t), ("./Src//App.pa.yaml", AppYaml));
+
+        Assert.NotEmpty(Read(t).CanvasFormulas);
     }
 
     [Fact]

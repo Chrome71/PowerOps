@@ -54,14 +54,15 @@ public class XmlUnpackReaderTests
         using var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest(inner: """
             <RootComponents>
               <RootComponent type="1" schemaName="demo_thing" behavior="0" />
-              <RootComponent type="29" id="{ABC-DEF}" behavior="0" />
+              <RootComponent type="29" id="{ABC-DEF}" behavior="2" />
+              <RootComponent type="60" schemaName="demo_form" behavior="x" />
             </RootComponents>
             """));
 
         var s = Read(t);
 
         Assert.Equal(
-            [new RootComponent("1", "demo_thing", null), new RootComponent("29", null, "abc-def")],
+            [new RootComponent("1", "demo_thing", null, 0), new RootComponent("29", null, "abc-def", 2), new RootComponent("60", "demo_form", null)],
             s.RootComponents);
     }
 
@@ -206,21 +207,94 @@ public class XmlUnpackReaderTests
     }
 
     [Fact]
-    public void Reads_the_modern_flow_type_of_a_workflow_and_a_missing_or_bad_one_is_null()
+    public void Reads_the_modern_flow_type_of_a_workflow_and_an_absent_one_is_null()
     {
         using var t = new TempFolder()
             .Write("Other/Solution.xml", SolutionXml.Manifest())
             .Write("Workflows/Zero-AA.json.data.xml", "<Workflow WorkflowId=\"{AA-11}\" Name=\"Zero\"><Category>5</Category><ModernFlowType>0</ModernFlowType></Workflow>")
             .Write("Workflows/One-BB.json.data.xml", "<Workflow WorkflowId=\"{BB-22}\" Name=\"One\"><Category>5</Category><ModernFlowType>1</ModernFlowType></Workflow>")
-            .Write("Workflows/Absent-CC.json.data.xml", "<Workflow WorkflowId=\"{CC-33}\" Name=\"Absent\"><Category>5</Category></Workflow>")
-            .Write("Workflows/Bad-DD.json.data.xml", "<Workflow WorkflowId=\"{DD-44}\" Name=\"Bad\"><Category>5</Category><ModernFlowType>x</ModernFlowType></Workflow>");
+            .Write("Workflows/Absent-CC.json.data.xml", "<Workflow WorkflowId=\"{CC-33}\" Name=\"Absent\"><Category>5</Category></Workflow>");
 
         var wfs = Read(t).Workflows;
 
         Assert.Equal(0, Assert.Single(wfs, w => w.Id == "aa-11").ModernFlowType);
         Assert.Equal(1, Assert.Single(wfs, w => w.Id == "bb-22").ModernFlowType);
         Assert.Null(Assert.Single(wfs, w => w.Id == "cc-33").ModernFlowType);
-        Assert.Null(Assert.Single(wfs, w => w.Id == "dd-44").ModernFlowType);
+    }
+
+    [Theory]
+    [InlineData("<ModernFlowType>unknown</ModernFlowType>")]
+    [InlineData("<ModernFlowType/>")]
+    [InlineData("<ModernFlowType>  </ModernFlowType>")]
+    public void Non_integer_modern_flow_type_throws_InvalidDataException(string mftXml)
+    {
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Workflows/Bad-DD.json.data.xml", "<Workflow WorkflowId=\"{DD-44}\" Name=\"Bad\"><Category>5</Category>" + mftXml + "</Workflow>");
+
+        var e = Assert.Throws<InvalidDataException>(() => Read(t));
+        Assert.Contains("ModernFlowType", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<Category>0</Category><Category>5</Category>", "Category")]
+    [InlineData("<Category>5</Category><Category>0</Category>", "Category")]
+    [InlineData("<Category>5</Category><ModernFlowType>0</ModernFlowType><ModernFlowType>1</ModernFlowType>", "ModernFlowType")]
+    [InlineData("<Category>5</Category><JsonFileName>/Workflows/A.json</JsonFileName><JsonFileName>/Workflows/B.json</JsonFileName>", "JsonFileName")]
+    [InlineData("<Category>5</Category><StateCode>0</StateCode><StateCode>1</StateCode>", "StateCode")]
+    [InlineData("<Category>5</Category><StateCode>1</StateCode><StateCode>0</StateCode>", "StateCode")]
+    public void Duplicate_workflow_metadata_elements_throw_InvalidDataException(string elementsXml, string expectedField)
+    {
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Workflows/Dup-EE.json.data.xml", "<Workflow WorkflowId=\"{EE-55}\" Name=\"DupWf\">" + elementsXml + "</Workflow>");
+
+        var e = Assert.Throws<InvalidDataException>(() => Read(t));
+        Assert.Contains("DupWf", e.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedField, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_customizations_containers_or_duplicate_workflow_ids_throw_InvalidDataException()
+    {
+        using var dupWorkflows = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Other/Customizations.xml", "<ImportExportXml><Workflows><Workflow WorkflowId=\"{AA-11}\" Name=\"W0\"><Category>0</Category><StateCode>1</StateCode></Workflow></Workflows><Workflows><Workflow WorkflowId=\"{BB-22}\" Name=\"W5\"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+        var e1 = Assert.Throws<InvalidDataException>(() => Read(dupWorkflows));
+        Assert.Contains("multiple Workflows elements", e1.Message, StringComparison.Ordinal);
+
+        using var dupCanvas = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Other/Customizations.xml", "<ImportExportXml><CanvasApps/><CanvasApps/></ImportExportXml>");
+        var e2 = Assert.Throws<InvalidDataException>(() => Read(dupCanvas));
+        Assert.Contains("multiple CanvasApps elements", e2.Message, StringComparison.Ordinal);
+
+        using var dupIds = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("Workflows/A.json.data.xml", "<Workflow WorkflowId=\"{EE-55}\" Name=\"One\"><Category>5</Category><StateCode>1</StateCode></Workflow>")
+            .Write("Other/Customizations.xml", "<ImportExportXml><Workflows><Workflow WorkflowId=\"{EE-55}\" Name=\"Two\"><Category>0</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+        var e3 = Assert.Throws<InvalidDataException>(() => Read(dupIds));
+        Assert.Contains("duplicate WorkflowId", e3.Message, StringComparison.Ordinal);
+
+        const string hyphenated = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const string compact = "aaaaaaaabbbb4ccc8dddeeeeeeeeeeee";
+        const string wrappedCompact = "{" + compact + "}";
+        foreach (var variant in new[] { compact, wrappedCompact })
+        {
+            foreach (var (first, second) in new[] { (hyphenated, variant), (variant, hyphenated) })
+            {
+                using var compactVsHyphen = new TempFolder()
+                    .Write("Other/Solution.xml", SolutionXml.Manifest())
+                    .Write("Other/Customizations.xml", $"<ImportExportXml><Workflows><Workflow WorkflowId=\"{first}\" Name=\"One\"><Category>5</Category><StateCode>1</StateCode></Workflow><Workflow WorkflowId=\"{second}\" Name=\"Two\"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+                var e4 = Assert.Throws<InvalidDataException>(() => Read(compactVsHyphen));
+                Assert.Contains("duplicate WorkflowId", e4.Message, StringComparison.Ordinal);
+            }
+
+            using var singleVariant = new TempFolder()
+                .Write("Other/Solution.xml", SolutionXml.Manifest())
+                .Write("Other/Customizations.xml", $"<ImportExportXml><Workflows><Workflow WorkflowId=\"{variant}\" Name=\"One\"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows></ImportExportXml>");
+            Assert.Equal(hyphenated, Assert.Single(Read(singleVariant).Workflows).Id);
+        }
     }
 
     [Fact]
@@ -443,5 +517,19 @@ public class XmlUnpackReaderTests
         Assert.Equal("https://githubdevops.crm.dynamics.com/", v.CurrentValue);
         Assert.Equal("environmentvariabledefinitions/cat_DependentEnvironmentUrl/environmentvariablevalues.json", v.ValuesFile);
         Assert.Equal("cat", s.Publisher.Prefix);
+    }
+
+    [Theory]
+    [InlineData("""{"environmentvariablevalues":{"environmentvariablevalue":{"value":"x","value":""}}}""")]
+    [InlineData("""{"environmentvariablevalues":{"environmentvariablevalue":[{"value":"x"},{"value":""}]}}""")]
+    public void Ambiguous_environment_values_json_throws_InvalidDataException(string json)
+    {
+        using var t = new TempFolder()
+            .Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("environmentvariabledefinitions/demo_A/environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"demo_A\" />")
+            .Write("environmentvariabledefinitions/demo_A/environmentvariablevalues.json", json);
+
+        var ex = Assert.Throws<InvalidDataException>(() => Read(t));
+        Assert.StartsWith("environmentvariabledefinitions/demo_A/environmentvariablevalues.json: ", ex.Message, StringComparison.Ordinal);
     }
 }

@@ -27,7 +27,7 @@ public sealed class McpCommandTests : IAsyncLifetime
     private static readonly string DevFile = Path.Combine(Fixtures, "drift", "seed-dev.json");
     private static readonly string TestFile = Path.Combine(Fixtures, "drift", "seed-test.json");
     private static readonly string OrgWho = Path.Combine(Fixtures, "pac", "org-who.txt");
-    private static readonly string[] ToolNames = ["analyze", "rules", "baseline", "diff", "inventory", "test", "settings_generate", "settings_validate", "plan_status", "plan_facts", "drift", "deploy_plan", "deploy_apply"];
+    private static readonly string[] ToolNames = ["analyze", "rules", "baseline", "diff", "inventory", "dlp", "manifest", "test", "settings_generate", "settings_validate", "plan_status", "plan_facts", "drift", "deploy_plan", "deploy_apply"];
 
     private const string SolutionTable = """
         Unique Name           Friendly Name                         Version Managed
@@ -250,11 +250,16 @@ public sealed class McpCommandTests : IAsyncLifetime
     [InlineData("settings_validate", "settings-validate.schema.json")]
     [InlineData("plan_status", "plan-status.schema.json")]
     [InlineData("drift", "drift.schema.json")]
+    [InlineData("dlp", "dlp.schema.json")]
+    [InlineData("manifest", "manifest.schema.json")]
     public async Task A_tool_returns_the_stdout_of_the_command_and_it_matches_its_schema(string tool, string schema)
     {
         var plans = PlanFolder("status: draft\nreview: pending");
+        var policies = Path.Combine(Fixtures, "dlp", "complete-permitted.json");
         var (arguments, cli) = tool switch
         {
+            "dlp" => (new Dictionary<string, object?> { ["paths"] = new[] { V1 }, ["policies"] = policies }, new[] { "dlp", "--format", "json", "--policies", policies, "--", V1 }),
+            "manifest" => (new Dictionary<string, object?> { ["path"] = V1, ["new"] = V2 }, ["manifest", "--format", "json", "--", V1, V2]),
             "analyze" => (new Dictionary<string, object?> { ["paths"] = new[] { Fixtures } }, new[] { "analyze", "--format", "json", "--", Fixtures }),
             "rules" => ([], ["rules", "--json"]),
             "diff" => (new Dictionary<string, object?> { ["old"] = V1, ["new"] = V2 }, ["diff", "--format", "json", "--", V1, V2]),
@@ -269,7 +274,8 @@ public sealed class McpCommandTests : IAsyncLifetime
         var expected = Cli(cli);
         Assert.False(result.IsError);
         // Analyze also returns its notes: alm-sample's .msapp has no Src (M44). Drift returns what it did not compare: the seed holds a table (M50).
-        Assert.Equal(tool is "analyze" or "drift" ? 2 : 1, result.Content.Count);
+        // Diff returns what it did not compare: neither seed version holds its canvas app's package (Wave I).
+        Assert.Equal(tool is "analyze" or "drift" or "diff" ? 2 : 1, result.Content.Count);
         Assert.Equal(expected.Out, Text(result));
         Assert.Equal("", OutputSchemaTests.Errors(OutputSchemaTests.Load(schema), JsonNode.Parse(Text(result))!));
     }
@@ -694,6 +700,40 @@ public sealed class McpCommandTests : IAsyncLifetime
         else
         {
             Assert.DoesNotContain("longer than", Text(result, result.Content.Count - 1));
+        }
+    }
+
+    [Fact]
+    public async Task The_length_cap_counts_code_points_as_the_schemas_maxLength_does()
+    {
+        var path = Path.Combine(_temp, string.Concat(Enumerable.Repeat("\U0001F600", 4096 - _temp.Length - 1)));
+        Assert.Equal(4096, path.EnumerateRunes().Count());
+
+        var result = await Call("plan_status", new() { ["path"] = path });
+
+        Assert.DoesNotContain("longer than", Text(result, result.Content.Count - 1));
+    }
+
+    [Fact]
+    public async Task Every_text_field_advertises_the_length_cap_and_every_list_its_item_cap()
+    {
+        var tools = (await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken)).Select(t => t.ProtocolTool).ToList();
+
+        foreach (var (name, property) in tools.SelectMany(t => t.InputSchema.GetProperty("properties").EnumerateObject().Select(p => (p.Name, p.Value))))
+        {
+            switch (property.GetProperty("type").GetString())
+            {
+                case "string":
+                    Assert.Equal(4096, property.GetProperty("maxLength").GetInt32());
+                    break;
+                case "array":
+                    Assert.Equal(4096, property.GetProperty("items").GetProperty("maxLength").GetInt32());
+                    Assert.Equal(name == "envs" ? 10 : 50, property.GetProperty("maxItems").GetInt32());
+                    break;
+                default:
+                    Assert.False(property.TryGetProperty("maxLength", out _));
+                    break;
+            }
         }
     }
 
@@ -1857,6 +1897,8 @@ public sealed class McpCommandTests : IAsyncLifetime
     [InlineData("changed")]
     [InlineData("null-hash")]
     [InlineData("open-high")]
+    [InlineData("indented-fence-high")]
+    [InlineData("indented-resolution")]
     public async Task An_apply_under_a_plan_with_no_valid_sign_off_or_with_an_open_high_is_refused_before_any_form(string kind)
     {
         var (folder, planFile) = SavedPlan(reviewed: false);
@@ -2265,7 +2307,7 @@ public sealed class McpCommandTests : IAsyncLifetime
                 }
             };
             var (clientToServer, serverToClient) = (new Pipe(), new Pipe());
-            _server = McpServer.Create(new StreamServerTransport(clientToServer.Reader.AsStream(), serverToClient.Writer.AsStream()), options);
+            _server = McpServer.Create(McpCommand.Transport(clientToServer.Reader.AsStream(), serverToClient.Writer.AsStream()), options);
             _run = _server.RunAsync();
             _writer = new StreamWriter(clientToServer.Writer.AsStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
             _reader = new StreamReader(serverToClient.Reader.AsStream(), Encoding.UTF8);
@@ -2414,6 +2456,97 @@ public sealed class McpCommandTests : IAsyncLifetime
         Assert.True((bool)result["isError"]!);
         Assert.Equal("error: arguments: a string holds an unpaired surrogate", (string)result["content"]![0]!["text"]!);
         Assert.Equal(revision == "2026-07-28" ? "complete" : null, (string?)result["resultType"]);
+        Assert.Equal(0, _fakes.Total);
+        Assert.Empty(ran);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":3,")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}}")]
+    public async Task A_line_that_is_not_json_gets_a_parse_error_and_the_server_keeps_serving(string line)
+    {
+        var ran = new ConcurrentQueue<string[]>();
+        await using var raw = new Raw(_fakes, ran);
+
+        await raw.SendRaw(line);
+        var reply = await raw.Read();
+
+        Assert.Equal(-32700, (int)reply["error"]!["code"]!);
+        Assert.True(reply.AsObject().TryGetPropertyValue("id", out var id) && id is null);
+        Assert.Equal("2.0", (string)reply["jsonrpc"]!);
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);
+        Assert.Equal(1, (int)(await raw.Read())["id"]!);
+        Assert.Equal(0, _fakes.Total);
+        Assert.Empty(ran);
+    }
+
+    [Theory]
+    [InlineData("[{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}]", null)]
+    [InlineData("42", null)]
+    [InlineData("\"str\"", null)]
+    [InlineData("null", null)]
+    [InlineData("true", null)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":3}", "3")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":5}", "\"a\"")]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1.5}", null)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":[1]}", null)]
+    [InlineData("{\"id\":4,\"method\":\"tools/list\"}", "4")]
+    [InlineData("{\"jsonrpc\":\"1.0\",\"id\":\"b\",\"method\":\"tools/list\"}", "\"b\"")]
+    [InlineData("{\"jsonrpc\":2.0,\"id\":5,\"method\":\"ping\"}", "5")]
+    public async Task Json_that_is_not_one_request_gets_an_invalid_request_error_and_the_server_keeps_serving(string line, string? id)
+    {
+        var ran = new ConcurrentQueue<string[]>();
+        await using var raw = new Raw(_fakes, ran);
+
+        await raw.SendRaw(line);
+        var reply = await raw.Read();
+
+        Assert.Equal(-32600, (int)reply["error"]!["code"]!);
+        Assert.Equal("Invalid Request: expected a single JSON-RPC 2.0 object.", (string)reply["error"]!["message"]!);
+        Assert.True(reply.AsObject().TryGetPropertyValue("id", out var echoed));
+        Assert.Equal(id, echoed?.ToJsonString());
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);
+        Assert.Equal(1, (int)(await raw.Read())["id"]!);
+        Assert.Equal(0, _fakes.Total);
+        Assert.Empty(ran);
+    }
+
+    // Wave G: one session takes bad lines, a message with no or another jsonrpc version and a client's try at the stand-in names, and still answers ping.
+    [Fact]
+    public async Task One_session_answers_each_bad_line_ignores_forged_stand_ins_and_still_answers_ping()
+    {
+        var ran = new ConcurrentQueue<string[]>();
+        await using var raw = new Raw(_fakes, ran);
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""")!);
+        Assert.Equal(1, (int)(await raw.Read())["id"]!);
+        await raw.Send(JsonNode.Parse("""{"jsonrpc":"2.0","method":"notifications/initialized"}""")!);
+
+        await raw.SendRaw("{not json");
+        var parse = await raw.Read();
+        Assert.Equal(-32700, (int)parse["error"]!["code"]!);
+        Assert.True(parse.AsObject().TryGetPropertyValue("id", out var none) && none is null);
+
+        await raw.SendRaw("{\"id\":2,\"method\":\"ping\"}");
+        var missing = await raw.Read();
+        Assert.Equal(-32600, (int)missing["error"]!["code"]!);
+        Assert.Equal(2, (int)missing["id"]!);
+
+        await raw.SendRaw("{\"jsonrpc\":\"1.0\",\"id\":3,\"method\":\"ping\"}");
+        var old = await raw.Read();
+        Assert.Equal(-32600, (int)old["error"]!["code"]!);
+        Assert.Equal(3, (int)old["id"]!);
+
+        // The stand-in names are new in each process, so these are unknown notifications, which get no answer.
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/powerops/parse-error\"}");
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/powerops/invalid-request\",\"params\":{\"id\":9}}");
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"method\":\"__powerops_parse_error_00000000000000000000000000000000\"}");
+
+        await raw.SendRaw("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}");
+        var ping = await raw.Read();
+        Assert.Equal(4, (int)ping["id"]!);
+        Assert.Null(ping["error"]);
+        Assert.NotNull(ping["result"]);
         Assert.Equal(0, _fakes.Total);
         Assert.Empty(ran);
     }

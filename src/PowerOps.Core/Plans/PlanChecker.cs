@@ -11,6 +11,7 @@ public sealed record PlanReport(
     string? Status,
     string? Review,
     string? SignedOff,
+    string SignOff,
     string? Environment,
     string? Depth,
     string? Supersedes,
@@ -135,7 +136,7 @@ public static partial class PlanChecker
         {
             // One unreadable plan.md is that plan's violation; the other plans are still checked. The runtime's own messages hold the full path, so they are not printed.
             var problem = ex is InvalidDataException ? ex.Message.Replace(planFile, Display(planFile, baseDir), StringComparison.Ordinal) : $"{Display(planFile, baseDir)}: could not be read";
-            return new PlanReport(Display(folder, baseDir), null, null, null, null, null, null, 0, 0, null, false, [problem], [], [], null);
+            return new PlanReport(Display(folder, baseDir), null, null, null, "unread", null, null, null, 0, 0, null, false, [problem], [], [], null);
         }
 
         var violations = new List<string>();
@@ -180,11 +181,21 @@ public static partial class PlanChecker
             warnings.AddRange(prototype.Warnings);
         }
 
+        var signOff = doc.Header is not { } header ? "unread"
+            : header.Status is "draft" or "approved" ? "none"
+            : SignOffFault(header, doc.BodyHash) switch
+            {
+                null => "valid",
+                SignedWithoutTool => "without-tool",
+                _ => "changed",
+            };
+
         return new PlanReport(
             Display(folder, baseDir),
             doc.Header?.Status,
             doc.Header?.Review,
             doc.Header?.SignedOff?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            signOff,
             doc.Header?.Environment,
             doc.Header?.Depth,
             doc.Header?.Supersedes,
@@ -548,22 +559,47 @@ public static partial class PlanChecker
     // The findings (#### headings) under a `### High` heading, outside fenced blocks, whose first `- Resolution:` line doesn't start with a closing word.
     private static int OpenHighs(string text)
     {
-        var (open, fenced, high, finding) = (0, false, false, false);
+        var (open, high, finding) = (0, false, false);
+        (char Char, int Length)? fence = null;
         bool? closed = null; // what the current finding's first Resolution line says; null until one is read
-        foreach (var line in Lines(text).Select(l => l.Trim()))
+        foreach (var raw in Lines(text))
         {
-            if (line.StartsWith("```", StringComparison.Ordinal))
+            // CommonMark §2.2 and §4.4: a tab advances to the next multiple of 4 columns; 4 or more columns of indent is
+            // indented code (or content inside a fence), never a fence, heading or Resolution line.
+            var (cols, idx) = (0, 0);
+            for (; idx < raw.Length && raw[idx] is ' ' or '\t'; idx++)
             {
-                fenced = !fenced;
+                cols += raw[idx] == '\t' ? 4 - (cols % 4) : 1;
             }
-            else if (!fenced && (line.StartsWith("## ", StringComparison.Ordinal) || line.StartsWith("### ", StringComparison.Ordinal) || line.StartsWith("#### ", StringComparison.Ordinal)))
+
+            if (cols >= 4)
+            {
+                continue;
+            }
+
+            var line = raw[idx..].TrimEnd();
+
+            // CommonMark fences: a run of 3 or more ` or ~ opens one (a ` run only with no ` after it, else it's a code span);
+            // only a run of the same character, at least as long, with nothing after it, closes it.
+            var c = line.Length > 0 ? line[0] : '\0';
+            var run = line.Length - line.TrimStart(c).Length;
+            if (fence is { } f)
+            {
+                fence = c == f.Char && run >= f.Length && run == line.Length ? null : fence;
+            }
+            else if (c is '`' or '~' && run >= 3 && (c == '~' || !line[run..].Contains('`')))
+            {
+                fence = (c, run);
+            }
+            else if (HeadingRegex().Match(line) is { Success: true } heading)
             {
                 open += finding && closed != true ? 1 : 0;
-                var entry = line.StartsWith("#### ", StringComparison.Ordinal);
-                high = entry ? high : line.StartsWith("### ", StringComparison.Ordinal) && line[4..].Trim().Equals("High", StringComparison.OrdinalIgnoreCase);
+                var level = heading.Groups[1].Length;
+                var entry = level == 4;
+                high = entry ? high : level == 3 && heading.Groups[2].Value.Equals("High", StringComparison.OrdinalIgnoreCase);
                 (finding, closed) = (high && entry, null);
             }
-            else if (!fenced && finding && closed is null && line.StartsWith("- Resolution:", StringComparison.Ordinal))
+            else if (finding && closed is null && line.StartsWith("- Resolution:", StringComparison.Ordinal))
             {
                 var word = line["- Resolution:".Length..].Trim().Split(' ')[0].ToLowerInvariant().TrimEnd('.', ',', ':', ';', ')');
                 closed = ClosingWords.Contains(word);
@@ -1237,6 +1273,10 @@ public static partial class PlanChecker
 
     [GeneratedRegex(@"[^\n]")]
     private static partial Regex BlankRegex();
+
+    // A Markdown ATX heading of level 2 to 4 (the line is trimmed): spaces or tabs after the #s, an optional closing run of #s; group 2 is its text.
+    [GeneratedRegex(@"^(#{2,4})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$")]
+    private static partial Regex HeadingRegex();
 
     [GeneratedRegex(@"(?:^|<!--)[ \t]*route:", RegexOptions.Multiline)]
     private static partial Regex RouteRegex();

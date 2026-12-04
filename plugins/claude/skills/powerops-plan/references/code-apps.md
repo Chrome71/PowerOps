@@ -5,7 +5,7 @@ Read this when a plan names a code app. Write the answers in `Users`, `Data`, `S
 ## 1. The plan
 
 - **The route.** Quote the Code App line of `route.md` and say how each of its four conditions holds. If one doesn't, a form, a page or a canvas app is the route.
-- **Licences.** Every user signs in with Microsoft Entra ID and needs a qualifying licence (Power Apps Premium, pay-as-you-go, an App Pass or auto-claim). Name which.
+- **Licences.** Every user signs in with Microsoft Entra ID and needs a qualifying licence (Power Apps Premium, pay-as-you-go, an App Pass, a qualifying Dynamics licence with Power Apps use rights, or auto-claim). Name which.
 - **The admin setting.** An admin turns on code apps for the environment. Confirm it, or put it under Questions for your admin.
 - **Data sources.** Each one the app reads or writes, and whether it is premium.
 - **The solution.** The target solution by its id, which the first push takes as `--solution-id`, so the app lands in that solution.

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
+using PowerOps.Core.Flows;
 using PowerOps.Core.Model;
 using PowerOps.Core.Output;
 using PowerOps.Core.Readers;
@@ -210,7 +211,11 @@ public class InventoryReportTests
         Assert.Equal(
             [new InventoryRequestTrigger("Triggers", "manual", "Http"), new InventoryRequestTrigger("Triggers", "button", "Button"), new InventoryRequestTrigger("Triggers", "nokind", null)],
             r.RequestTriggers);
-        Assert.Empty(r.LicenceDrivers);
+
+        // Only the kind Http ("When an HTTP request is received") is a driver, ignoring case.
+        var driver = Assert.Single(r.LicenceDrivers);
+        Assert.Equal("http-action", driver.Id);
+        Assert.Equal(["flow 'Triggers' trigger 'manual'"], driver.Where);
     }
 
     [Fact]
@@ -251,9 +256,9 @@ public class InventoryReportTests
 
         var r = One(s);
 
-        var driver = Assert.Single(r.LicenceDrivers);
-        Assert.Equal("dataverse-in-canvas-app", driver.Id);
-        Assert.Equal(["Canvas Tables"], driver.Where);
+        Assert.Equal(["dataverse-in-canvas-app", "code-app"], Ids(r));
+        Assert.Equal(["Canvas Tables"], r.LicenceDrivers[0].Where);
+        Assert.Equal(["Code"], r.LicenceDrivers[1].Where);
         Assert.Equal([new InventoryUser("customPage", "Page")], Assert.Single(r.Connectors).Users);
     }
 
@@ -320,6 +325,23 @@ public class InventoryReportTests
 
         Assert.Equal(["demo_a_5fb"], r.Connectors.Select(c => c.Id));
         Assert.Empty(r.NotClassified);
+    }
+
+    [Fact]
+    public void A_desktop_flow_call_named_only_by_its_connection_reference_fires_desktop_flow_call()
+    {
+        var s = B.Empty() with
+        {
+            Workflows =
+            [
+                Flow(
+                    "Desk",
+                    new() { ["Run"] = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "shared_uiflow" } } } },
+                    refs: [("shared_uiflow", "demo_ui", "shared_uiflow")]),
+            ],
+        };
+
+        Assert.Equal(["flow 'Desk' action 'Run'"], Assert.Single(One(s).LicenceDrivers, d => d.Id == "desktop-flow-call").Where);
     }
 
     [Fact]
@@ -493,13 +515,14 @@ public class InventoryReportTests
     [Fact]
     public void The_driver_set_is_closed_and_its_text_never_says_standard()
     {
-        Assert.Equal(["http-action", "custom-connector", "dataverse-in-canvas-app", "model-driven-app", "desktop-flow-call", "agent-flow", "ai-builder-action"], InventoryReport.Drivers.Select(d => d.Id));
+        Assert.Equal(["http-action", "custom-connector", "dataverse-in-canvas-app", "model-driven-app", "code-app", "desktop-flow-call", "agent-flow", "ai-builder-action"], InventoryReport.Drivers.Select(d => d.Id));
         Assert.Equal(
             [
                 "A flow with a premium connector, such as HTTP, needs Power Automate Premium for its users or a Process licence for the flow.",
                 "Custom connectors are premium: an app's users need Power Apps Premium or per app, and a flow needs Power Automate Premium or a Process licence.",
                 "A canvas app that uses Dataverse needs Power Apps Premium or per app for its users.",
                 "A model-driven app is premium: its users need Power Apps Premium or per app.",
+                "A code app's users sign in with Microsoft Entra ID and each needs a qualifying licence: Power Apps Premium, pay-as-you-go, an App Pass, or a Dynamics licence with Power Apps use rights (auto-claim can assign an available Premium licence).",
                 "Running a desktop flow from a cloud flow needs Power Automate Premium for the connection's user; an unattended run also needs a Process licence or the unattended RPA add-on.",
                 AgentFlowNeed,
                 AiBuilderNeed,
@@ -514,6 +537,7 @@ public class InventoryReportTests
                 [designation, types],
                 [appsFaq],
                 [appsFaq],
+                ["https://learn.microsoft.com/power-apps/developer/code-apps/overview"],
                 ["https://learn.microsoft.com/connectors/uiflow/", "https://learn.microsoft.com/troubleshoot/power-platform/power-automate/desktop-flows/desktop-flow-run-time-license-check", types],
                 [
                     "https://learn.microsoft.com/microsoft-copilot-studio/flows-overview",
@@ -523,7 +547,7 @@ public class InventoryReportTests
                 ["https://learn.microsoft.com/ai-builder/endofaibcredits", "https://learn.microsoft.com/ai-builder/credit-management", "https://learn.microsoft.com/ai-builder/administer-licensing"],
             ],
             InventoryReport.Drivers.Select(d => d.Sources));
-        Assert.Equal(["2026-11-12", "2026-11-12", "2026-11-12", "2026-11-12", "2026-11-12", "2026-11-22", "2026-11-22"], InventoryReport.Drivers.Select(d => d.Verified));
+        Assert.Equal(["2026-11-12", "2026-11-12", "2026-11-12", "2026-11-12", "2026-12-02", "2026-11-12", "2026-11-22", "2026-11-22"], InventoryReport.Drivers.Select(d => d.Verified));
 
         // Every section, the footer and both notRead sentences in all three formats.
         var i = InventoryReport.Build(
@@ -558,18 +582,18 @@ public class InventoryReportTests
                 [("k", "demo_ref", "shared_demo")]),
             Flow("Agent", triggers: new() { ["manual"] = new { type = "Request", kind = "Skills" } }) with { ModernFlowType = 1 },
         ],
-        CanvasApps = [Canvas("Orders", tables: ["demo_item"]), new CanvasAppMeta("Broken", null, null, "CanvasApps/Broken.meta.xml", null, null, null)],
+        CanvasApps = [Canvas("Orders", tables: ["demo_item"]), Canvas("Coder", 4), new CanvasAppMeta("Broken", null, null, "CanvasApps/Broken.meta.xml", null, null, null)],
         AppModules = [B.App("demo_orders")],
     };
 
     [Fact]
-    public void Json_has_schema_version_2_every_array_and_the_nullable_fields()
+    public void Json_has_schema_version_3_every_array_and_the_nullable_fields()
     {
         using var doc = JsonDocument.Parse(Json(Build(Everything())));
         var root = doc.RootElement;
 
         Assert.Equal(["schemaVersion", "solutions"], root.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(2, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(3, root.GetProperty("schemaVersion").GetInt32());
         var s = Assert.Single(root.GetProperty("solutions").EnumerateArray().ToList());
         Assert.Equal(
             ["path", "uniqueName", "licenceDrivers", "notClassified", "connectors", "customConnectors", "httpActions", "requestTriggers", "childFlows", "notRead"],
@@ -700,11 +724,22 @@ public class InventoryReportTests
     }
 
     [Fact]
-    public void Names_are_made_distinct_before_redaction_so_two_may_print_alike()
+    public void References_and_users_that_redact_alike_get_a_numbered_suffix()
     {
-        var r = One(B.Empty() with { ConnectionReferences = [B.Ref($"demo_ref_{G1}", Apis + "shared_demo"), B.Ref($"demo_ref_{G2}", Apis + "shared_demo")] });
+        var r = One(B.Empty() with
+        {
+            ConnectionReferences = [B.Ref($"demo_ref_{G1}", Apis + "shared_demo"), B.Ref($"demo_ref_{G2}", Apis + "shared_demo")],
+            Workflows =
+            [
+                Flow($"Sync {G1}", refs: [("a", null, "shared_demo")]),
+                Flow($"Sync {G2}", refs: [("a", null, "shared_demo")]),
+            ],
+            CanvasApps = [Canvas($"Sync {G1}", connections: new() { ["k"] = Apis + "shared_demo" })],
+        });
 
-        Assert.Equal(["demo_ref_[id]", "demo_ref_[id]"], Assert.Single(r.Connectors).References);
+        var c = Assert.Single(r.Connectors);
+        Assert.Equal(["demo_ref_[id]", "demo_ref_[id] (2)"], c.References);
+        Assert.Equal([new InventoryUser("canvasApp", "Sync [id]"), new InventoryUser("flow", "Sync [id]"), new InventoryUser("flow", "Sync [id] (2)")], c.Users);
     }
 
     [Theory]
@@ -809,5 +844,467 @@ public class InventoryReportTests
 
         Assert.StartsWith($"{t.Path}: Workflows/Flow-AA.json: ", inventory.Message, StringComparison.Ordinal);
         Assert.Equal(analyze.Message, inventory.Message);
+    }
+
+    [Fact]
+    public void A_connector_only_a_trigger_or_action_host_names_is_listed()
+    {
+        var r = One(B.Empty() with
+        {
+            Workflows =
+            [
+                Flow(
+                    "Hosted",
+                    new() { ["Post"] = Op("PostMessage", Apis + "shared_teams") },
+                    new() { ["When"] = new { type = "OpenApiConnectionWebhook", inputs = new { host = new { apiId = Apis + "shared_sharepointonline", operationId = "OnNewItem" } } } }),
+            ],
+        });
+
+        Assert.Equal(["shared_sharepointonline", "shared_teams"], r.Connectors.Select(c => c.Id));
+        Assert.All(r.Connectors, c => Assert.Equal([new InventoryUser("flow", "Hosted")], c.Users));
+        Assert.Equal(["shared_sharepointonline", "shared_teams"], r.NotClassified.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void An_operation_group_counts_through_its_backing_reference_and_is_not_read_without_one()
+    {
+        static object Group(string connectionName) => new
+        {
+            type = "OpenApiConnection",
+            inputs = new { host = new { apiId = "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", operationId = "aibuilderpredict_customprompt", connectionName } },
+        };
+        var r = One(B.Empty() with
+        {
+            Workflows =
+            [
+                Flow("Backed", new() { ["Predict"] = Group("shared_commondataserviceforapps") }, refs: [("shared_commondataserviceforapps", "demo_dv", "shared_commondataserviceforapps")]),
+                Flow("BackedByApi", new() { ["Predict"] = Group("shared_commondataserviceforapps") }, refs: [("demo_dv_key", "demo_dv", "shared_commondataserviceforapps")]),
+                Flow("Unbacked", new() { ["Predict"] = Group("missing") }),
+            ],
+        });
+
+        Assert.Equal(["shared_commondataserviceforapps"], r.Connectors.Select(c => c.Id));
+        Assert.Empty(r.CustomConnectors);
+        Assert.DoesNotContain("custom-connector", Ids(r));
+        Assert.Equal(["flow 'Unbacked' step 'Predict' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported"], r.NotRead);
+    }
+
+    [Fact]
+    public void A_connector_step_with_no_api_id_counts_through_its_backing_reference_and_other_steps_are_not_unresolved()
+    {
+        static object Legacy(string type, string? connectionName) => new { type, inputs = new { host = new { connectionName } } };
+        var r = One(B.Empty() with
+        {
+            Workflows =
+            [
+                Flow(
+                    "Legacy",
+                    new()
+                    {
+                        ["Send"] = Legacy("ApiConnection", "shared_office365"),
+                        ["Hook"] = Legacy("OpenApiConnectionNotification", "teams_key"),
+                        ["Compose"] = new { type = "Compose", inputs = "x" },
+                        ["Scope"] = new { type = "Scope", actions = new { } },
+                    },
+                    new() { ["Every"] = new { type = "Recurrence", recurrence = new { frequency = "Day", interval = 1 } } },
+                    refs: [("shared_office365", null, "shared_office365"), ("teams_key", null, "shared_teams")]),
+                Flow("Lost", new() { ["Send"] = Legacy("OpenApiConnection", null), ["Post"] = Legacy("ApiConnectionWebhook", "missing") }),
+            ],
+        });
+
+        Assert.Equal(["shared_office365", "shared_teams"], r.Connectors.Select(c => c.Id));
+        Assert.Equal(
+            [
+                "flow 'Lost' step 'Post' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported",
+                "flow 'Lost' step 'Send' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported",
+            ],
+            r.NotRead.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_classic_api_connection_step_resolves_through_host_connection_name()
+    {
+        static object Classic(string type, string name) => new { type, inputs = new { host = new { connection = new { name } } } };
+        var r = One(B.Empty() with
+        {
+            Workflows =
+            [
+                Flow(
+                    "Classic",
+                    new()
+                    {
+                        ["Send"] = Classic("ApiConnection", "@parameters('$connections')['shared_office365']['connectionId']"),
+                        ["Post"] = Classic("ApiConnection", "@{parameters('$Connections')['teams_key']}"),
+                        ["Plain"] = Classic("ApiConnection", "sql_key"),
+                    },
+                    new() { ["When"] = Classic("ApiConnectionWebhook", "@parameters('$connections')['shared_sharepointonline']['connectionId']") },
+                    refs: [("shared_office365", null, "shared_office365"), ("teams_key", null, "shared_teams"), ("sql_key", null, "shared_sql"), ("shared_sharepointonline", null, "shared_sharepointonline")]),
+                Flow("Expression", new() { ["Send"] = Classic("ApiConnection", "@variables('c')") }),
+            ],
+        });
+
+        Assert.Equal(["shared_office365", "shared_sharepointonline", "shared_sql", "shared_teams"], r.Connectors.Select(c => c.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["flow 'Expression' step 'Send' has no readable connector id: its host names no readable /apis/ connector id and no connection reference backs it, so that connector is not reported"], r.NotRead);
+    }
+
+    [Theory]
+    [InlineData("Compose", null, null, null, false)]
+    [InlineData("Recurrence", null, "k", null, false)]
+    [InlineData(null, null, "k", null, false)]
+    [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/shared_Teams", null, "shared_teams", false)]
+    [InlineData("CustomApiStep", "/providers/Microsoft.PowerApps/apis/shared_teams", null, "shared_teams", false)]
+    [InlineData("Compose", "/providers/Microsoft.PowerApps/apis/shared_teams", null, null, false)]
+    [InlineData("InitializeVariable", "/providers/Microsoft.PowerApps/apis/shared_teams", null, null, false)]
+    [InlineData("openapiconnection", null, "K", "shared_sql", false)]
+    [InlineData("ApiConnection", null, "shared_sql", "shared_sql", false)]
+    [InlineData("ApiConnection", null, "nope", null, true)]
+    [InlineData("OpenApiConnectionWebhook", null, null, null, true)]
+    [InlineData("OpenApiConnection", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "k", "shared_sql", false)]
+    [InlineData("CustomApiStep", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "nope", null, true)]
+    [InlineData("Compose", "providers/Microsoft.ProcessSimple/operationGroups/aibuilder", "nope", null, false)]
+    [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/", "k", "shared_sql", false)]
+    [InlineData("OpenApiConnection", "/providers/Microsoft.PowerApps/apis/", null, null, true)]
+    [InlineData("CustomApiStep", "/providers/Microsoft.PowerApps/apis/", "nope", null, true)]
+    [InlineData("Compose", "/providers/Microsoft.PowerApps/apis/", "nope", null, false)]
+    public void HostConnector_reads_apis_paths_and_backs_connector_steps_by_their_reference(string? type, string? apiId, string? connectionName, string? expected, bool unresolved)
+    {
+        var flow = FlowDefinition.Parse("""{"properties":{"connectionReferences":{"k":{"api":{"name":"shared_sql"}}},"definition":{}}}""");
+
+        Assert.Equal(expected, InventoryReport.HostConnector(type, apiId, connectionName, flow, out var u));
+        Assert.Equal(unresolved, u);
+    }
+
+    [Fact]
+    public void An_undeclared_encoded_custom_connector_fires_custom_connector_and_is_not_unclassified()
+    {
+        var r = One(B.Empty() with
+        {
+            Workflows = [Flow("Custom", refs: [("a", "demo_a", "shared_new-api-5f0123"), ("b", "demo_b", "shared_cat_5fother"), ("c", "demo_c", "shared_office365")])],
+        });
+
+        var driver = Assert.Single(r.LicenceDrivers);
+        Assert.Equal("custom-connector", driver.Id);
+        Assert.Equal(["shared_cat_5fother (inferred from connector id)", "shared_new-api-5f0123 (inferred from connector id)"], driver.Where);
+        Assert.Equal(["shared_office365"], r.NotClassified.Select(n => n.Id));
+        Assert.Empty(r.CustomConnectors);
+    }
+
+    [Fact]
+    public void A_declared_custom_connector_named_with_or_without_its_publisher_prefix_is_listed_once()
+    {
+        var r = One(B.Empty() with
+        {
+            RootComponents = [new RootComponent("372", "ba_api-2dfootball", null)],
+            Workflows = [Flow("Scores", refs: [("a", "demo_a", "shared_api-2dfootball-5f0123456789abcdef"), ("b", "demo_b", "shared_other-5f42")])],
+        });
+
+        Assert.Equal(["ba_api-2dfootball", "shared_other-5f42 (inferred from connector id)"], Assert.Single(r.LicenceDrivers).Where);
+        Assert.Equal(["ba_api-2dfootball", "shared_other-5f42"], r.Connectors.Select(c => c.Id));
+        Assert.Equal([new InventoryCustomConnector("ba_api-2dfootball", true)], r.CustomConnectors);
+    }
+
+    [Theory]
+    [InlineData("new_myapi", "new_myapi", true)]
+    [InlineData("shared_new-myapi-5f0123", "new_myapi", true)]
+    [InlineData("shared_myapi-5f0123", "New_MyApi", true)]
+    [InlineData("shared_my-api-5f0123", "new_my_api", true)]
+    [InlineData("shared_myapi-5f0123", "myapi", true)]
+    [InlineData("shared_myapi-5f0123", "_myapi", false)]
+    [InlineData("shared_myapix-5f0123", "new_myapi", false)]
+    [InlineData("shared_office365", "new_office365", false)]
+    public void MatchesDeclaredCustom_takes_the_name_with_or_without_its_publisher_prefix(string id, string name, bool expected) =>
+        Assert.Equal(expected, InventoryReport.MatchesDeclaredCustom(id, name));
+
+    [Theory]
+    [InlineData(1, "desktop flow action in agent flow 'Agent' action 'Run'")]
+    [InlineData(7, "desktop flow action in flow 'Agent' (modern flow type 7) action 'Run'")]
+    public void A_desktop_flow_call_outside_a_cloud_flow_is_not_classified_and_not_read_without_the_driver(int type, string start)
+    {
+        var r = One(B.Empty() with
+        {
+            Workflows = [Flow("Agent", new() { ["Run"] = Op("RunUIFlow_V2", Apis + "shared_uiflow") }, refs: [("shared_uiflow", "demo_ui", "shared_uiflow")]) with { ModernFlowType = type }],
+        });
+
+        Assert.DoesNotContain("desktop-flow-call", Ids(r));
+        Assert.Equal(["shared_uiflow"], r.Connectors.Select(c => c.Id));
+        Assert.Equal([new InventoryNotClassified("shared_uiflow", InventoryReport.NotClassifiedNote)], r.NotClassified);
+        Assert.Contains(r.NotRead, n => n.StartsWith(start + ": ", StringComparison.Ordinal) && n.EndsWith("so desktop-flow-call is not reported and shared_uiflow is listed as not classified", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Connector_ids_that_redact_alike_get_a_numbered_suffix_and_keep_their_references()
+    {
+        var s = B.Empty() with
+        {
+            Workflows = [Flow("Twins", refs: [("a", "demo_one", $"shared_new-api-{G1}"), ("b", "demo_two", $"shared_new-api-{G2}")])],
+        };
+
+        var r = One(s);
+
+        Assert.Equal(["shared_new-api-[id]", "shared_new-api-[id] (2)"], r.Connectors.Select(c => c.Id));
+        Assert.Equal(["demo_one"], r.Connectors[0].References);
+        Assert.Equal(["demo_two"], r.Connectors[1].References);
+        Assert.Equal(["shared_new-api-[id]", "shared_new-api-[id] (2)"], r.NotClassified.Select(n => n.Id));
+        Assert.Equal([$"shared_new-api-{G1}", $"shared_new-api-{G2}"], One(s, showValues: true).Connectors.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void Markdown_longer_than_the_limit_stops_at_a_whole_line_with_totals_and_the_footer()
+    {
+        var flows = Enumerable.Range(0, 400).Select(n => Flow($"Flow number {n:D4}", new() { ["Get"] = Http("https://api.contoso.com/v1/x") })).ToList();
+        var i = Build(B.Empty() with { Workflows = flows });
+
+        var full = new StringWriter();
+        InventoryReport.WriteMarkdown(full, i);
+        Assert.DoesNotContain("truncated", full.ToString(), StringComparison.Ordinal);
+
+        var w = new StringWriter();
+        InventoryReport.WriteMarkdown(w, i, maxChars: 5_000);
+        var md = w.ToString();
+
+        Assert.True(md.Length <= 5_000, $"length {md.Length}");
+        Assert.Contains("_Report truncated at 5000 characters. In total: 1 solutions, 1 licence drivers, 0 not classified, 0 connectors, 0 custom connectors, 400 HTTP actions, 0 request triggers, 0 child flows, 0 not read. Run with --format json for the full report._\n", md, StringComparison.Ordinal);
+        Assert.EndsWith("\n" + InventoryReport.Footer + "\n", md, StringComparison.Ordinal);
+        Assert.StartsWith(full.ToString()[..md.IndexOf("\n_Report truncated", StringComparison.Ordinal)], md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ResolveHostConnector_prefers_exact_connection_key_over_api_segment_match_and_handles_request_apiconnection()
+    {
+        // Reversed connectionReferences order: "other" references shared_uiflow first, "shared_uiflow" references shared_office365 second.
+        var flowReversed = Flow(
+            "Reversed",
+            refs: [("other", "cr_other", "shared_uiflow"), ("shared_uiflow", "cr_o365", "shared_office365")],
+            actions: new()
+            {
+                ["Call"] = new
+                {
+                    type = "OpenApiConnection",
+                    inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "shared_uiflow" } },
+                },
+            });
+
+        var reversedReport = One(B.Empty() with { Workflows = [flowReversed] });
+        Assert.DoesNotContain(reversedReport.LicenceDrivers, d => d.Id == "desktop-flow-call");
+
+        // Exact key with null/empty ApiName stays unresolved rather than stealing another entry's matching ApiName.
+        var flowNullApi = new Workflow(
+            G1,
+            "NullKeyApi",
+            5,
+            1,
+            "Workflows/NullKeyApi.json",
+            JsonSerializer.Serialize(new
+            {
+                properties = new
+                {
+                    connectionReferences = new Dictionary<string, object>
+                    {
+                        ["other"] = new { api = new { name = "shared_uiflow" } },
+                        ["shared_uiflow"] = new { connection = new { connectionReferenceLogicalName = "cr_bad" } },
+                    },
+                    definition = new
+                    {
+                        triggers = new { },
+                        actions = new
+                        {
+                            Call = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "shared_uiflow" } } },
+                        },
+                    },
+                },
+            }));
+
+        var nullKeyReport = One(B.Empty() with { Workflows = [flowNullApi] });
+        Assert.DoesNotContain(nullKeyReport.LicenceDrivers, d => d.Id == "desktop-flow-call");
+        Assert.Contains(nullKeyReport.NotRead, n => n.Contains("has no readable connector id", StringComparison.Ordinal));
+
+        // Ref-only Request trigger with kind ApiConnection resolves through connectionName without apiId.
+        var reqTrigger = Flow(
+            "ReqTrigger",
+            refs: [("myref", "cr_teams", "shared_teams")],
+            triggers: new()
+            {
+                ["When"] = new { type = "Request", kind = "ApiConnection", inputs = new { host = new { connectionName = "myref" } } },
+            });
+        var reqReport = One(B.Empty() with { Workflows = [reqTrigger] });
+        Assert.Contains(reqReport.Connectors, c => c.Id == "shared_teams");
+        Assert.Empty(reqReport.NotRead);
+
+        // Ordinal exact key match beats case-insensitive collision regardless of property order; ambiguous case-only match reports uncertainty.
+        foreach (var reversed in new[] { false, true })
+        {
+            var refs = reversed
+                ? new Dictionary<string, object> { ["key"] = new { api = new { name = "shared_uiflow" } }, ["KEY"] = new { api = new { name = "shared_office365" } } }
+                : new Dictionary<string, object> { ["KEY"] = new { api = new { name = "shared_office365" } }, ["key"] = new { api = new { name = "shared_uiflow" } } };
+
+            var exactFlow = new Workflow(
+                G1,
+                "ExactKey",
+                5,
+                1,
+                "Workflows/ExactKey.json",
+                JsonSerializer.Serialize(new
+                {
+                    properties = new
+                    {
+                        connectionReferences = refs,
+                        definition = new
+                        {
+                            triggers = new { },
+                            actions = new { Call = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "key" } } } },
+                        },
+                    },
+                }));
+            Assert.Contains(One(B.Empty() with { Workflows = [exactFlow] }).LicenceDrivers, d => d.Id == "desktop-flow-call");
+
+            var ambigFlow = new Workflow(
+                G2,
+                "AmbigKey",
+                5,
+                1,
+                "Workflows/AmbigKey.json",
+                JsonSerializer.Serialize(new
+                {
+                    properties = new
+                    {
+                        connectionReferences = refs,
+                        definition = new
+                        {
+                            triggers = new { },
+                            actions = new { Call = new { type = "OpenApiConnection", inputs = new { host = new { operationId = "RunUIFlow_V2", connectionName = "KeY" } } } },
+                        },
+                    },
+                }));
+            var ambigReport = One(B.Empty() with { Workflows = [ambigFlow] });
+            Assert.DoesNotContain(ambigReport.LicenceDrivers, d => d.Id == "desktop-flow-call");
+            Assert.Contains(ambigReport.NotRead, n => n.Contains("has no readable connector id", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"properties":null}""")]
+    [InlineData("""{"properties":{"definition":null}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Empty":{}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":null}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":" "}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"L":{"type":"Foreach"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"U":{"type":"Until"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true}}}}}""")]
+    public void Malformed_cloud_flow_envelope_throws_InvalidDataException(string clientData)
+    {
+        var bad = new Workflow(G1, "BadEnv", 5, 1, "Workflows/BadEnv.json", clientData);
+
+        var ex = Assert.Throws<InvalidDataException>(() => One(B.Empty() with { Workflows = [bad] }));
+        Assert.StartsWith("demo: Workflows/BadEnv.json:", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Category_5_workflow_without_client_data_adds_not_read_note_and_keeps_agent_flow_driver()
+    {
+        var missingBody = new Workflow(G1, "NoBodyFlow", 5, 1, "Other/Customizations.xml", null);
+        var missingAgentBody = new Workflow("22222222-2222-4333-8444-955566677788", "NoBodyAgentFlow", 5, 1, "Other/Customizations.xml", null, ModernFlowType: 1);
+
+        var report = One(B.Empty() with { Workflows = [missingBody, missingAgentBody] });
+
+        Assert.Contains(report.NotRead, n => n.Contains("NoBodyFlow", StringComparison.Ordinal));
+        Assert.Contains(report.NotRead, n => n.Contains("NoBodyAgentFlow", StringComparison.Ordinal));
+        var driver = Assert.Single(report.LicenceDrivers);
+        Assert.Equal("agent-flow", driver.Id);
+        Assert.Equal(["flow 'NoBodyAgentFlow'"], driver.Where);
+    }
+
+    [Fact]
+    public void Manifest_declared_workflow_without_metadata_adds_not_read_note_while_matched_workflows_stay_clean()
+    {
+        var s = B.Empty() with
+        {
+            RootComponents = [new RootComponent("29", null, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", 0)],
+        };
+
+        var report = One(s);
+        Assert.Contains(report.NotRead, n => n.Contains("declared in the solution manifest has no workflow metadata", StringComparison.Ordinal));
+
+        var matchedClassic = new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "Classic", 0, 1, "Other/Customizations.xml", null);
+        var clean = One(s with { Workflows = [matchedClassic] });
+        Assert.Empty(clean.NotRead);
+
+        var absentCategory = One(s with { Workflows = [new Workflow("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "NoCat", null, 1, "Other/Customizations.xml", null, ModernFlowType: 1)] });
+        Assert.Contains(absentCategory.NotRead, n => n.Contains("its Category is absent", StringComparison.Ordinal));
+        Assert.Empty(absentCategory.LicenceDrivers);
+    }
+
+    [Theory]
+    [InlineData("c2c2c2c2-2222-4333-8444-955566677788")]
+    [InlineData("{C2C2C2C2-2222-4333-8444-955566677788}")]
+    public void Child_flow_requires_category5_local_cloud_flow_while_classic_and_external_stay_null(string callRef)
+    {
+        const string canonicalId = "c2c2c2c2-2222-4333-8444-955566677788";
+        var parent = Flow("Parent", new() { ["Call"] = new { type = "Workflow", inputs = new { host = new { workflowReferenceName = callRef } } } });
+
+        var localCloud = One(B.Empty() with { Workflows = [parent, new Workflow(canonicalId, "CloudChild", 5, 1, "Workflows/child.json", null)] });
+        Assert.Equal([new InventoryChildFlow("Parent", "CloudChild")], localCloud.ChildFlows);
+
+        var localClassic = One(B.Empty() with { Workflows = [parent, new Workflow(canonicalId, "ClassicChild", 0, 1, "Workflows/classic.xaml", null)] });
+        Assert.Equal([new InventoryChildFlow("Parent", null)], localClassic.ChildFlows);
+
+        var externalDep = One(B.Empty() with { Workflows = [parent], MissingDependencies = [B.Dep("29", null, canonicalId)] });
+        Assert.Equal([new InventoryChildFlow("Parent", null)], externalDep.ChildFlows);
+    }
+
+    [Fact]
+    public void Data_only_builtin_payload_host_apiId_does_not_report_connector_or_aiBuilder()
+    {
+        var flow = Flow("PayloadTest", new()
+        {
+            ["DataverseStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps" } } },
+            ["SpoofCompose"] = new { type = "Compose", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_sql", operationId = "aibuilderpredict_test" } } },
+            ["SpoofVar"] = new { type = "InitializeVariable", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_teams" } } },
+        });
+
+        var report = One(B.Empty() with { Workflows = [flow] });
+        Assert.Equal(["shared_commondataserviceforapps"], report.Connectors.Select(c => c.Id));
+        Assert.Empty(report.LicenceDrivers);
+        Assert.DoesNotContain(report.LicenceDrivers, d => d.Id == "ai-builder-action");
+
+        var realAi = Flow("RealAi", new()
+        {
+            ["DataverseStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps", operationId = "aibuilderpredict_test" } } },
+        });
+        var aiReport = One(B.Empty() with { Workflows = [realAi] });
+        Assert.Contains(aiReport.LicenceDrivers, d => d.Id == "ai-builder-action");
+
+        var realSql = Flow("RealSql", new()
+        {
+            ["DataverseStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps" } } },
+            ["SqlStep"] = new { type = "OpenApiConnection", inputs = new { host = new { apiId = "/providers/Microsoft.PowerApps/apis/shared_sql" } } },
+        });
+        var realReport = One(B.Empty() with { Workflows = [realSql] });
+        Assert.Equal(["shared_commondataserviceforapps", "shared_sql"], realReport.Connectors.Select(c => c.Id).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Malformed_child_wrapper_stays_unresolved_and_duplicate_orphan_type29_roots_collapse()
+    {
+        const string childId = "c2c2c2c2-2222-4333-8444-955566677788";
+        var parent = Flow("Parent", new() { ["Call"] = new { type = "Workflow", inputs = new { host = new { workflowReferenceName = $"({childId}}}" } } } });
+        var child = new Workflow(childId, "CloudChild", 5, 1, "Workflows/child.json", null);
+        var report = One(B.Empty() with
+        {
+            Workflows = [parent, child],
+            RootComponents =
+            [
+                new RootComponent("29", null, "aaaaaaaa-1111-4222-8333-444455556666"),
+                new RootComponent("29", null, "{AAAAAAAA111142228333444455556666}"),
+            ],
+        });
+
+        Assert.Equal([new InventoryChildFlow("Parent", null)], report.ChildFlows);
+        var orphanNote = Assert.Single(report.NotRead, n => n.Contains("declared in the solution manifest has no workflow metadata", StringComparison.Ordinal));
+        Assert.Contains("[id]", orphanNote, StringComparison.Ordinal);
     }
 }

@@ -18,11 +18,17 @@ public static class PlanStatusReport
         foreach (var p in plans)
         {
             // File names come from the folder being checked; Clean keeps a name with a line break from starting a line of its own.
+            var statusText = p.SignOff switch
+            {
+                "changed" => $"{p.Status} (not valid: changed since sign-off)",
+                "without-tool" => $"{p.Status} (not valid: signed without the tool)",
+                _ => p.Status,
+            };
             writer.WriteLine(p.Malformed
                 ? $"{Clean(p.Path)}: malformed header"
                 : p.Status is null
                     ? $"{Clean(p.Path)}: plan.md not read"
-                    : $"{Clean(p.Path)}: {p.Status}, review {p.Review}, {Plural(p.OpenQuestions, "open question")}, {Plural(p.AdminQuestions, "admin question")}");
+                    : $"{Clean(p.Path)}: {statusText}, review {p.Review}, {Plural(p.OpenQuestions, "open question")}, {Plural(p.AdminQuestions, "admin question")}");
             foreach (var r in p.Reports)
             {
                 // The state is text from the report; null (not stated, or not read) is printed as it is, except for review.md, which has no state line unless a reviewer adds one.
@@ -63,6 +69,7 @@ public static class PlanStatusReport
                 status = p.Status,
                 review = p.Review,
                 signedOff = p.SignedOff,
+                signOff = p.SignOff,
                 environment = p.Environment,
                 depth = p.Depth,
                 supersedes = p.Supersedes,

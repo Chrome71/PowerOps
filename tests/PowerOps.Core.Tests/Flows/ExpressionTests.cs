@@ -236,10 +236,6 @@ public class ExpressionTests
         Assert.Contains("xml", ex.Message);
     }
 
-    [Fact]
-    public void Function_names_are_case_sensitive() =>
-        Assert.Throws<UnsupportedException>(() => Eval("Concat('a', 'b')"));
-
     // ---- accessors
 
     [Theory]
@@ -561,6 +557,10 @@ public class ExpressionTests
     [InlineData("equals('abc', 'abc')", "true")]
     [InlineData("equals('abc', 'ABC')", "false")] // not on Learn; plan "Not on Learn" (ordinal)
     [InlineData("equals(1, 1.0)", "true")] // numbers by value
+    [InlineData("equals(9223372036854775808, 9223372036854775809)", "false")]
+    [InlineData("equals(1.00000000000000000001, 1.0)", "false")]
+    [InlineData("equals(json('1e999'), json('1e1000'))", "false")]
+    [InlineData("equals(createArray(1.00000000000000000001), json('[1.0]'))", "false")]
     [InlineData("equals(1, 2)", "false")]
     [InlineData("equals(false, 0)", "false")]
     [InlineData("equals(true, 'true')", "false")]
@@ -588,6 +588,9 @@ public class ExpressionTests
     [InlineData("greater('b', 'a')", "true")]
     [InlineData("greater('B', 'a')", "false")] // not on Learn; plan "Not on Learn" (ordinal: 'B' < 'a')
     [InlineData("greater(1.5, 1)", "true")]
+    [InlineData("greater(9223372036854775809, 9223372036854775808)", "true")]
+    [InlineData("greater(1.00000000000000000001, 1.0)", "true")]
+    [InlineData("greater(json('1e1000'), json('1e999'))", "true")]
     [InlineData("greater(5, 5)", "false")]
     public void Greater(string expression, string expectedJson) => AssertEval(expression, expectedJson);
 
@@ -623,6 +626,9 @@ public class ExpressionTests
     [InlineData("if(false, 1, null)", "null")]
     [InlineData("if(equals(1, 1), 'yes', json('not json'))", "\"yes\"")] // the capture run M04: only the branch it returns is evaluated
     [InlineData("if(false, triggerOutputs()['nope'], 'no')", "\"no\"")]
+    [InlineData("If(equals(1, 1), 'yes', json('not json'))", "\"yes\"")]
+    [InlineData("IF(false, triggerOutputs()['nope'], 'no')", "\"no\"")]
+    [InlineData("iF(true, createArray(1), triggerOutputs()['nope'])", "[1]")]
     public void If(string expression, string expectedJson) => AssertEval(expression, expectedJson);
 
     [Theory]
@@ -722,6 +728,23 @@ public class ExpressionTests
     // string: https://learn.microsoft.com/azure/logic-apps/expression-functions-reference#string
     [Theory]
     [InlineData("string(10)", "\"10\"")]
+    [InlineData("string(2)", "\"2\"")]
+    [InlineData("string(2.0)", "\"2.0\"")]
+    [InlineData("string(json('2.00'))", "\"2.0\"")]
+    [InlineData("string(1.00000000000000000001)", "\"1.00000000000000000001\"")]
+    [InlineData("string(json('1.00000000000000000001'))", "\"1.00000000000000000001\"")]
+    [InlineData("string(json('[2.00]'))", "\"[2.0]\"")]
+    [InlineData("string(json('{\"n\":2.00}'))", "\"{\\\"n\\\":2.0}\"")]
+    [InlineData("string(json('{\"a\":1e2}'))", "\"{\\\"a\\\":100.0}\"")]
+    [InlineData("string(json('{\"b\":2,\"a\":1}'))", "\"{\\\"a\\\":1,\\\"b\\\":2}\"")]
+    [InlineData("string(json('{\"a\":\"é\"}'))", "\"{\\\"a\\\":\\\"é\\\"}\"")]
+    [InlineData("string(json('{\"a\":\"O\\u0027Brien \\u003Cb\\u003E\\u0026\\u002B\"}'))", "\"{\\\"a\\\":\\\"O'Brien <b>&+\\\"}\"")]
+    [InlineData("string(json('0e99999999999999999999'))", "\"0.0\"")]
+    [InlineData("string(json('1.0e99999999999999999999'))", "\"1.0e+99999999999999999999\"")]
+    [InlineData("string(json('{\"a\":\"😀\",\"b\":\"\\u00a0\"}'))", "\"{\\\"a\\\":\\\"😀\\\",\\\"b\\\":\\\"\\u00a0\\\"}\"")]
+    [InlineData("contains(string(json('{\"a\":\"😀\"}')), '😀')", "true")]
+    [InlineData("string(json('{\"ab\":1,\"AB\":2}'))", "\"{\\\"ab\\\":1,\\\"AB\\\":2}\"")]
+    [InlineData("string(json('{\"AB\":2,\"ab\":1}'))", "\"{\\\"AB\\\":2,\\\"ab\\\":1}\"")]
     [InlineData("string(1.5)", "\"1.5\"")]
     [InlineData("string(true)", "\"True\"")] // not on Learn; plan "Not on Learn"
     [InlineData("string(false)", "\"False\"")]
@@ -729,6 +752,10 @@ public class ExpressionTests
     [InlineData("string('abc')", "\"abc\"")]
     [InlineData("string(createArray(1, 'a'))", "\"[1,\\\"a\\\"]\"")]
     public void String(string expression, string expectedJson) => AssertEval(expression, expectedJson);
+
+    [Fact]
+    public void Padded_zero_exponent_normalizes_losslessly() =>
+        AssertEval($"string(json('1e{new string('0', 10_001)}'))", "\"1.0\"");
 
     [Fact]
     public void String_of_an_object_is_compact_json()
@@ -1609,6 +1636,32 @@ public class ExpressionTests
     public void EvaluateCondition_object_form(string condition, string expectedJson) =>
         AssertJson(expectedJson, Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
 
+    [Theory]
+    [InlineData("""{"equals":[{"empty":false},{"empty":false}]}""", "true")]
+    [InlineData("""{"equals":[{"contains":"text"},{"contains":"text"}]}""", "true")]
+    [InlineData("""{"equals":[{"contains":"text"},{"contains":"other"}]}""", "false")]
+    [InlineData("""{"equals":[{"not":"text"},{"not":"text"}]}""", "true")]
+    [InlineData("""{"equals":[{"not":true},false]}""", "false")]
+    [InlineData("""{"equals":[{"empty":[""]},true]}""", "true")]
+    [InlineData("""{"equals":[{"not":"@equals(1, 2)"},true]}""", "true")]
+    [InlineData("""{"equals":[{"not":{"equals":[1,2]}},true]}""", "true")]
+    [InlineData("""{"equals":[{"not":[{"equals":[1,1]}]},false]}""", "true")]
+    public void EvaluateCondition_takes_a_one_key_operator_object_as_a_condition_only_in_operator_shape(string condition, string expectedJson) =>
+        AssertJson(expectedJson, Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
+
+    // A literal object whose one key is an operator with an array value is built with json(), which an operand evaluates and never reads as a condition.
+    [Theory]
+    [InlineData("""{"equals":["@json('{\"equals\":[1,2]}')","@json('{\"equals\":[1,2]}')"]}""", "true")]
+    [InlineData("""{"equals":["@json('{\"equals\":[1,2]}')",false]}""", "false")]
+    [InlineData("""{"equals":["@json('{\"equals\":[1,2]}')",{"equals":[1,2]}]}""", "false")]
+    [InlineData("""{"contains":["@json('{\"equals\":[1,2]}')","equals"]}""", "true")]
+    public void EvaluateCondition_keeps_a_json_built_operator_object_a_literal(string condition, string expectedJson) =>
+        AssertJson(expectedJson, Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
+
+    [Fact]
+    public void EvaluateCondition_of_a_json_built_operator_object_is_that_object() =>
+        AssertJson("""{"equals":[1,2]}""", Expression.EvaluateCondition(JsonValue.Create("@json('{\"equals\":[1,2]}')"), Ctx));
+
     [Fact]
     public void EvaluateCondition_array_literal_argument_is_a_literal()
     {
@@ -1643,6 +1696,23 @@ public class ExpressionTests
         Assert.Throws<UnsupportedException>(() => Expression.EvaluateCondition(JsonNode.Parse("""{"and":[{"nope":[1]}]}"""), Ctx));
     }
 
+    [Theory]
+    [InlineData("""{"equals":[{"status":"ok"},{"status":"ok"}]}""")]
+    [InlineData("""{"equals":[{"body":"ok"},{"body":"@concat('o','k')"}]}""")]
+    [InlineData("""{"contains":[[{"items":[1,2]}],{"items":[1,2]}]}""")]
+    public void EvaluateCondition_one_property_object_arguments_that_are_not_operators_are_literals(string condition) =>
+        AssertJson("true", Expression.EvaluateCondition(JsonNode.Parse(condition), Ctx));
+
+    [Fact]
+    public void EvaluateCondition_nested_operators_are_calls_in_any_argument() =>
+        AssertJson("true", Expression.EvaluateCondition(JsonNode.Parse("""{"equals":[{"not":{"equals":[1,2]}},true]}"""), Ctx));
+
+    [Theory]
+    [InlineData("formatdatetime('2026-01-02T03:04:05Z','yyyy')", "\"2026\"")]
+    [InlineData("TOLOWER('AB')", "\"ab\"")]
+    [InlineData("Concat('a', 'b')", "\"ab\"")]
+    public void Function_names_are_case_insensitive(string expression, string expected) => AssertEval(expression, expected);
+
     [Fact]
     public void EvaluateCondition_object_needs_exactly_one_function() =>
         Assert.Throws<ExpressionException>(() => Expression.EvaluateCondition(JsonNode.Parse("""{"equals":[1,1],"not":true}"""), Ctx));
@@ -1673,6 +1743,9 @@ public class ExpressionTests
             CultureInfo.CurrentCulture = new CultureInfo("de-DE");
 
             Assert.Equal("1.5", Expression.ToText(JsonValue.Create(1.5)));
+            Assert.False(ExpressionFunctions.TryLong(JsonValue.Create(2.0d), out _));
+            Assert.Throws<UnsupportedException>(() => Eval("int(2.0)"));
+            Assert.Throws<ExpressionException>(() => Eval("take('abc', 2.0)"));
             AssertEval("concat('v=', 1.5)", "\"v=1.5\"");
             AssertEval("addDays('2018-03-15T00:00:00Z', 1)", "\"2018-03-16T00:00:00.0000000Z\"");
             AssertEval("greater(1.5, 1)", "true");

@@ -95,21 +95,56 @@ public class ZipReaderTests
         Assert.Null(Assert.Single(wfs, w => w.Id == "bb-22").PrimaryEntity);
     }
 
-    [Fact]
-    public void Ignores_entries_with_parent_segments_or_rooted_paths()
+    [Theory]
+    [InlineData("../evil/environmentvariabledefinitions/evil_A/environmentvariabledefinition.xml", "'..' segment")]
+    [InlineData("a/../../environmentvariabledefinitions/evil_B/environmentvariabledefinition.xml", "'..' segment")]
+    [InlineData("/environmentvariabledefinitions/evil_C/environmentvariabledefinition.xml", "rooted path")]
+    [InlineData("\\environmentvariabledefinitions/evil_C/environmentvariabledefinition.xml", "rooted path")]
+    [InlineData("C:/environmentvariabledefinitions/evil_D/environmentvariabledefinition.xml", "rooted path")]
+    [InlineData("./.", "empty name")]
+    public void Refuses_entries_with_parent_segments_rooted_paths_or_empty_names(string entry, string why)
     {
-        const string envDef = "<environmentvariabledefinition schemaname=\"evil_A\" />";
+        using var t = Zip(out var zip, ("solution.xml", SolutionXml.Manifest(prefix: "good")), (entry, "<x />"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+
+        Assert.StartsWith(zip + ": entry ", e.Message);
+        Assert.Contains(why, e.Message);
+    }
+
+    [Fact]
+    public void Dot_segments_and_doubled_slashes_name_the_same_entry_and_two_spellings_of_one_name_are_refused()
+    {
         using var t = Zip(out var zip,
-            ("solution.xml", SolutionXml.Manifest(prefix: "good")),
-            ("../evil/environmentvariabledefinitions/evil_A/environmentvariabledefinition.xml", envDef),
-            ("a/../../environmentvariabledefinitions/evil_B/environmentvariabledefinition.xml", envDef),
-            ("/environmentvariabledefinitions/evil_C/environmentvariabledefinition.xml", envDef),
-            ("C:/environmentvariabledefinitions/evil_D/environmentvariabledefinition.xml", envDef));
+            ("./solution.xml", SolutionXml.Manifest(prefix: "dotted")),
+            ("environmentvariabledefinitions//demo_A/./environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"demo_A\" />"));
 
         var s = ZipReader.Read(zip);
 
-        Assert.Equal("good", s.Publisher.Prefix);
-        Assert.Empty(s.EnvironmentVariables);
+        Assert.Equal("dotted", s.Publisher.Prefix);
+        Assert.Equal("environmentvariabledefinitions/demo_A/environmentvariabledefinition.xml", Assert.Single(s.EnvironmentVariables).File);
+
+        using var dup = Zip(out var dupZip, ("solution.xml", SolutionXml.Manifest()), ("a/b.xml", "<x />"), ("./a//B.xml", "<x />"));
+        Assert.Contains("is listed more than once", Assert.Throws<InvalidDataException>(() => ZipReader.Read(dupZip)).Message);
+    }
+
+    [Fact]
+    public void A_zipped_unpack_folder_is_read_from_other_solution_xml_and_a_root_manifest_wins_when_both_exist()
+    {
+        using var unpacked = Zip(out var zip,
+            ("Other/Solution.xml", SolutionXml.Manifest(prefix: "unpacked")),
+            ("Other/Customizations.xml", "<ImportExportXml><connectionreferences><connectionreference connectionreferencelogicalname=\"demo_ref\" /></connectionreferences></ImportExportXml>"));
+
+        var s = ZipReader.Read(zip);
+
+        Assert.Equal("unpacked", s.Publisher.Prefix);
+        Assert.Equal("Other/Solution.xml", s.ManifestFile);
+        Assert.Equal("demo_ref", Assert.Single(s.ConnectionReferences).LogicalName);
+        Assert.Equal([zip], SolutionDiscovery.Find(zip));
+        Assert.Equal([zip], SolutionDiscovery.Find(Path.GetDirectoryName(zip)!));
+
+        using var both = Zip(out var bothZip, ("solution.xml", SolutionXml.Manifest(prefix: "root")), ("Other/Solution.xml", SolutionXml.Manifest(prefix: "other")));
+        Assert.Equal("root", ZipReader.Read(bothZip).Publisher.Prefix);
     }
 
     [Fact]
@@ -240,5 +275,225 @@ public class ZipReaderTests
 
         Assert.Equal([zip], SolutionDiscovery.Find(t.Path));
         Assert.Equal("Demo", SolutionLoader.Load(zip).UniqueName);
+    }
+
+    [Fact]
+    public void Nonnumeric_workflow_category_is_refused_with_source_member_and_field()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="BadCat"><Category>invalid</Category><JsonFileName>/Workflows/Bad.json</JsonFileName></Workflow></Workflows>""")),
+            ("Workflows/Bad.json", "{}"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("customizations.xml", e.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Category", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Category_zero_workflow_continues_to_load_normally()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="ClassicProcess"><Category>0</Category></Workflow></Workflows>""")));
+
+        var wf = Assert.Single(ZipReader.Read(zip).Workflows);
+        Assert.Equal(0, wf.Category);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<Category/>")]
+    [InlineData("<Category>   </Category>")]
+    public void Json_workflow_without_category_is_refused(string categoryXml)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                "<Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"MissingCat\">" + categoryXml + "<JsonFileName>/Workflows/Http.json</JsonFileName></Workflow></Workflows>")),
+            ("Workflows/Http.json", "{}"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("Category", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<ModernFlowType>unknown</ModernFlowType>")]
+    [InlineData("<ModernFlowType/>")]
+    [InlineData("<ModernFlowType>  </ModernFlowType>")]
+    public void Blank_or_noninteger_modern_flow_type_in_zip_is_refused(string mftXml)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                "<Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"BadMft\"><Category>5</Category>" + mftXml + "</Workflow></Workflows>")));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("ModernFlowType", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Empty_category_element_without_json_is_refused_and_absent_category_is_null()
+    {
+        using var tEmpty = Zip(out var emptyZip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="EmptyCat"><Category/></Workflow></Workflows>""")));
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(emptyZip));
+        Assert.Contains("Category", e.Message, StringComparison.Ordinal);
+
+        using var tAbsent = Zip(out var absentZip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="NoCat"/></Workflows>""")));
+        var wf = Assert.Single(ZipReader.Read(absentZip).Workflows);
+        Assert.Null(wf.Category);
+    }
+
+    [Theory]
+    [InlineData("<Category>0</Category><Category>5</Category>", "Category")]
+    [InlineData("<Category>5</Category><Category>0</Category>", "Category")]
+    [InlineData("<Category>5</Category><ModernFlowType>0</ModernFlowType><ModernFlowType>1</ModernFlowType>", "ModernFlowType")]
+    [InlineData("<Category>5</Category><StateCode>0</StateCode><StateCode>1</StateCode>", "StateCode")]
+    [InlineData("<Category>5</Category><StateCode>1</StateCode><StateCode>0</StateCode>", "StateCode")]
+    public void Duplicate_workflow_metadata_elements_in_zip_throw_InvalidDataException(string elementsXml, string expectedField)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                "<Workflows><Workflow WorkflowId=\"{11111111-1111-1111-1111-111111111111}\" Name=\"DupWf\">" + elementsXml + "<JsonFileName>/Workflows/Http.json</JsonFileName></Workflow></Workflows>")),
+            ("Workflows/Http.json", "{}"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("DupWf", e.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedField, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_workflows_containers_or_ids_in_zip_throw_InvalidDataException()
+    {
+        using var tDupContainer = Zip(out var zipDupContainer,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W0"><Category>0</Category><StateCode>1</StateCode></Workflow></Workflows><Workflows><Workflow WorkflowId="{22222222-2222-2222-2222-222222222222}" Name="W5"><Category>5</Category><StateCode>1</StateCode></Workflow></Workflows>""")));
+        var e1 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupContainer));
+        Assert.Contains("multiple Workflows elements", e1.Message, StringComparison.Ordinal);
+
+        using var tDupIds = Zip(out var zipDupIds,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", SolutionXml.Customizations(
+                """<Workflows><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W0"><Category>0</Category></Workflow><Workflow WorkflowId="{11111111-1111-1111-1111-111111111111}" Name="W5"><Category>5</Category></Workflow></Workflows>""")));
+        var e2 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupIds));
+        Assert.Contains("duplicate WorkflowId", e2.Message, StringComparison.Ordinal);
+
+        const string hyphenated = "11111111-1111-1111-1111-111111111111";
+        const string compact = "11111111111111111111111111111111";
+        const string wrappedCompact = "{" + compact + "}";
+        foreach (var variant in new[] { compact, wrappedCompact })
+        {
+            foreach (var (first, second) in new[] { (hyphenated, variant), (variant, hyphenated) })
+            {
+                using var tDupVariant = Zip(out var zipDupVariant,
+                    ("solution.xml", SolutionXml.Manifest()),
+                    ("customizations.xml", SolutionXml.Customizations(
+                        $"<Workflows><Workflow WorkflowId=\"{first}\" Name=\"W0\"><Category>5</Category></Workflow><Workflow WorkflowId=\"{second}\" Name=\"W1\"><Category>5</Category></Workflow></Workflows>")));
+                var eVariant = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupVariant));
+                Assert.Contains("duplicate WorkflowId", eVariant.Message, StringComparison.Ordinal);
+            }
+        }
+
+        using var tDupRoot = Zip(out var zipDupRoot,
+            ("solution.xml", "<ImportExportXml version=\"9.2.0.0\"><SolutionManifest><UniqueName>DupRoot</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>pub</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher><RootComponents/><RootComponents><RootComponent type=\"29\" id=\"{11111111-1111-1111-1111-111111111111}\" behavior=\"0\"/></RootComponents><MissingDependencies/></SolutionManifest></ImportExportXml>"));
+        var e3 = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zipDupRoot));
+        Assert.Contains("multiple RootComponents elements", e3.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<UniqueName>A</UniqueName><UniqueName>B</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple UniqueName elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Version>2.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple Version elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Managed>1</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple Managed elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><UniqueName>q</UniqueName><CustomizationPrefix>p</CustomizationPrefix></Publisher>", "multiple UniqueName elements")]
+    [InlineData("<UniqueName>A</UniqueName><Version>1.0.0.0</Version><Managed>0</Managed><Publisher><UniqueName>p</UniqueName><CustomizationPrefix>p</CustomizationPrefix><CustomizationPrefix>q</CustomizationPrefix></Publisher>", "multiple CustomizationPrefix elements")]
+    public void Duplicate_manifest_scalar_elements_throw_InvalidDataException(string body, string expectedText)
+    {
+        using var t = Zip(out var zip, ("solution.xml", $"<ImportExportXml version=\"9.2.0.0\"><SolutionManifest>{body}<RootComponents/><MissingDependencies/></SolutionManifest></ImportExportXml>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<type>100000000</type><defaultvalue>hello</defaultvalue><defaultvalue>https://contoso.crm.dynamics.com/api</defaultvalue>", "multiple defaultvalue elements")]
+    [InlineData("<type>100000000</type><defaultvalue>https://contoso.crm.dynamics.com/api</defaultvalue><defaultvalue>hello</defaultvalue>", "multiple defaultvalue elements")]
+    [InlineData("<type>100000000</type><type>100000001</type>", "multiple type elements")]
+    [InlineData("<type>100000000</type><isrequired>0</isrequired><isrequired>1</isrequired>", "multiple isrequired elements")]
+    public void Duplicate_xml_environment_variable_elements_throw_InvalidDataException(string inner, string expectedText)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("environmentvariabledefinitions/demo_var/environmentvariabledefinition.xml", $"<environmentvariabledefinition schemaname=\"demo_var\">{inner}</environmentvariabledefinition>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("environmentvariabledefinition.xml", e.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(
+        "<connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid></connectionreference>"
+        + "<connectionreference connectionreferencelogicalname=\"DEMO_REF\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>",
+        "duplicate connectionreference 'DEMO_REF'")]
+    [InlineData(
+        "<connectionreference connectionreferencelogicalname=\"demo_ref\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>",
+        "multiple connectorid elements")]
+    [InlineData(
+        "<connectionreference connectionreferencelogicalname=\"\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_teams</connectorid></connectionreference>"
+        + "<connectionreference connectionreferencelogicalname=\"\"><connectorid>/providers/Microsoft.PowerApps/apis/shared_sharepointonline</connectorid></connectionreference>",
+        "duplicate connectionreference ''")]
+    public void Duplicate_connection_references_or_connector_ids_throw_InvalidDataException(string connRefsXml, string expectedText)
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("customizations.xml", $"<ImportExportXml><connectionreferences>{connRefsXml}</connectionreferences></ImportExportXml>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains(expectedText, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_canvas_app_connection_references_element_throws_InvalidDataException()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("CanvasApps/demo_app.meta.xml", """<CanvasApp><Name>demo_app</Name><CanvasAppType>0</CanvasAppType><ConnectionReferences>{"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_teams"}}</ConnectionReferences><ConnectionReferences>{"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_sharepointonline"}}</ConnectionReferences></CanvasApp>"""));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("multiple ConnectionReferences elements", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Duplicate_canvas_app_connection_reference_json_key_marks_connections_unread()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("CanvasApps/demo_app.meta.xml", """<CanvasApp><Name>demo_app</Name><CanvasAppType>0</CanvasAppType><ConnectionReferences>{"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_teams"},"k":{"id":"/providers/Microsoft.PowerApps/apis/shared_sharepointonline"}}</ConnectionReferences></CanvasApp>"""));
+
+        var s = ZipReader.Read(zip);
+        var app = Assert.Single(s.CanvasApps);
+        Assert.Null(app.Connections);
+    }
+
+    [Fact]
+    public void Duplicate_xml_environment_variable_schemaname_throws_InvalidDataException()
+    {
+        using var t = Zip(out var zip,
+            ("solution.xml", SolutionXml.Manifest()),
+            ("environmentvariabledefinitions/ev_a/environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"demo_same\"><type>100000000</type></environmentvariabledefinition>"),
+            ("environmentvariabledefinitions/ev_b/environmentvariabledefinition.xml", "<environmentvariabledefinition schemaname=\"DEMO_SAME\"><type>100000000</type></environmentvariabledefinition>"));
+
+        var e = Assert.Throws<InvalidDataException>(() => ZipReader.Read(zip));
+        Assert.Contains("duplicate environmentvariabledefinition", e.Message, StringComparison.Ordinal);
     }
 }

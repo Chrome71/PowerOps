@@ -1,0 +1,8 @@
+EntityRelationship:
+  '@Name': stx_category_stx_item
+  EntityRelationshipType: OneToMany
+  IsCustomizable: 1
+  IntroducedVersion: 1.0
+  ReferencingEntityName: stx_item
+  ReferencedEntityName: stx_category
+  CascadeDelete: Restrict

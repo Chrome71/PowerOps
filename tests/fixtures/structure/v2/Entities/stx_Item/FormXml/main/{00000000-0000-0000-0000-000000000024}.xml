@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<forms>
+  <systemform xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <formid>{00000000-0000-0000-0000-000000000024}</formid>
+    <IntroducedVersion>1.0</IntroducedVersion>
+    <form>
+      <tabs>
+        <tab IsUserDefined="1" verticallayout="true" id="{00000000-0000-0000-0000-000000000024}">
+          <labels>
+            <label languagecode="1033" description="Reorder" />
+          </labels>
+          <columns>
+            <column width="100%">
+              <sections>
+                <section id="{00000000-0000-0000-0000-000000000091}" showbar="false" showlabel="false">
+                  <rows>
+                    <row>
+                      <cell id="{00000000-0000-0000-0000-000000000092}">
+                        <control datafieldname="stx_name" id="stx_name" />
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+              </sections>
+            </column>
+          </columns>
+        </tab>
+      </tabs>
+    </form>
+  </systemform>
+</forms>

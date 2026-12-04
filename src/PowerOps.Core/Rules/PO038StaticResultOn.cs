@@ -14,5 +14,5 @@ public sealed class PO038StaticResultOn : IRule
 
     public IEnumerable<Finding> Evaluate(Solution solution) =>
         RuleHelpers.CloudFlows(solution).SelectMany(x => x.Flow.Actions.Where(a => a.StaticResult)
-            .Select(a => new Finding(Id, Severity, $"Flow '{x.Workflow.Name}' action '{a.Name}' returns its static result instead of running.", x.Workflow.File, a.Name)));
+            .Select(a => new Finding(Id, Severity, $"Flow '{x.Workflow.Name}' action '{a.Name}' returns its static result instead of running.", x.Workflow.File, a.Name) { Line = a.Line }));
 }

@@ -45,7 +45,7 @@ public sealed class PO022ChildPermissionRoles : IRule, INotChecked
 
             if (!above.Resolved)
             {
-                notes.Add($"PO022 not checked for table permission '{child.Name}': its parent, or a permission above it, is not found in the solution.");
+                notes.Add($"PO022 not checked for table permission '{child.Name}': {above.Unresolved}.");
                 continue;
             }
 

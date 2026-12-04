@@ -41,6 +41,9 @@ public sealed record Solution(
     /// <summary>The canvas apps (name, then the package path) whose metadata names a `CanvasApps/&lt;file&gt;.msapp` the solution doesn't hold, in the layouts that open packages; empty otherwise (M96).</summary>
     public IReadOnlyList<(string Name, string Path)> CanvasAppsWithoutPackage { get; init; } = [];
 
+    /// <summary>The metadata `Name`s (trimmed, `(unnamed)` when empty) of <see cref="CanvasAppsWithoutPackage"/>, as diff keys canvas apps.</summary>
+    internal IReadOnlyList<string> CanvasAppsWithoutPackageKeys { get; init; } = [];
+
     /// <summary>The model-driven app modules of `AppModules/` or the `customizations.xml` `AppModules` element; empty when the solution has none.</summary>
     public IReadOnlyList<AppModule> AppModules { get; init; } = AppModules ?? [];
 
@@ -58,7 +61,52 @@ public sealed record Solution(
 
     /// <summary>The navigation properties of the exported one-to-many relationships, in read order; empty when the solution has none (M79).</summary>
     public IReadOnlyList<NavigationProperty> NavigationProperties { get; init; } = [];
+
+    /// <summary>Each table's `EntitySetName` mapped to its table `Name`, ignoring case; read only for a solution that holds a security role (PO034), else empty.</summary>
+    public IReadOnlyDictionary<string, string> EntitySets { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when loaded with <c>LoadContext.IncludeStructure = true</c> (or constructed directly in tests); false when diff-only structural loading was skipped.</summary>
+    public bool StructureLoaded { get; init; } = true;
+
+    /// <summary>Tables read for structural diff when <see cref="StructureLoaded"/> is true; empty otherwise.</summary>
+    public IReadOnlyList<SolutionTable> Tables { get; init; } = [];
+
+    /// <summary>Relationships of `Other/Relationships/*.xml`, `customizations.xml`, or YAML `entityrelationships/`.</summary>
+    public IReadOnlyList<SolutionRelationship> Relationships { get; init; } = [];
+
+    /// <summary>Model-driven forms read for structural diff when <see cref="StructureLoaded"/> is true; empty otherwise.</summary>
+    public IReadOnlyList<SolutionForm> Forms { get; init; } = [];
+
+    /// <summary>Saved views read for structural diff when <see cref="StructureLoaded"/> is true; empty otherwise.</summary>
+    public IReadOnlyList<SolutionView> Views { get; init; } = [];
+
+    /// <summary>Canonical SHA-256 digests of YAML `&lt;name&gt;_DocumentUri/Src/*.pa.yaml` canvas source trees (excluding `*_EditorState.pa.yaml`), keyed ignoring case by `&lt;CanvasApp&gt;/&lt;Name&gt;`.</summary>
+    public IReadOnlyDictionary<string, string> CanvasSourceDigests { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Per-solution structural read failures recorded during opt-in diff loading; empty when <see cref="StructureLoaded"/> is false.</summary>
+    public IReadOnlyList<UnreadItem> Unread { get; init; } = [];
+
+    /// <summary>Per-solution uncompared elements, folders, or files recorded during opt-in diff loading; empty when <see cref="StructureLoaded"/> is false.</summary>
+    public IReadOnlyList<UncomparedItem> Uncompared { get; init; } = [];
+
+    /// <summary>True when the manifest's `Managed` is `2`: a folder unpacked with `--packagetype Both`, holding the unmanaged files and their `_managed` siblings. <see cref="Managed"/> is false then.</summary>
+    public bool Both { get; init; }
+
+    /// <summary>The structural sets read from the `_managed` files (the unmanaged file where a component has none), for a diff against a managed solution; null unless the folder holds `_managed` siblings and structure was loaded.</summary>
+    public ManagedVariant? ManagedVariant { get; init; }
+
+    /// <summary>The diffed component kinds this solution's layout does not read (`role`, `appModule` and `agent` for the YAML layout), so an empty list of them means "not read", not "none".</summary>
+    public IReadOnlyList<string> UnreadFamilies { get; init; } = [];
 }
+
+/// <summary>The managed flavour of a Both folder's structural sets; `Unread` replaces the form and view items of <see cref="Solution.Unread"/> when it is used.</summary>
+public sealed record ManagedVariant(
+    IReadOnlyList<SolutionForm> Forms,
+    IReadOnlyList<SolutionView> Views,
+    IReadOnlyList<AppModule> AppModules,
+    IReadOnlyList<SiteMap> SiteMaps,
+    IReadOnlyList<Role> Roles,
+    IReadOnlyList<UnreadItem> Unread);
 
 /// <summary>
 /// One navigation property of one exported one-to-many relationship (a relationship read twice gives its rows twice). `Table` is the table it belongs to, as the relationship names it;
@@ -68,9 +116,14 @@ public sealed record NavigationProperty(string Name, string Table, string? Entit
 
 public sealed record Publisher(string UniqueName, string Prefix);
 
-public sealed record RootComponent(string Type, string? SchemaName, string? Id);
+/// <summary>`Behavior` is the integer in `@behavior` (0 include subcomponents, 1 do not, 2 metadata only), null when absent or not an integer.</summary>
+public sealed record RootComponent(string Type, string? SchemaName, string? Id, int? Behavior = null);
 
-public sealed record DependencyNode(string Type, string? SchemaName, string? Id, string? DisplayName, string? Solution);
+public sealed record DependencyNode(string Type, string? SchemaName, string? Id, string? DisplayName, string? Solution)
+{
+    /// <summary>The `parentSchemaName` of a subcomponent (such as a column's table), null when absent.</summary>
+    public string? Parent { get; init; }
+}
 
 public sealed record MissingDependency(DependencyNode Required, DependencyNode Dependent);
 
@@ -85,14 +138,21 @@ public sealed record EnvironmentVariable(
     string File,
     string? ValuesFile = null);
 
-/// <summary>One Power Fx formula (a property value starting with `=`) of a canvas app; `Control` is the app, screen, component or control that holds it.</summary>
-public sealed record CanvasFormula(string App, string Control, string Property, string Formula, string File);
+/// <summary>One Power Fx formula (a property value starting with `=`) of a canvas app; `Control` is the app, screen, component or control that holds it, and `Container` the App, screen or component definition it sits in (null when not known).</summary>
+public sealed record CanvasFormula(string App, string Control, string Property, string Formula, string File, string? Container = null)
+{
+    /// <summary>The `Src/*.pa.yaml` entry of an `.msapp` the formula was read from; null for a formula read from a file of its own.</summary>
+    internal string? Member { get; init; }
+
+    /// <summary>The `/`-separated names from <see cref="Container"/> down to <see cref="Control"/> (a `/` or `%` in a name escaped as `%2F` or `%25`); null when not known.</summary>
+    internal string? ControlPath { get; init; }
+}
 
 /// <summary>
 /// `PrimaryEntity` is the `PrimaryEntity` text, null when missing, empty or `none` (cloud flows export `none`); a business rule (category 2) acts on that table (M74).
-/// `ModernFlowType` is the `ModernFlowType` integer (0 a Power Automate flow, 1 a Copilot Studio agent flow, 2 a Microsoft 365 Copilot agent flow), null when absent or not an integer (M123).
+/// `ModernFlowType` is the `ModernFlowType` integer (0 a Power Automate flow, 1 a Copilot Studio agent flow, 2 a Microsoft 365 Copilot agent flow), null when absent; non-integer values throw InvalidDataException.
 /// </summary>
-public sealed record Workflow(string Id, string Name, int Category, int? StateCode, string File, string? ClientData, string? PrimaryEntity = null, int? ModernFlowType = null);
+public sealed record Workflow(string Id, string Name, int? Category, int? StateCode, string File, string? ClientData, string? PrimaryEntity = null, int? ModernFlowType = null);
 
 /// <summary>One Power Pages component: `Id` is normalized, `Active` is true unless `statecode` is other than 0, and `Content` is the component's `content` JSON object (empty when it has none).</summary>
 public sealed record PowerPageComponent(string Id, int Type, string Name, string? SiteId, bool Active, JsonElement Content, string File);
@@ -102,13 +162,83 @@ public sealed record AppModule(string UniqueName, IReadOnlyList<string> SiteMaps
 {
     /// <summary>The normalized ids of the roles in its `AppModuleRoleMaps` (role template ids or role ids), empty ones skipped; empty when it has no role map.</summary>
     public IReadOnlyList<string> Roles { get; init; } = [];
+
+    /// <summary>The `schemaName`s of its type-1 (table) components, empty ones skipped; read by PO034, not compared by diff (its digests cover them).</summary>
+    public IReadOnlyList<string> Tables { get; init; } = [];
+
+    /// <summary>Canonical SHA-256 digest of app-module settings excluding `SiteMaps`, `Pages`, and `Roles`.</summary>
+    public string SettingsDigest { get; init; } = "";
+
+    /// <summary>Canonical SHA-256 digest covering sorted `SiteMaps`, `Pages`, `Roles`, and <see cref="SettingsDigest"/>.</summary>
+    public string Digest { get; init; } = "";
 }
 
 /// <summary>A security role: `Id` is normalized, `Name` trimmed, `Privileges` the trimmed names of its `RolePrivilege` elements in file order, null when the role has no `RolePrivileges` element. `File` is its `Roles/&lt;name&gt;.xml` or the `customizations.xml`.</summary>
-public sealed record Role(string Id, string Name, IReadOnlyList<string>? Privileges, string File);
+public sealed record Role(string Id, string Name, IReadOnlyList<string>? Privileges, string File)
+{
+    /// <summary>Ordered `(Name, Level)` pairs of `RolePrivilege` elements (preserving duplicates for diff key rejection; absent levels map to `"(none)"`).</summary>
+    public IReadOnlyList<(string Name, string Level)> PrivilegeLevels { get; init; } = [];
+
+    /// <summary>Canonical SHA-256 digest of role settings excluding `RolePrivileges` and `@name`.</summary>
+    public string SettingsDigest { get; init; } = "";
+
+    /// <summary>Canonical SHA-256 digest of role settings excluding `RolePrivileges` (retaining `@name`).</summary>
+    public string BodyDigest { get; init; } = "";
+}
+
+public sealed record SolutionTable(string Name, string File, string SettingsDigest, string? RibbonDigest, IReadOnlyList<SolutionColumn> Columns)
+{
+    /// <summary>True for a segmented table: its `Entity` has no `EntityInfo` (so no settings or columns) but readable forms, views or ribbon, which diff still compares.</summary>
+    public bool Partial { get; init; }
+}
+
+public sealed record SolutionColumn(string LogicalName, string? Type, string? RequiredLevel, string SettingsDigest, string Digest);
+
+public sealed record SolutionRelationship(string Name, string? Type, string? Referencing, string? Referenced, string SettingsDigest, string Digest, string File);
+
+public sealed record SolutionForm(string Id, string Table, string Kind, string Digest, string File)
+{
+    /// <summary>The file stem (or YAML folder) the form was read from, without `_managed`; null for a form inline in `customizations.xml`.</summary>
+    internal string? Stem { get; init; }
+
+    /// <summary>The digest of the form with every `label` element's `description` removed; null when not computed.</summary>
+    internal string? StructureDigest { get; init; }
+
+    /// <summary>Each `label` element's `description` ("" when absent), in document order; null when not computed.</summary>
+    internal IReadOnlyList<string>? LabelDescriptions { get; init; }
+}
+
+public sealed record SolutionView(string Id, string Table, string? Name, string Digest, string File)
+{
+    /// <summary>The file stem (or YAML folder) the view was read from, without `_managed`; null for a view inline in `customizations.xml`.</summary>
+    internal string? Stem { get; init; }
+}
+
+public sealed record UnreadItem(string Kind, string Key, string Reason)
+{
+    /// <summary>Where an unreadable form or view sat, so diff can hold back the counterpart it may be; never serialized.</summary>
+    internal UnreadScope? Scope { get; init; }
+}
+
+/// <summary>The table, form kind (null for a view) and file stem (null when inline) of an unreadable form or view.</summary>
+internal sealed record UnreadScope(string? Table, string? Kind, string? FileStem);
+
+public sealed record UncomparedItem(string Kind, string Source, int Count)
+{
+    /// <summary>A digest of the item's content, prefixed with how it was computed, so diff can tell two versions apart; null when not computed (over the read budget or unreadable). Not part of equality.</summary>
+    internal string? ContentDigest { get; init; }
+
+    public bool Equals(UncomparedItem? other) => other is not null && (Kind, Source, Count) == (other.Kind, other.Source, other.Count);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, Source, Count);
+}
 
 /// <summary>A site map: `Pages` are the `Page` targets of its `SubArea`s, `GenPageIds` the normalized `GenPageId` targets (generative pages).</summary>
-public sealed record SiteMap(string UniqueName, IReadOnlyList<string> Pages, IReadOnlyList<string> GenPageIds, string File);
+public sealed record SiteMap(string UniqueName, IReadOnlyList<string> Pages, IReadOnlyList<string> GenPageIds, string File)
+{
+    /// <summary>The `Entity` targets of its `SubArea`s, empty ones skipped; read by PO034.</summary>
+    public IReadOnlyList<string> Tables { get; init; } = [];
+}
 
 /// <summary>
 /// A canvas app named by its metadata (`File` is that metadata's path): `Type` is `CanvasAppType` (null when absent or not an integer; 2 is a custom page, 4 a code app),
@@ -144,6 +274,9 @@ public sealed record Agent(string SchemaName, string File, int? AuthenticationMo
 
     /// <summary>True when the instructions come from a Custom GPT component and `configuration.json` has instructions that can't be read or that differ from them, ignoring `\r\n` and trailing line breaks (M51).</summary>
     public bool InstructionsConflict { get; init; }
+
+    /// <summary>The components diff does not compare: type-9 topics and child agents (`Kind` is their kind) and components of another type such as knowledge (`Kind` is `componenttype &lt;n&gt;`), in ordinal order of their file.</summary>
+    public IReadOnlyList<AgentComponent> UncomparedComponents { get; init; } = [];
 }
 
 /// <summary>A Work IQ workload: a type-9 `IQCapability` component with its `capability` and `access` (M51). `File` is its `data`.</summary>

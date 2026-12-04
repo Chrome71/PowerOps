@@ -69,15 +69,32 @@ public sealed class ActionScriptTests : IDisposable
     }
 
     [Fact]
-    public void Oversize_comment_is_replaced_by_a_note_and_the_summary_has_the_report()
+    public void Oversize_comment_is_cut_to_whole_lines_with_a_note_and_the_summary_has_the_report()
     {
+        const string Note = "\n_The PowerOps report is too long for a comment; this is its start, and the whole report is in the job summary of this run._\n";
         var markdown = "## PowerOps diff\n\n" + new string('x', 70000) + "\n";
 
         var run = RunComment(list: "[]", markdown: markdown);
 
         Assert.Equal(0, run.Code);
-        Assert.Equal(Marker + "\nThe PowerOps report is too long for a comment; it is in the job summary of this run.\n", run.Posted);
+        Assert.Equal(Marker + "\n## PowerOps diff\n\n" + Note, run.Posted);
         Assert.Equal(markdown, File.ReadAllText(run.Summary));
+
+        // Many short rows: the excerpt keeps whole rows up to the cut, and no cut character.
+        var rows = "## PowerOps diff\n\n" + string.Concat(Enumerable.Range(0, 5000).Select(i => $"| added | é{i:D5} |\n"));
+        var cut = RunComment(list: "[]", markdown: rows);
+
+        Assert.True(cut.Posted.Length < 65000);
+        Assert.EndsWith(" |\n" + Note, cut.Posted);
+        Assert.DoesNotContain('�', cut.Posted);
+
+        // One line with no line end: the cut keeps the line and drops only the character it split (byte 60000 is the lead byte of an é).
+        var line = RunComment(list: "[]", markdown: "x" + new string('é', 40000));
+        Assert.Equal(Marker + "\nx" + new string('é', 29999) + Note, line.Posted);
+
+        // A cut that ends on a whole character keeps it.
+        var whole = RunComment(list: "[]", markdown: new string('é', 40000));
+        Assert.Equal(Marker + "\n" + new string('é', 30000) + Note, whole.Posted);
     }
 
     [Fact]

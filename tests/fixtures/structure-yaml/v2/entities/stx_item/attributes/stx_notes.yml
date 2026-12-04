@@ -1,0 +1,10 @@
+attribute:
+  '@PhysicalName': stx_Notes
+  Type: ntext
+  Name: stx_notes
+  LogicalName: stx_notes
+  RequiredLevel: none
+  displaynames:
+    displayname:
+      '@description': Notes
+      '@languagecode': 1033

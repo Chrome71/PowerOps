@@ -1,0 +1,8 @@
+EntityRelationship:
+  '@Name': stx_reorder_stx_item
+  EntityRelationshipType: OneToMany
+  IsCustomizable: 1
+  IntroducedVersion: 1.0
+  ReferencingEntityName: stx_item
+  ReferencedEntityName: owner
+  CascadeDelete: NoCascade

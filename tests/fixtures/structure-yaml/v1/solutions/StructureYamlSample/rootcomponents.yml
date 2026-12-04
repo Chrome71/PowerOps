@@ -1,0 +1,8 @@
+RootComponents:
+  RootComponent:
+  - '@type': 1
+    '@schemaName': stx_item
+    '@behavior': 0
+  - '@type': 1
+    '@schemaName': stx_legacy
+    '@behavior': 0

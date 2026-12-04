@@ -10,7 +10,7 @@ public sealed class PO011FlowOff : IRule
 
     public string Title => "Cloud flow is turned off";
 
-    public string Fix => "Turn the flow on before export, or remove it from the solution if it is no longer needed.";
+    public string Fix => "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.";
 
     public IEnumerable<Finding> Evaluate(Solution solution) =>
         solution.Workflows

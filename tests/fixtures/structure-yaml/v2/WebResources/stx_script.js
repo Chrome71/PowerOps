@@ -1,0 +1,1 @@
+// synthetic uncompared web resource

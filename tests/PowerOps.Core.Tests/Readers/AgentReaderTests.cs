@@ -68,7 +68,10 @@ public class AgentReaderTests
         {
             var both = Both(t);
             var (folder, zip) = (Assert.Single(both[0].Agents), Assert.Single(both[1].Agents));
-            Assert.Equal(folder with { Tools = [], UnreadFiles = [], OtherComponents = [], Capabilities = [], ActionDialogs = [] }, zip with { Tools = [], UnreadFiles = [], OtherComponents = [], Capabilities = [], ActionDialogs = [] });
+            Assert.Equal(
+                folder with { Tools = [], UnreadFiles = [], OtherComponents = [], Capabilities = [], ActionDialogs = [], UncomparedComponents = [] },
+                zip with { Tools = [], UnreadFiles = [], OtherComponents = [], Capabilities = [], ActionDialogs = [], UncomparedComponents = [] });
+            Assert.Equal(folder.UncomparedComponents, zip.UncomparedComponents);
             Assert.Equal(folder.Tools, zip.Tools);
             Assert.Equal(folder.ActionDialogs, zip.ActionDialogs);
             Assert.Equal(folder.Capabilities, zip.Capabilities);

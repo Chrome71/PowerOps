@@ -90,12 +90,13 @@ Read-only and offline by default. Only `deploy apply --apply` and `settings appl
 | [`deploy apply`](docs/COMMANDS.md#deploy-apply) | Imports a reviewed plan; refuses if the target or files changed |
 
 <details>
-<summary>More commands (14): planning, settings, drift, inventory, and agent plumbing</summary>
+<summary>More commands (15): planning, settings, drift, inventory, and agent plumbing</summary>
 
 | Command | What it does |
 |---|---|
 | [`rules`](docs/COMMANDS.md#rules) | Lists every rule with its severity, title, and fix |
 | [`inventory`](docs/COMMANDS.md#inventory) | Lists connectors and premium licence drivers |
+| [`dlp`](docs/COMMANDS.md#dlp) | Evaluates solution connectors against a dated DLP policy snapshot |
 | [`drift`](docs/COMMANDS.md#drift) | Compares one solution across environments or saved snapshots |
 | [`plan status`](docs/COMMANDS.md#plan-and-skills) | Checks every plan under `docs/plans/` |
 | [`plan sign-off`](docs/COMMANDS.md#plan-and-skills) | Writes status, date, and body hash into a plan header |

@@ -2,7 +2,7 @@ using PowerOps.Core.Model;
 
 namespace PowerOps.Core.Rules;
 
-public sealed class PO019WebApiWildcardFields : IRule
+public sealed class PO019WebApiWildcardFields : IRule, INotChecked
 {
     public string Id => "PO019";
 
@@ -14,11 +14,15 @@ public sealed class PO019WebApiWildcardFields : IRule
 
     public IEnumerable<Finding> Evaluate(Solution solution) =>
         PowerPages.WebApiTables(solution)
-            .Where(t => t.Enabled is not null && t.Fields is { } f && PowerPages.Str(f, "value")!.Trim() == "*")
+            .Where(t => !t.Unsure && t.Enabled is not null && t.Fields is { } f && PowerPages.Str(f, "value")!.Trim() == "*")
             .Select(t => new Finding(
                 Id,
                 Severity,
                 $"Site setting '{t.Fields!.Name}' is '*' with the Web API enabled for '{t.Table}', which Power Pages no longer supports; list the columns before Production.",
                 t.Fields.File,
                 t.Fields.Name));
+
+    // Two active values for one setting can't be told apart offline, so the table is neither a finding nor a pass.
+    public IEnumerable<string> NotChecked(Solution solution) =>
+        PowerPages.WebApiTables(solution).Where(t => t.Unsure).Select(t => t.ConflictNote);
 }

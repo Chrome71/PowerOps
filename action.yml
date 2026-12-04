@@ -75,7 +75,7 @@ runs:
         PO_PATH: ${{ inputs.path }}
         PO_BASELINE: ${{ inputs.baseline }}
         PO_REDACT: ${{ inputs.redact }}
-      run: bash "$GITHUB_ACTION_PATH/action/analyze.sh" none --format markdown | bash "$GITHUB_ACTION_PATH/action/summary.sh"
+      run: bash "$GITHUB_ACTION_PATH/action/analyze.sh" none --format markdown --out "$RUNNER_TEMP/powerops-summary.md" && bash "$GITHUB_ACTION_PATH/action/summary.sh" < "$RUNNER_TEMP/powerops-summary.md"
 
     - name: Annotations
       shell: bash

@@ -13,6 +13,7 @@ powerops rules                        # list every rule with its severity, title
 powerops diff old.zip new.zip         # compare two versions component by component (zip or unpacked folder; --format text|json|markdown, --out <file>)
 powerops manifest path/to/unpacked    # list a solution's files with a SHA-256 for each and one digest (a .zip prints its SHA-256); with two unpacked folders, compare them file by file; --format json prints the same as JSON
 powerops inventory path/to/solution    # what a solution connects to and what makes it premium: connectors, HTTP actions, request triggers, child flows, licence drivers (--format text|json|markdown, --out <file>, --show-values)
+powerops dlp path/to/solution --policies policies.json   # check a solution against a dated DLP policy snapshot (--environment <id>, --format text|json, --out <file>)
 powerops test path/to/solution --tests tests/flows   # run offline flow tests (*.flowtest.json) against the cloud flows, with mocked connector actions (--format text|json|markdown, --out <file>)
 powerops settings generate path/to/solution --out deploymentsettings.json   # pac deployment settings with empty values to fill in
 powerops settings validate path/to/solution --settings deploymentsettings.json   # missing or extra entries, empty connection ids and values
@@ -38,9 +39,9 @@ powerops mcp                          # run an MCP server over stdio for agents:
 Every file PowerOps writes (`--out`, `--save`, the baseline file, the plan that `plan sign-off` edits, the skill files of `skills install`) goes through one rule.
 A target that is a symbolic link is refused with exit `2` and an `error:` line, before the command does its work, and the file behind the link is not touched; for `skills install` that includes a link at a skill file or at a folder on the way down from the repo folder (the repo folder itself may be a link), so `.agents/skills` as a link to `.claude/skills` is refused too.
 
-A target that is a file the command was given as an input is refused the same way: an `analyze`, `baseline` or `inventory` zip, `--baseline`, the two solutions of `diff`, the path of `test`, the solution of `settings generate`, an `--env` snapshot file of `drift`, the plan file of `deploy apply`.
+A target that is a file the command was given as an input is refused the same way: an `analyze`, `baseline`, `inventory` or `dlp` zip, `--baseline`, the `--policies` snapshot of `dlp`, the two solutions of `diff`, the path of `test`, the solution of `settings generate`, an `--env` snapshot file of `drift`, the plan file of `deploy apply`.
 
-The files a scan found count too: the zips and `solution.yml` files that `analyze`, `baseline`, `diff`, `inventory` and `test` found under a folder, the `*.flowtest.json` files `test` found, and the zips and settings files in the folder of `deploy plan` or beside the plan file of `deploy apply`; each command lists them before the refusal, which stays before its work and before any read of a tenant.
+The files a scan found count too: the zips and `solution.yml` files that `analyze`, `baseline`, `diff`, `inventory`, `dlp` and `test` found under a folder, the `*.flowtest.json` files `test` found, and the zips and settings files in the folder of `deploy plan` or beside the plan file of `deploy apply`; each command lists them before the refusal, which stays before its work and before any read of a tenant.
 The files a reader opens inside an unpacked solution folder do not count, so a report can still be written into the folder it scanned, as the Action does with `powerops-plan.json`.
 `plan sign-off` through a linked `plan.md` exits `3`, as it does for a linked plan it reads.
 
@@ -176,11 +177,13 @@ A Copilot Studio workspace in `.mcs.yml` form is read after `pac copilot pack` m
 
 `baseline [path...] [--out <file>]` runs the same analysis and writes the findings it found to a JSON file (default `powerops-baseline.json`).
 A finding matches the baseline on solution unique name, rule id, component and message, not on file, so a baseline made from an exported zip also works for the unpacked folder.
-An unreadable or invalid baseline file is a usage error (exit `2`).
+The baseline lists each finding as often as it occurs, and an entry accepts one finding, so a third identical finding is new against a baseline that lists two; a baseline written before this lists identical findings once, so run `baseline` again to accept them all.
+An unreadable or invalid baseline file is a usage error (exit `2`), and `baseline` replaces each URL on stderr with a placeholder, as `analyze` does.
 
 ### Output
 
-In SARIF a file under the current folder has a relative URI, and one outside it (an absolute path, or one through `..`) has an absolute `file:` URI, which code scanning makes relative to the repository it checked out.
+Markdown on stdout longer than 60,000 characters becomes an excerpt that fits in a pull request comment: the summary, then whole rows of findings, errors first, and a note on how many it left out; `--out` keeps the whole report.
+In SARIF a file under the current folder has a relative URI, and one outside it (an absolute path, or one through `..`) has an absolute `file:` URI, which code scanning makes relative to the repository it checked out. Every result carries `region.startLine` (which GitHub Code Scanning requires): unpacked flow findings give the action, trigger or parameter line in the flow JSON, non-flow findings give line `1`, and `.zip` findings keep line `1` on the `.zip` archive while `logicalLocations` names the component file inside it.
 
 A rule whose input is outside the export, such as a view or a parent permission that is not in the solution, prints a `note:` line on stderr instead of a finding, and the exit code doesn't change; at most 20 such lines are printed, as with the notes about links inside a solution, then one line gives the count of the rest and the rules they belong to, such as `note: and 7 more checks not done (PO022, PO023)`.
 The `note:` lines of rules that did not check something, not the notes about links, are also all in the JSON as `notChecked` on each solution, in SARIF as `toolExecutionNotifications` (level `note`) of the run's one invocation, and in the Markdown as a `Not checked:` list under each solution.
@@ -197,7 +200,7 @@ A zip with two entries of the same name, and a flow file with a duplicate JSON k
 
 ## rules
 
-The rules, with a page for each: [docs/rules/](rules/README.md).
+`rules [--format text|json]` lists every rule with its severity, title, fix and docs link (`--json` is the older spelling of `--format json`, and wins over `--format text`). The rules, with a page for each: [docs/rules/](rules/README.md).
 
 ## diff
 
@@ -216,30 +219,47 @@ Options:
 
 ### What it does
 
-It loads both solutions and compares the solution unique name, version, managed flag and publisher, root components, missing dependencies, connection references, environment variables, flows, canvas apps, and Copilot Studio agents (their instructions and Work IQ workloads) and agent tools (their action, MCP flag and mode, and for an `McpTool` of the new authoring UI also its connection reference and operation id), read as `analyze` reads them (so keys that start with `@` or `#` in an agent's YAML are read as names, and only a key that is not plain text or is empty leaves a tool file unread and its tool uncompared).
+It loads both solutions (with structural loading enabled) and compares:
+
+- the solution unique name, version, managed flag and publisher,
+- root components, missing dependencies, connection references, environment variables, flows and canvas apps (including YAML `canvasapps/<n>/<n>_DocumentUri/Src/*.pa.yaml` formulas, excluding `*_EditorState.pa.yaml`, folded into the canvas app's canonical digest),
+- Copilot Studio agents (their instructions and Work IQ workloads) and agent tools (their action, MCP flag and mode, and for an `McpTool` of the new authoring UI also its connection reference and operation id), read as `analyze` reads them (so keys that start with `@` or `#` in an agent's YAML are read as names, and only a key that is not plain text or is empty leaves a tool file unread and its tool uncompared),
+- and the eight structural component kinds: `table` (including `RibbonDiff` / `ribbondiff.yml`), `column` (type, requiredness and canonical settings), `relationship` (`type`, `referencing`, `referenced` and canonical settings), `role` (`name` and canonical settings), `rolePrivilege` (`level`), `form`, `view` and `appModule` (`siteMaps`, `pages`, `roles` and canonical settings). In the YAML layout, `role` and `appModule` files stay uncompared (`notCompared` / `uncompared`).
+
+When a parent `table` is added or removed as a whole, its child `column`, `form` and `view` items are suppressed (`table` only, carrying the composite subtree digest); when a parent `role` is added or removed as a whole, its child `rolePrivilege` items are suppressed (`role` only, carrying the composite role + privileges digest). Duplicate case-insensitive keys within one side are rejected and recorded in `unread` (`duplicate-key`) for those eight new kinds; existing kinds keep first-wins matching.
 
 For an agent it compares its instructions (the text of its single Custom GPT component, or of `configuration.json`'s segments when it has no such component), its tools, and its Work IQ workloads (`IQCapability` components, matched by schema name and compared by capability and access, inside the agent's change as `IQCapability <schema name>: <capability> <access> → <capability> <access>`; a workload change carries no risk label).
 The logical name of an `McpTool`'s connection reference is printed when it changes.
 
-File paths, ordering, flow JSON key order and whitespace, `operationMetadataId` in an action's or a trigger's `metadata` under `properties.definition` (nested actions included; it is compared anywhere else, and in a flow of any other layout), and XML whitespace in canvas app metadata are not differences, so a folder and its exported zip compare equal.
+File paths, file names, ordering (tables, columns, privileges, app-module role/site-map/page sets), flow JSON key order (except relative order within case-insensitive key collision groups, which affects simulator property lookup) and whitespace, `operationMetadataId` in an action's or a trigger's `metadata` under `properties.definition` (nested actions included; it is compared anywhere else, and in a flow of any other layout), XML attribute order, namespace-declaration placement and insignificant whitespace are not differences, so a folder and its exported zip of the same layout compare equal on structural components.
 Classic workflows and business rules are compared by name, category and state only (their XAML is not read).
 Environment variable current values are reported as changed, added or removed but never printed.
-A canvas app whose `AppVersion` timestamp changed is reported as republished, since an edit changes the app package and the timestamp.
+A canvas app whose `AppVersion` timestamp changed is reported as republished, since an edit changes the app package and the timestamp (two spellings of one instant are not a change).
+A canvas app's meta XML and its source are compared apart: the source is the `Src/*.pa.yaml` files inside its `.msapp` package (or the YAML layout's `Src` folder above), and its digest is compared only when both versions hold readable source.
+When only one version does, the app's formulas are not compared and that is not reported as `definition changed`: a `file` entry `CanvasApps/<app> (source)` in `uncompared` and a `canvas app '<app>' source: only the <old|new> version holds readable .pa.yaml source` line in `notCompared` say so.
+When neither does and a version's metadata names a `CanvasApps/<file>.msapp` package the solution doesn't hold (canvas packages are kept out of Git by default), the same `file` entry, on the side or sides that lack the package, and a `canvas app '<app>' source: neither version holds readable .msapp source` line say so.
+A form whose two versions differ only in `label` descriptions that the managed one leaves empty is not changed when one solution is managed and the other unmanaged: a managed export empties some of them. A label text that changed, a label emptied between two solutions of one flavour, and any other edit are still `definition changed`.
+
+A solution exported as both flavours (`<Managed>2</Managed>` in `Solution.xml`, a folder with `_managed.xml` siblings) is compared in the flavour of its counterpart: its `_managed` files against a managed solution, its unmanaged files against an unmanaged one, and it differs from neither in the managed flag.
+Two such folders are compared in both flavours, also when only one of them holds `_managed.xml` files (the other's managed flavour is then its unmanaged files): the managed flavour of `form`, `view`, `appModule`, `role` and `rolePrivilege` too, and of an added or removed `table`, whose digest covers its forms and views; a change only that flavour holds is marked `(managed variant)`; an unreadable `_managed.xml` file is reported in `unread` like any other.
+
+A table of a segmented solution (a type 1 root component with behavior 1 or 2, an `Entity.xml` with no `EntityInfo`) is partial: its settings and columns are not compared and it gets no `missing-entity-info`, but its forms, views and ribbon are, so a form or view gained or lost is reported either way.
 
 ### Output
 
 Some changes carry a risk label:
 
-- `removed-component` (a managed upgrade deletes components that are no longer in the new version, [per Microsoft Learn](https://learn.microsoft.com/en-us/power-platform/alm/solution-concepts-alm)),
+- `removed-component` (a managed upgrade deletes components that are no longer in the new version, [per Microsoft Learn](https://learn.microsoft.com/en-us/power-platform/alm/solution-concepts-alm); emitted for removed `table`, `column`, `relationship`, `role`, `form`, `view` and `appModule` as well as existing component kinds, and not for `rolePrivilege`),
 - `flow-state` (a cloud flow was turned on or off),
 - `connection-reference` and `environment-variable` (added or removed),
 - `agent-tool` (an agent tool was added or removed, or its mode, whose credentials it uses, changed),
 - `agent-instructions` (an agent's instructions changed; the text is never printed)
 - and `same-version` (on every change when the two solutions have the same unique name, ignoring case, and equal versions, compared as `deploy plan` compares them: `deploy plan` would `skip` a zip built from the new one, so raise the version; the label belongs to the pair, so it is on every change of such a diff and a consumer may read it from any one).
 
-Markdown is cut at a whole row below 60,000 characters, with a note on how many changes were left out, so it fits in a pull request comment.
+When `changes` is empty and `notCompared` is non-empty, text and Markdown summarize the run as `no changes in the parts compared; <n> not compared` instead of `no changes`.
+Markdown is cut at a whole row below 60,000 bytes of UTF-8, with a note on how many changes were left out, so it fits in a pull request comment; the cap holds with `--out` too (unlike `analyze --out`, which writes the whole Markdown report), so use `--format json` for the whole list; when it is cut, the changes with a risk other than `same-version` come first, and the not-compared list keeps at most 20 lines and a quarter of the room.
 JSON follows [docs/schemas/diff.schema.json](schemas/diff.schema.json).
-Its `schemaVersion` is 3 (`deploy plan` is at 3, `drift` and `inventory` at 2, and every other output is at 1): version 2 added the `agent` and `agentTool` components and the two agent risk labels, version 3 added the `same-version` risk label, and neither removed or renamed anything, so a consumer that checks the version accepts 3, and one that validates the output takes the new schema ([Versioning](schemas/README.md#versioning)).
+Its `schemaVersion` is 9 (`deploy plan` is at 3, `inventory` at 3, `drift` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, version 4 added the eight structural component kinds, top-level `canonicalizerVersion`, `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes, version 5 moved `canonicalizerVersion` to `2` and added the `uncompared` kind `componentFamily`, version 6 moved `canonicalizerVersion` to `3` so workflow digests encode `Workflow.ModernFlowType`, version 7 moved `canonicalizerVersion` to `4` for canonical JSON float hashing in workflows, version 8 moved `canonicalizerVersion` to `5` to preserve relative order within case-insensitive JSON key collision groups and normalize all-zero mantissas and padded/huge exponents consistently across diff and simulator (workflow digests cover `(StateCode, ModernFlowType, ClientData)` and intentionally exclude display `Name` and `Category`, which remain semantic-field diffs), and version 9 moved `canonicalizerVersion` to `6` to preserve member order of workflow action maps (`properties.definition.actions` and nested action blocks) matching `FlowSimulator`'s ready-action scheduling order while keeping data objects order-insensitive ([Versioning](schemas/README.md#versioning)).
 
 ### Exit codes
 
@@ -247,13 +267,15 @@ Exit codes: `0` no differences, `1` differences found, `2` usage error (bad opti
 
 ### Limits
 
-It does not compare an agent's authentication mode, recognizer, settings other than the instructions (such as the model and web search), components of a type other than topics and tools, a tool's or workload's name, description or state, or an `McpTool`'s `connectorId` (its connection reference is compared).
-An empty `notCompared` therefore means the instructions, tools and Work IQ workloads were read, not that the agent is equal.
+Forms (`systemform`), views (`savedquery`), ribbons (`RibbonDiffXml`) and the remaining settings of tables, columns, relationships, roles and app modules are compared canonically only (`definition changed`), never with their XML/FetchXML content printed.
+Classic workflows and business-rule XAML files are compared by name, category and state only.
+It also does not compare an agent's authentication mode, recognizer, settings other than the instructions (such as the model and web search), components of a type other than topics and tools, a tool's or workload's name, description or state, or an `McpTool`'s `connectorId` (its connection reference is compared).
+An empty `notCompared` (`complete: true`) therefore means every compared file and structural part was read and no uncompared folder, file or element was present, not that business-rule XAML or ignored agent settings are equal.
 
-An agent whose instructions it can't read in one of the two versions (no single Custom GPT component whose instructions are text, and no `configuration.json` segments it reads: only `StaticSegment` items with text are read), an agent whose Custom GPT component sits beside `configuration.json` instructions that differ from it or can't be read (only the component's are compared), or whose type-9 components are of a kind it doesn't read (any kind but `TaskDialog`, `McpTool` and `IQCapability` with the fields it reads, topics (`AdaptiveDialog`) and child agents (`AgentDialog`), such as the other tool kinds of the GitHub Copilot harness), is listed as not compared: one `note:` line on stderr per item (at most 20, then a count), the JSON's `notCompared` and a `Not compared:` list in the Markdown above the table.
-The exit code doesn't change, so `no changes` beside such a note means those parts were not compared, not that they are equal.
-
-It does not compare security roles, tables, columns, forms, views or app modules and their role maps, or other components it does not read yet, so its `no changes` says nothing about them.
+Remaining files, folders, uncompared `Customizations.xml` / `Other/*.xml` elements (including `WebResources/`, `PluginAssemblies/`, `AppModuleSiteMaps/`, binary `.msapp` packages, `Workflows/*.xaml`, and YAML `roles/` and `appmodules/`), unreadable or over-budget structural files (`unreadable-xml`, `missing-entity-info`, `read-budget`), duplicate structural keys (`duplicate-key`), and unreadable agent instructions or unsupported agent subcomponent kinds are reported in `notCompared` (as well as `unread` / `uncompared` in JSON, setting `complete: false`): one `note:` line on stderr per item (at most 20, then a count), and a `Not compared:` list in Markdown above the table.
+The exit code doesn't change, so `no changes in the parts compared; <n> not compared` means those parts were unread or not compared, not that they are equal.
+An uncompared folder, file or element that both versions hold carries a digest of its content (the files' bytes, or the canonical element and, in a zip, the web resource files it names), read within what the diff budget has left; when both digests were read the same way and differ, its `notCompared` line ends with ` (content differs)`. JSON keeps its shape: the flag is only in that line.
+When comparing an unpacked XML solution or exported zip directly against a Dataverse Git YAML solution, canonical/composite digests can report `definition changed` where exported XML includes elements or child ordering that YAML omits, and YAML `roles/` and `appmodules/` stay in `uncompared`.
 
 ## manifest
 
@@ -269,7 +291,7 @@ The exit codes and the stderr notes do not change.
 
 ### What it does
 
-`diff` compares only what its section lists; `manifest` is the check for the rest of a solution (security roles, tables, forms, views, app modules), because it says whether any file of it differs.
+`diff` compares what its section lists; `manifest` is the check for the rest of a solution (web resources, plug-in assemblies, site maps, business-rule XAML, binary `.msapp` packages and exact file bytes), because it says whether any file of it differs. Because `manifest` hashes the raw file tree or zip bytes without parsing solution XML, YAML manifests or flow JSON, inputs with semantic duplicates rejected by `analyze`, `inventory`, `dlp` or `diff` still exit `0` here.
 
 ### Output
 
@@ -309,7 +331,7 @@ The read has the caps of `analyze` (100,000 files, 50 MB for a file, 256 MB in a
 
 ### Options
 
-- `--format text|json|markdown` (default `text`). JSON has `schemaVersion` 2 and follows [inventory.schema.json](schemas/inventory.schema.json); Markdown is one table per section, for a pull request.
+- `--format text|json|markdown` (default `text`). JSON has `schemaVersion` 3 and follows [inventory.schema.json](schemas/inventory.schema.json); Markdown is one table per section, for a pull request, at most 60,000 characters, with `--out` too: a longer report stops at a whole line and ends with the totals of every section and a note to use `--format json`.
 - `--out <file>` writes the report to the file instead of stdout, under the rule in [Writing files](#writing-files).
 - `--show-values` prints the host of each literal HTTP endpoint, and names as written.
 
@@ -318,21 +340,22 @@ The read has the caps of `analyze` (100,000 files, 50 MB for a file, 256 MB in a
 Per solution, in this order:
 
 - `licenceDrivers`: the drivers that fire, from a closed set, each with what it needs, its Learn sources, the date they were checked (`verified`) and what fires it (`where`):
-  - `http-action`: an `Http` or `HttpWebhook` action. Sources: [license designation](https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation), [HTTP Webhook connector](https://learn.microsoft.com/training/modules/http-connectors/2-webhook), [Types of Power Automate licenses](https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types).
-  - `custom-connector`: a custom connector, in the solution or named by a missing dependency or a canvas app. Sources: license designation, Types of Power Automate licenses.
+  - `http-action`: an `Http` or `HttpWebhook` action, or a `Request` trigger whose `kind` is `Http` ("When an HTTP request is received"). Sources: [license designation](https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation), [HTTP Webhook connector](https://learn.microsoft.com/training/modules/http-connectors/2-webhook), [Types of Power Automate licenses](https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types).
+  - `custom-connector`: a custom connector, in the solution or named by a missing dependency or a canvas app, or a connector id that is not declared but reads as a custom connector's (it holds `-5f` or `_5f`, or does not start with `shared_`), the same test `dlp` uses. Sources: license designation, Types of Power Automate licenses.
   - `dataverse-in-canvas-app`: a canvas app (not a custom page or a code app) with a Dataverse table or connection. Source: [Power Apps licensing FAQs](https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq).
   - `model-driven-app`: an app module. Source: Power Apps licensing FAQs.
+  - `code-app`: a code app (an app of type 4). Source: [Power Apps code apps overview](https://learn.microsoft.com/power-apps/developer/code-apps/overview).
   - `desktop-flow-call`: a cloud flow action that runs a desktop flow (`RunUIFlow_V2`, or the deprecated `ExecuteDesktopUIFlow`). Sources: [Desktop flows connector](https://learn.microsoft.com/connectors/uiflow/), [Failed license check on a desktop flow run](https://learn.microsoft.com/troubleshoot/power-platform/power-automate/desktop-flows/desktop-flow-run-time-license-check), Types of Power Automate licenses.
   - `agent-flow`: a cloud flow whose `ModernFlowType` is 1, a Copilot Studio agent flow, billed in Copilot Credits. Sources: [Agent flows overview](https://learn.microsoft.com/microsoft-copilot-studio/flows-overview), [Billing rates and management](https://learn.microsoft.com/microsoft-copilot-studio/requirements-messages-management), [Agent flows FAQ](https://learn.microsoft.com/microsoft-copilot-studio/flows-faqs).
   - `ai-builder-action`: an action whose `operationId` starts with `aibuilderpredict_`, in a cloud flow or an agent flow. Sources: [End of AI Builder credits](https://learn.microsoft.com/ai-builder/endofaibcredits), [Licensing and AI Builder credits](https://learn.microsoft.com/ai-builder/credit-management), [Overview of licensing](https://learn.microsoft.com/ai-builder/administer-licensing).
 
-  An agent flow's actions fire neither `http-action` nor `desktop-flow-call`: an agent flow needs no Power Automate licence and can't call a desktop flow. They are still listed in the sections below.
+  An agent flow's actions and triggers fire neither `http-action` nor `desktop-flow-call`: an agent flow needs no Power Automate licence. They are still listed in the sections below. A desktop flow action (`shared_uiflow`) in an agent flow, or in a flow of another `ModernFlowType`, puts `shared_uiflow` under `notClassified` and a `desktop flow action in agent flow '<name>' action '<action>': ...` sentence under `notRead`.
 - `notClassified`: every other connector, with `tier not classified: check the connector's reference page`. PowerOps ships no connector tier list.
-- `connectors`: each connector id (the last segment of the id, in lower case) with the connection references that name it and its users (flows, canvas apps, custom pages, code apps, agent tools). A custom connector's ids are gathered under its name.
+- `connectors`: each connector id (the last segment of the id, in lower case) with the connection references that name it and its users (flows, canvas apps, custom pages, code apps, agent tools). A flow's connectors come from its connection references and from the `inputs.host.apiId` of its actions and triggers under `/apis/`; another host path, such as the operation group `providers/Microsoft.ProcessSimple/operationGroups/aibuilder`, counts through the connection reference its `connectionName` names, and is a `notRead` sentence when none backs it. A custom connector's ids are gathered under its name. Two ids that print alike after redaction get ` (2)`, ` (3)` ... in the order of the ids before redaction, so no id repeats in `connectors` or `notClassified`.
 - `customConnectors`, `httpActions` (flow, action, type and endpoint: `literal`, `variable` for flow parameters such as environment variables, or `expression`), `requestTriggers` (with their `kind`), `childFlows` (the called flow's name, or a flow not in this solution).
-- `notRead`: what was not read, also printed as `note:` lines on stderr: canvas apps, model-driven apps and agents of a YAML-layout solution, a canvas app whose connections or tables can't be read, and a cloud flow whose `ModernFlowType` is neither 0 nor 1 (`flow '<name>' has modern flow type <n>, which is neither a cloud flow nor a Copilot Studio agent flow and whose licensing no source states, so its drivers are not reported`), which fires no driver.
+- `notRead`: what was not read, also printed as `note:` lines on stderr: canvas apps, model-driven apps and agents of a YAML-layout solution, a canvas app whose connections or tables can't be read, a workflow declared in the solution manifest (`type="29"`) with no workflow metadata in the solution (`workflow '<id>' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported`), a workflow whose `Category` element is absent (`workflow '<name>': its Category is absent, so its connectors and drivers are not reported`), a cloud flow whose definition is not present (`cloud flow '<name>': its definition is not present, so its connectors and body-derived drivers are not reported`), a cloud flow whose `ModernFlowType` is neither 0 nor 1 (`flow '<name>' has modern flow type <n>, which is neither a cloud flow nor a Copilot Studio agent flow and whose licensing no source states, so its drivers are not reported`), which fires no driver, a desktop flow action outside a cloud flow, and an action or trigger whose host path is outside `/apis/` with no connection reference behind it.
 
-A missing driver doesn't mean no premium licence is needed: the text and Markdown end with a line that says so. The "When an HTTP request is received" trigger is listed under `requestTriggers` but is not a driver, because Learn doesn't call it premium.
+A missing driver doesn't mean no premium licence is needed: the text and Markdown end with a line that says so.
 
 ### Redaction
 
@@ -342,9 +365,46 @@ By default, URLs, GUIDs (with or without hyphens and braces) and email addresses
 
 `0` with a report (never `1`: it is not a check); `2` for a path that does not exist, no solution found, or a refused `--out`; `3` for an unreadable solution or flow (the message starts with the solution path, then the flow file).
 
+## dlp
+
+### Synopsis
+
+`dlp [path...] --policies <file> [--environment <id>] [--format text|json] [--out <file>] [--fail-on prohibited|incomplete]` evaluates discovered solutions offline and read-only against one dated, closed-schema snapshot of the classic data policies covering an environment ([dlp-snapshot.schema.json](schemas/dlp-snapshot.schema.json)), taking the same `path` arguments as `analyze` and `inventory` (default `.`).
+
+### Options
+
+- `--policies <file>`: required closed-schema JSON snapshot of the target environment's data policies (`schemaVersion` 1, read up to 4 MB, UTF-8 BOM and CRLF accepted, duplicate JSON keys and unknown properties rejected).
+- `--environment <id>`: optional target environment id (trimmed, case-insensitive match against the snapshot's `environment.id`). An empty value or mismatch exits `2`.
+- `--format text|json` (default `text`): JSON has `schemaVersion` 1 and follows [dlp.schema.json](schemas/dlp.schema.json). `dlp` has no `--show-values` option. The MCP tool `dlp` returns this JSON, without `--out`.
+- `--out <file>` writes the report to the file instead of stdout, under the rule in [Writing files](#writing-files); the snapshot file and the zips and `solution.yml` files found count as inputs.
+- `--fail-on prohibited|incomplete` (default `incomplete`): the lowest overall verdict that exits `1`. With `prohibited`, an `incomplete` result exits `0`; the report still says `incomplete`.
+
+### Output
+
+`dlp` prints one result per evaluated resource across all discovered solutions (cloud flows, canvas apps, custom pages, code apps, Copilot Studio `agentTool` references, and unused or unreadable solution connection references) and one overall result: `permitted`, `prohibited` (blocked connector, mixed business and non-business connectors in one resource including canvas `Tables` Dataverse usage, or conflict between policies), or `incomplete` (`prohibited` > `incomplete` > `permitted`).
+
+In text mode it prints `solution: <path> (<uniqueName>)` for each loaded solution, `<solution> <kind> '<name>' [<connectors or none>]: <result>` (with reasons in parentheses when non-permitted) for each resource, `note: <reason>` lines for solution- or snapshot-wide coverage gaps, and a final `dlp: <result> for <environment name> (policies captured <capturedAt>)` summary line. In JSON mode, `solutions` lists each discovered solution with its redacted `uniqueName` and its display `path` (relative with `/` when under the current folder, otherwise as discovered with `/` and any trailing separator trimmed — showing a YAML solution's root folder rather than `solution.yml`).
+
+### Redaction
+
+Policy and connector-group matching runs on raw connector ids before redaction. In stdout reports, `solutions[].uniqueName`, `solution`, `resources[].name`, `resources[].connectors[]`, connector ids inside `reasons`, and skipped symbolic-link paths pass through `inventory`'s default redaction (`[redacted URL]`, `[id]`, `[redacted address]`) after stripping control and format characters (`TextReport.Clean`); `dlp` forwards skipped-link and `notRead` notes to stderr with identical redaction and wraps stderr in URL redaction. By contrast, `environment.id`, `environment.name`, `solutions[].path`, policy `name`, and `unsupported[].kind` are stripped of control and format characters without URL/GUID redaction so callers see exact environment, path, and policy labels. The snapshot `source` string is validated on load and never printed on stdout or stderr, and snapshot parse errors omit inner exceptions and raw field values even when `POWEROPS_DEBUG=1` is set.
+
+### Exit codes
+
+`0` when the overall `result` is `permitted`, or `incomplete` with `--fail-on prohibited`; `1` when overall `result` is `prohibited`, or `incomplete` under the default `--fail-on incomplete` (fail-closed); `2` for usage errors (`--policies` missing, missing file or pointing to a folder, empty or mismatched `--environment`, unknown `--format` or `--fail-on`, missing `path`, no solutions found, or a refused `--out`); `3` for an unreadable or schema-invalid snapshot file or an unreadable solution or flow.
+
+### Limits
+
+- **Snapshot only, no age gate:** `dlp` evaluates only the supplied snapshot and does not contact a live tenant (`pac admin` is not run). Callers check `capturedAt` to decide whether the snapshot is stale.
+- **Connectors a policy can't block:** Microsoft lists connectors that a classic data policy can't block, Dataverse and the Microsoft 365 standard ones among them (such as Office 365 Outlook, Office 365 Users, SharePoint, OneDrive for Business, Teams, Excel Online (Business), Approvals, Planner and Power BI) ([Connector classification](https://learn.microsoft.com/power-platform/admin/dlp-connector-classification)). `dlp` holds the 25 connector ids that page names (verified against Learn on 2026-12-02). Under `defaultGroup: "blocked"` such a connector that the policy doesn't list is read as Non-Business, not blocked. A connector the policy names in `blocked` is still blocked: the explicit entry is checked first.
+- **Mistyped policy environments:** a mistyped environment id inside an `"only"` policy's `environments` list makes that policy not apply without warning. Always pass `--environment <id>` and verify snapshot inputs.
+- **Fail-closed offline coverage:** whenever at least one resource or overall gap exists, covered unverified surfaces report `incomplete` rather than `permitted` (unless an applicable policy already returns `prohibited`): `enumeration` not `"complete"`, `advancedConnectorPolicies` not `"none"`, applicable policy `scope: "unknown"`, an unlisted standard connector when `defaultGroup` is `null`, an unlisted custom connector (in that policy's own verdict too), an applicable `unsupported` restriction (such as endpoint filtering or connector action rules), an unreadable connector id, a desktop flow or non-server-side workflow (outside categories 0–4) without readable cloud-flow `ClientData`, an `Http` or `HttpWebhook` flow action or trigger, a `Request` flow trigger, a declared or undeclared custom connector (unlisted custom connectors skip `policy.defaultGroup` offline because snapshots do not expose tenant URL-pattern rules vs environment-level rules), Copilot Studio agents or `agentTool` references, `notRead` items (so YAML-layout solutions always report `incomplete`), or symbolic links skipped inside a solution folder.
+- **Discovery skip rules (`SolutionDiscovery`):** matching `analyze` and `inventory`, symbolic links (reparse points) and inaccessible directories encountered while scanning folders are skipped without appearing in `solutions`, `bin`, `obj`, `.git`, and `node_modules` folders are ignored, folder descent stops once a solution root is found, hitting the 100,000-folder cap exits `3`, and inside a scanned folder a `.zip` without the zip signature or with no root `solution.xml` entry is skipped (whereas an unreadable/over-cap real zip exits `3`, and an explicitly named `.zip` argument is taken as given). Inspect `solutions` (`solution:` lines) to verify every expected solution was loaded.
+- **Unmodeled component types:** readers inspect modeled solution components (cloud flows, canvas/custom-page/code-app metadata, agent `McpTool` references, declared custom connectors, and solution connection references); other solution components are not evaluated.
+
 ## test
 
-`test` runs offline flow tests: [Flow tests](FLOW-TESTS.md).
+`test [path] [--tests <dir>] [--format text|json|markdown] [--out <file>]` runs offline flow tests: [Flow tests](FLOW-TESTS.md).
 
 ## settings generate and settings validate
 
@@ -554,7 +614,7 @@ Friendly names are printed and saved, which is another reason.
 `layers not read` appears for a managed solution whose layer reads were skipped (see the cost below).
 
 When a call fails, the message names the `--env` by position and the read.
-Text forwarded from `pac`, `az` or the Web API goes to stderr only, never to the report or a file, and may repeat an `--env` value or the environment URL.
+Text forwarded from `pac`, `az` or the Web API goes to stderr only, never to the report or a file, as `  | <line>` lines; each line is stripped of control and format characters (`TextReport.Clean`) and then redacted as `inventory` redacts names (`InventoryReport.Redact`: URLs, GUIDs, long hex runs and email addresses replaced), so an `--env` value or the environment URL it repeats is printed as `[redacted URL]`. `deploy` and `settings apply` forward the same way.
 
 JSON follows [docs/schemas/drift.schema.json](schemas/drift.schema.json), and snapshot files follow [docs/schemas/snapshot.schema.json](schemas/snapshot.schema.json).
 
@@ -712,11 +772,11 @@ With no such `docs/plans` it says nothing about reports, and when that folder ca
 The check reads only those reports: it changes neither the report, the plan file, the hash nor the exit code.
 
 For a zip that no report records, it also prints `note: <zip>: ...` lines as evidence, never as a cover.
-For each ready report whose `input:` (a folder or a zip under the repository root) is of a solution with the zip's unique name and still has the digest the report recorded, one note says `docs/plans/<name>: reviewed '<input>' (digest current); diff against the zip: <n> changes besides the managed flag; not compared by diff: security roles, tables, columns, forms, views, app modules and their role maps; this is evidence, not a link` (reviews of one input share a note, which names up to three plan folders and then `and <m> more`; `; diff could not read <k> parts` follows the count when `diff` left a part unread).
+For each ready report whose `input:` (a folder or a zip under the repository root) is of a solution with the zip's unique name and still has the digest the report recorded, one note says `docs/plans/<name>: reviewed '<input>' (digest current); diff against the zip: <n> changes besides the managed flag; business-rule XAML compared by name, category and state only; this is evidence, not a link` (reviews of one input share a note, which names up to three plan folders and then `and <m> more`; `; diff could not read <m> parts` follows when `diff` left a part unread, and `; <k> parts not compared` follows when `diff` left parts uncompared).
 
 When no such input is current but ready reports of that solution name an input that changed since, one line says `<c> ready reports under docs/plans reviewed this solution, each in an input that changed since the review; none was compared with the zip`.
 An input that is missing, is or passes through a symbolic link, leaves the repository or can't be read gives no note and no error.
-A note shows that the reviewed input is unchanged and how many changes `diff` finds between it and the zip; it does not show that the zip equals the input in anything `diff` doesn't compare, and it does not make the review cover the zip.
+A note shows that the reviewed input is unchanged and how many changes `diff` finds between it and the zip; it does not show that the zip equals the input in anything `diff` compares only canonically (or by metadata only, such as business-rule XAML) or does not compare, and it does not make the review cover the zip.
 
 `deploy apply` prints the warning lines, not the notes ([deploy apply](#deploy-apply)).
 The MCP tool `deploy_plan` returns the lines with the JSON, and the Action's job log shows them; the PR comment does not.
@@ -914,7 +974,7 @@ No plan check covers them or the shell routes below, so with the hooks on the us
 
 For an import it allows the call only when all of these hold:
 
-- the call is pac's MCP `solution_import`, or one plain `pac solution import` in a Bash command, with a literal absolute `--path`, an `--environment` that is an id or the https URL of a Dataverse host (no user info, port or path), and optionally `--settings-file` and `--stage-and-upgrade`.
+- the call is pac's MCP `solution_import`, or one plain `pac solution import` that is the whole Bash command (no `;`, `&&`, `||`, `&`, `|`, newline or parentheses around it), with a literal absolute `--path`, an `--environment` that is an id or the https URL of a Dataverse host (no user info, port or path), and optionally `--settings-file` and `--stage-and-upgrade`.
   The options that change only how `pac` waits (`--async`, `--max-async-wait-time`) and `2>&1` are allowed; any other option, a variable, a wildcard, a relative path, a network path or any other redirection blocks.
   In the MCP form every argument is a string, `--async` is `"true"` or `"false"`, a path holds only letters, digits and `/ \ : . _ - ~`, and an unknown key blocks;
 - the dry run of `deploy apply` passes with the call's `--environment` as `--target`: the plan file is readable, not blocked and made by this version, the target has the plan's friendly name, and the hash of the zips, settings files, target and dependencies is the plan's, and each zip the plan imports is covered by both review reports of one plan folder, as `deploy apply --require-reviews` checks it (the block then reads `the dry run did not pass: no review covers <zip>: ...`, after the `warning:` lines);
@@ -945,14 +1005,23 @@ Everything else blocks:
   - `pac copilot publish`,
   - `pac copilot init` (with or without `--environment`),
   - `manage-agent.bundle.js push` and `publish` (the `copilot-studio` plugin's `manage-agent` skill; its other verbs pass when they are the word after the script, and any other call to the bundle is unreadable),
+  - `msagent agent deploy` and `msagent agent package upload` (the preview Copilot Studio CLI; with any options before or between the words, published or not, to any deployment, Dev included, its help too, and as `msagent.exe` or with a path; a msagent call that isn't the route is unreadable when a word isn't literal and plain, holding a variable, a backtick, a `~`, a wildcard, a `^` or `#`, a `~` after its first character, or a leading `@`, when a redirection isn't plain, or when a `(` follows it or a `)` precedes it; in PowerShell only the route's text blocks),
   - `Import-CrmSolution`,
-  - any import in PowerShell,
+  - `pac plugin push`, `pac data import`, `pac solution delete`, `pac solution publish` and `pac connector create`, counted in any command segment that names `pac` (or `Microsoft.PowerApps.CLI` or `Microsoft.PowerApps.CLI.Tool`, which `dnx` runs as pac), holds a non-literal word inside the write subcommand or before it (`$CMD`, `${P}c`, after `$(...)`, `env $P ...`, `if $P ...`, `if true; then $P ...`, `strace $P ...`; except plain `$VAR` option values right after a literal option flag or inline `-o="$ORG"` on `sf`, `docker`, `git` or `gh`, excluding execution/config flags on `git`/`docker` as listed in `docs/HANDOFF.md`, with attached dynamic `-flag` tokens rejected and `git`/`gh` also requiring the write phrase inside one word), or launches an eval wrapper (`sh`, `bash`, `eval`, `watch`, ...) with `$` or backtick expansion or an unknown wrapper option before it in that segment;
+  - the same pac write words also block across segments when the command defines a function or alias with `pac`/dynamic words, runs a built command word (`$P $A` or behind an unknown wrapper option), or passes an open pipeline feeding the eval wrapper (scoped per command list, and failing closed when `#`, `<<`, backslash-newline line continuations, `case` or `esac` also appear before it alongside `|`, while unambiguous literal no-ops like `sh -c 'true'` or `sh -c ':'` with no leading variables/wrappers, input redirection or substitution skip only that coarse prefix heuristic and still block on a genuine open pipe such as `echo "$X" | BASH_ENV=/dev/stdin bash -c 'true'`),
+  - those same write words also block when a command runs a quoted command or backtick substitution naming an eval wrapper (`"$(eval ...)"`, `"$(sh -c ...)"`, `"$(... | sh)"`, `"$(bash -s)"`, or `"$(env -S ...)"`; inspected strictly inside `$(...)` and backtick spans so outer path segments like `.../scripts/bash/...` are ignored) alongside another expansion, pipeline, redirection, `eval`, `env -S`, or `-s` flag, or passes a non-literal, dynamic, or input-redirected (`<<<`, `< <(...)`, or attached `x<<<"$X"`, excluding literal `/dev/null`) `-c` script to an eval wrapper while `$`/backticks and a write word appear in the command,
+  - by contrast, `sh script.sh` on a file written earlier, literal `-c` scripts such as `sh -c 'true' "$FILE"` or `sh -c 'true' </dev/null`, closed earlier pipelines such as `git log | head; sh -c 'true'; ...`, literal `-c 'printenv X'` reading only from env, and standalone single-quoted display-only `cat <<'DELIM'` heredocs with no trailing non-whitespace command, redirection, pipeline or pac-write, import or apply marker stay open (while heredoc bodies in all other commands are scanned as command text), alongside `cd ~/pac && sf data import`, `sf -o "$ORG" data import tree`, `sh -c 'true'; git log -S 'plan sign-off' -- scripts/bash "$FILE"`, `echo 'solution delete notes' | sh -c 'cat'`, and `docker plugin push "$TAG"`; note that the gate inspects the command's text, so commands whose `pac` or `powerops` write words are built entirely at run time with no write word in the command text such as `$P $S $D` or `... | base64 -d | sh` are outside text-based scanning,
+  - any command that names the Dataverse message `DeleteAndPromote`, or the Web API actions `UninstallSolution` (routed like `pac solution delete`), `PublishAllXml` or `PublishXml` (routed like `pac solution publish`), also percent-encoded once or twice (`Import%53olution`, `Delete%2541ndPromote`),
+  - an agent's `powerops plan sign-off`, which records the person's sign-off,
+  - any import in PowerShell, where `+` between strings, backticks and parentheses are joined first (`& ('p'+'ac') solution list`),
   - an agent's `powerops settings apply --apply`, which checks no review,
   - `powerops deploy apply --apply` without `--require-reviews`,
-  - a command that holds an import or a route the gate cannot read (`sh -c`, `eval`, a variable, or a mention such as `grep "pac solution import" docs` or `git commit -m "... pa app push"`, or one that names the bundle, such as `ls scripts/manage-agent.bundle.js`, or a call holding an import or route marker led by other `NAME=value` words, or `dotnet run -- deploy apply ...`, a dry run with a variable such as `powerops deploy apply "$PLAN" --target <id>`, or `git commit -m "... deploy apply"`),
+  - a `pac solution import`, a guarded `deploy apply` or a dry run that is not the whole command, such as `cp evil.zip a.zip; pac solution import ...` or `powerops deploy apply ... | tee out.txt`, because the other command could change the zip, the plan or the reviews,
+  - a command that runs `sh`, `bash`, `eval`, `xargs`, `env`, `sudo`, `pwsh` or another program that runs a command, when its text names `pac` anywhere or holds an import or a route (`sh -c 'pac org who'`, `echo solution list | xargs pac`),
+  - a command that holds an import or a route the gate cannot read, found after quotes, backslashes and brace groups are joined as the shell would join them, so `sol""ution`, `p\ac` and `{imp,}ort` hide nothing (`sh -c`, `eval`, a variable, or a mention such as `grep "pac solution import" docs` or `git commit -m "... pa app push"` or `git commit -m "... msagent agent deploy"`, or one that names the bundle, such as `ls scripts/manage-agent.bundle.js`, or a call holding an import or route marker led by other `NAME=value` words, or `dotnet run -- deploy apply ...`, a dry run with a variable such as `powerops deploy apply "$PLAN" --target <id>`, or `git commit -m "... deploy apply"`),
   - and a Bash command with a `$'...'` word that holds an escape.
 
-The gate passes `powerops deploy apply --apply --require-reviews` only as one plain `powerops` command with literal words, options the command has, no value after either switch, no option twice and no redirection but `2>&1` or `>&2`, and the program word literal too (`~/.dotnet/tools/powerops` blocks whatever it runs). It passes plain dry runs of `deploy apply` and `settings apply` (no `--apply`) without reading the plan, in a Bash or Monitor command, not in PowerShell.
+The gate passes `powerops deploy apply --apply --require-reviews` only as one plain `powerops` command with literal words, options the command has, no value after either switch, no option twice and no redirection but `2>&1` or `>&2`, and the program word literal too (`~/.dotnet/tools/powerops` blocks whatever it runs). It passes plain dry runs of `deploy apply` and `settings apply` (no `--apply`) without reading the plan, in a Bash or Monitor command, not in PowerShell. Both must be the whole command.
 
 A plan-file argument that starts with `-` blocks too.
 The gate has no help: `-h`, `/h`, `--help`, `-?` and `/?`, with or without a plan file, write one `error: deploy gate has no help` line and exit `2`, because help would exit `0` and let the call through.
@@ -976,6 +1045,8 @@ The exit codes are `0` allowed and `2` blocked, for every other outcome.
 
 The gate blocks the routes it knows: a new pac command or MCP tool that installs, imports, uploads or publishes passes until the gate gets a route for it.
 For agents, it doesn't see Apply in the Copilot Studio extension for VS Code, the Copilot Studio MCP server's `manage_agents` and `manage_workflows`, FlowAgent's `copy_flow`, `publish_flow` and `update_flow`, or the Power BI Authoring MCP server, so those pass, and it has no route for `pa app share`, `pa connection create`, `pa app add data-source`, `pac copilot quarantine` or `pac copilot merge-translation`, or for the commands and MCP tools of pac's preview groups, which pass ([Hand-off](HANDOFF.md#gate-microsofts-imports)).
+It has no route for msagent's writes other than `agent deploy` and `agent package upload`, such as `agent delete`, `agent share` and `unshare`, `deployment delete` with the option that also deletes the cloud agent, the `deployment connection` writes and the `agent eval` writes, so those pass; the Hand-off page lists them.
+In the PowerShell tool the gate blocks only the text of the msagent route: msagent's other calls pass there, while every `pac` call blocks.
 
 With the hooks on, the gate blocks an agent's own `powerops settings apply --apply` and a `powerops deploy apply --apply` without `--require-reviews`; it sees only the agent's hooked tool calls, not the person's terminal, the MCP tool `deploy_apply` (which always checks the reviews) or the Action.
 A pass of an import shows that the call matches the plan file at the given path and the live target.
@@ -1027,7 +1098,7 @@ An approved plan whose sketches predate them gets their problems as warnings and
 
 ### Output
 
-The text line of a plan reads `<path>: <status>, review <review>, <n> open questions, <m> admin questions`, and the JSON has `openQuestions` and `adminQuestions`, each counting the list items under its own heading (`## Open questions`, `## Questions for your admin`).
+The text line of a plan reads `<path>: <status>, review <review>, <n> open questions, <m> admin questions`, and when a `signed-off`, `implementing` or `done` plan fails its sign-off check, `<status>` on the text line is marked `<status> (not valid: changed since sign-off)` or `<status> (not valid: signed without the tool)`. The JSON keeps `status` as the header's word, `signedOff` as the header's date (saying nothing about validity), and adds `signOff` (`valid`, `none`, `changed`, `without-tool` or `unread`), along with `openQuestions` and `adminQuestions`, each counting the list items under its own heading (`## Open questions`, `## Questions for your admin`).
 
 `plan status` also lists the reports in each plan folder: `review.md`, `security-solution.md` and `verify.md`, in that order, when present.
 In the JSON, `reports` holds one entry for each, with `file`, `state`, `stale`, `input`, `solutionHash` and `solutionStale`, and is empty when there is none.
@@ -1085,6 +1156,9 @@ Agents: run `plan facts` only when the environment `pac` is signed in to is one 
 
 ### What it does
 
-A tool input is refused, with an `error:` line and nothing run, when a string holds a control character or an unpaired surrogate or is longer than 4,096 characters, or when `paths` has more than 50 entries or `envs` more than 10.
+A tool input is refused, with an `error:` line and nothing run, when a string holds a control character or an unpaired surrogate or is longer than 4,096 characters (counted in code points), or when `paths` has more than 50 entries or `envs` more than 10.
+Each tool's input schema in `tools/list` states these caps as `maxLength` and `maxItems`.
+An input line that is not JSON gets a JSON-RPC error with code `-32700` and `id` `null`, and the server reads the next line.
+Besides the tools of the commands above, `dlp` and `manifest` return the JSON of `dlp --format json` (without `--out`) and `manifest --format json`; both read only files.
 The tool `deploy_apply` always passes `--require-reviews`, for its dry run, the dry run before its form and the import, so a report that turns `blocked` while the form is open stops the import; it has no way to turn the check off.
 Its tools, what they write, and how Claude Code and Codex start it: [Use from an agent (MCP)](USE-WITH-AGENTS.md#mcp-server).

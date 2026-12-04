@@ -27,4 +27,25 @@ public class RuleHelpersTests
             Assert.StartsWith("Workflows/Flow-11111111-1111-1111-1111-111111111111.json: ", e.Message);
         }
     }
+
+    [Theory]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777", "d1d1d1d1-2222-4333-8444-555566667777")]
+    [InlineData("{D1D1D1D1-2222-4333-8444-555566667777}", "d1d1d1d1-2222-4333-8444-555566667777")]
+    [InlineData("(d1d1d1d1-2222-4333-8444-555566667777)", "d1d1d1d1-2222-4333-8444-555566667777")]
+    [InlineData("d1d1d1d1222243338444555566667777", "d1d1d1d1-2222-4333-8444-555566667777")]
+    [InlineData("{D1D1D1D1222243338444555566667777}", "d1d1d1d1-2222-4333-8444-555566667777")]
+    [InlineData("(d1d1d1d1222243338444555566667777)", "d1d1d1d1-2222-4333-8444-555566667777")]
+    [InlineData("(d1d1d1d1-2222-4333-8444-555566667777}", "(d1d1d1d1-2222-4333-8444-555566667777}")]
+    [InlineData("d1d1d1d1-2222-4333-8444-555566667777)", "d1d1d1d1-2222-4333-8444-555566667777)")]
+    [InlineData("{d1d1d1d1-2222-4333-8444-555566667777", "{d1d1d1d1-2222-4333-8444-555566667777")]
+    [InlineData("{{d1d1d1d1222243338444555566667777}}", "{{d1d1d1d1222243338444555566667777}}")]
+    [InlineData("{ {d1d1d1d1222243338444555566667777} }", "{ {d1d1d1d1222243338444555566667777} }")]
+    [InlineData("()", "()")]
+    public void NormalizeChildId_is_idempotent_and_unwraps_only_matched_wrappers(string input, string expected)
+    {
+        var once = PowerOps.Core.Flows.FlowDefinition.NormalizeChildId(input);
+        var twice = PowerOps.Core.Flows.FlowDefinition.NormalizeChildId(once);
+        Assert.Equal(expected, once);
+        Assert.Equal(once, twice);
+    }
 }

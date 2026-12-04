@@ -4,36 +4,51 @@
   "title": "powerops diff --format json",
   "description": "The JSON written by 'powerops diff --format json': the changes between two versions of a solution, grouped by component kind in a fixed order and sorted by key.",
   "type": "object",
-  "required": ["schemaVersion", "old", "new", "changes", "notCompared", "summary"],
+  "required": ["schemaVersion", "canonicalizerVersion", "old", "new", "changes", "notCompared", "summary", "complete", "unread", "uncompared"],
   "properties": {
-    "schemaVersion": { "const": 3, "description": "Version of this output format." },
+    "schemaVersion": { "const": 9, "description": "Version of this output format." },
+    "canonicalizerVersion": { "type": "integer", "const": 6, "description": "Version of the canonicalizer used to compute beforeDigest and afterDigest values." },
     "old": { "$ref": "#/$defs/solution" },
     "new": { "$ref": "#/$defs/solution" },
     "changes": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["kind", "component", "key", "risks"],
+        "required": ["kind", "component", "key", "risks", "mode"],
         "properties": {
           "kind": { "enum": ["added", "removed", "changed"] },
           "component": {
-            "enum": ["solution", "rootComponent", "missingDependency", "connectionReference", "environmentVariable", "workflow", "canvasApp", "agent", "agentTool"],
+            "enum": ["solution", "rootComponent", "missingDependency", "connectionReference", "environmentVariable", "workflow", "canvasApp", "agent", "agentTool", "table", "column", "relationship", "role", "rolePrivilege", "form", "view", "appModule"],
             "description": "The kind of component or the part of the solution that differs."
           },
-          "key": { "type": "string", "description": "What identifies the component: a logical name, schema name, flow id or app name. Never a file path." },
-          "name": { "type": "string", "description": "Display name, present when the key is an id (flows)." },
-          "detail": { "type": "string", "description": "For a changed item, 'field: old → new' parts joined with '; '." },
+          "key": { "type": "string", "description": "What identifies the component: a logical, schema or unique name, a normalized id (forms, views, roles, workflows), '<table>.<column>', '<role id>/<privilege>', an app name or a solution header field. Never a file path." },
+          "name": { "type": "string", "description": "Display name or parent context when the key is an id: workflow name, role name on role and rolePrivilege, '<table> <kind>' on form, and '<table>' or '<table>: <view name>' on view." },
+          "detail": { "type": "string", "description": "For a changed item, 'field: old → new' parts, set differences (such as 'roles: +a, -b'), and 'definition changed' parts joined with '; '." },
           "risks": {
             "type": "array",
             "description": "Risk labels. removed-component: a managed upgrade deletes the component. flow-state: a cloud flow was turned on or off. connection-reference and environment-variable: one was added or removed. agent-tool: an agent tool was added or removed, or its mode (whose credentials it uses) changed. agent-instructions: an agent's instructions changed. same-version: the two solutions differ but carry the same version number, so importing the new one is not an upgrade: deploy plan skips it.",
             "items": { "enum": ["removed-component", "flow-state", "connection-reference", "environment-variable", "agent-tool", "agent-instructions", "same-version"] }
+          },
+          "mode": {
+            "enum": ["semantic", "canonical-structured", "raw-text"],
+            "description": "How this item was compared: field-by-field semantics, canonical XML/YAML/JSON digest comparison, or raw-text digest fallback."
+          },
+          "beforeDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "64-hex SHA-256 of the old canonical or raw-text artifact on removed and changed items when mode is canonical-structured or raw-text; omitted when semantic. For workflow, digests hash (StateCode, ModernFlowType, ClientData) and intentionally exclude display Name and Category (just as canvasApp digests exclude AppVersion)."
+          },
+          "afterDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "64-hex SHA-256 of the new canonical or raw-text artifact on added and changed items when mode is canonical-structured or raw-text; omitted when semantic. For workflow, digests hash (StateCode, ModernFlowType, ClientData) and intentionally exclude display Name and Category (just as canvasApp digests exclude AppVersion)."
           }
         }
       }
     },
     "notCompared": {
       "type": "array",
-      "description": "What the two solutions hold that diff means to compare but couldn't read, one sentence each, also printed as note: lines on stderr: an agent whose instructions aren't read in one version (no single Custom GPT component whose instructions are text, and no configuration.json segments it reads), an agent whose configuration.json instructions differ from its Custom GPT component's or can't be read (only the component's are compared), and an agent's components it doesn't read as tools or Work IQ workloads. Empty when it read all of it: an empty list means the instructions, tools and Work IQ workloads of each agent were read, not that the agent is equal, because its authentication mode, recognizer, other settings, components of other types and the names, descriptions and states of its tools are never compared. Kinds diff never compares (tables, forms and so on) are not listed; docs/COMMANDS.md names them.",
+      "description": "Human-readable sentences for parts that diff could not read or did not compare, one sentence each, also printed as note: lines on stderr. On powerops diff runs, has 1-to-1 count parity with unread.length + uncompared.length (notCompared keeps per-agent interleaved order, so entries do not match unread/uncompared by index, and uncompared sentences omit side).",
       "items": { "type": "string" }
     },
     "summary": {
@@ -43,6 +58,41 @@
         "added": { "type": "integer", "minimum": 0 },
         "removed": { "type": "integer", "minimum": 0 },
         "changed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "complete": {
+      "type": "boolean",
+      "description": "True when notCompared is empty (notCompared.length === 0); false when any part was unread or not compared."
+    },
+    "unread": {
+      "type": "array",
+      "description": "Structured read, parse, budget or duplicate-key failures.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "key", "side", "reason"],
+        "properties": {
+          "kind": { "enum": ["agent", "table", "column", "relationship", "role", "rolePrivilege", "form", "view", "appModule", "ribbon", "structure"] },
+          "key": { "type": "string", "description": "Component key, parsed fallback folder or file stem, '<table>.<column>', '<table>', 'readBudget', or agent SchemaName (truncated to 100 chars)." },
+          "side": { "enum": ["old", "new", "both"] },
+          "reason": {
+            "enum": ["unreadable-xml", "missing-entity-info", "read-budget", "duplicate-key", "missing-instructions", "conflicting-instructions"],
+            "description": "Fixed reason vocabulary. 'unreadable-xml' covers both malformed XML files and malformed diff-only YAML files (entity.yml, attributes/*.yml, ribbondiff.yml, systemform.yml, savedquery.yml)."
+          }
+        }
+      }
+    },
+    "uncompared": {
+      "type": "array",
+      "description": "Structured files, folders, Customizations elements, agent subcomponent kinds, or component families one side's layout does not read, that diff did not compare.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "source", "side", "count"],
+        "properties": {
+          "kind": { "enum": ["agentComponents", "customizationsElement", "folder", "file", "componentFamily"] },
+          "source": { "type": "string", "description": "Folder name (with trailing slash), root file name or the path of a link that was not followed, XML element name, agent SchemaName, or the component kind (role, appModule, agent) that one side's layout does not read (truncated to 100 chars)." },
+          "side": { "enum": ["old", "new", "both"] },
+          "count": { "type": "integer", "minimum": 1 }
+        }
       }
     }
   },

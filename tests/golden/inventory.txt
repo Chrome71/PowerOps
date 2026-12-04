@@ -74,7 +74,7 @@ tests/fixtures/agents/new-ui/v2.zip (PowerOpsLiveAgent)
     none
 tests/fixtures/alm-makers (ALMAcceleratorforMakers)
   licenceDrivers (1):
-    http-action: A flow with a premium connector, such as HTTP, needs Power Automate Premium for its users or a Process licence for the flow. where: flow 'AssignRole' action 'HTTP'; flow 'AssignRole' action 'GetRoleId'; flow 'AssignRole' action 'GetUserId'; flow 'AssignRole' action 'Get_Token'; flow 'CreateSolution' action 'Create_Solution'; flow 'CreateSolution' action 'Get_Solution_'; flow 'CreateSolution' action 'Get_Token'; flow 'GetAppsAndFlows' action 'Get_Apps'; flow 'GetAppsAndFlows' action 'Get_Token'; flow 'GetSolution' action 'Get_Solution_'; flow 'GetSolution' action 'Get_Token' sources: https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation https://learn.microsoft.com/training/modules/http-connectors/2-webhook https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types
+    http-action: A flow with a premium connector, such as HTTP, needs Power Automate Premium for its users or a Process licence for the flow. where: flow 'AssignRole' action 'HTTP'; flow 'AssignRole' action 'GetRoleId'; flow 'AssignRole' action 'GetUserId'; flow 'AssignRole' action 'Get_Token'; flow 'CreateSolution' action 'Create_Solution'; flow 'CreateSolution' action 'Get_Solution_'; flow 'CreateSolution' action 'Get_Token'; flow 'GetAppsAndFlows' action 'Get_Apps'; flow 'GetAppsAndFlows' action 'Get_Token'; flow 'GetSolution' action 'Get_Solution_'; flow 'GetSolution' action 'Get_Token'; flow 'WorkflowCompleteNotification' trigger 'manual' sources: https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation https://learn.microsoft.com/training/modules/http-connectors/2-webhook https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types
   notClassified (7):
     shared_approvals: tier not classified: check the connector's reference page
     shared_commondataserviceforapps: tier not classified: check the connector's reference page
@@ -198,6 +198,40 @@ tests/fixtures/alm-sample (ALMAcceleratorSampleSolution)
     flow 'Like Quote' calls 'Email Quote'
   notRead (0):
     none
+tests/fixtures/both-pair/v1 (BothPair)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/both-pair/v2 (BothPair)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
 tests/fixtures/coe-auditlogs (CenterofExcellenceAuditLogs)
   licenceDrivers (1):
     custom-connector: Custom connectors are premium: an app's users need Power Apps Premium or per app, and a flow needs Power Automate Premium or a Process licence. where: admin_5Foffice-20365-20management-20api sources: https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types
@@ -240,6 +274,40 @@ tests/fixtures/core-portal (msgov_coreportal)
 tests/fixtures/equipment-checkout (EquipmentCheckout)
   licenceDrivers (1):
     model-driven-app: A model-driven app is premium: its users need Power Apps Premium or per app. where: equipment_checkout_a1a05935 sources: https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/flavour-pair/managed (FlavourPair)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/flavour-pair/unmanaged (FlavourPair)
+  licenceDrivers (0):
+    none
   notClassified (0):
     none
   connectors (0):
@@ -416,6 +484,74 @@ tests/fixtures/powerops-seed/v2 (PowerOpsSeed)
     shared_commondataserviceforapps: tier not classified: check the connector's reference page
   connectors (1):
     shared_commondataserviceforapps: references pops_SeedDataverse, pops_SpareDataverse; users flow 'Stamp work item status'
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/structure-yaml/v1 (StructureYamlSample)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (1):
+    canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported
+tests/fixtures/structure-yaml/v2 (StructureYamlSample)
+  licenceDrivers (0):
+    none
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (1):
+    canvas apps, model-driven apps and agents are not read in the YAML layout, so dataverse-in-canvas-app, model-driven-app and their users are not reported
+tests/fixtures/structure/v1 (StructureSample)
+  licenceDrivers (1):
+    model-driven-app: A model-driven app is premium: its users need Power Apps Premium or per app. where: stx_LegacyApp; stx_OperationsApp; stx_ReorderApp sources: https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq
+  notClassified (0):
+    none
+  connectors (0):
+    none
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
+tests/fixtures/structure/v2 (StructureSample)
+  licenceDrivers (1):
+    model-driven-app: A model-driven app is premium: its users need Power Apps Premium or per app. where: stx_OperationsApp; stx_PortalApp; stx_ReorderApp sources: https://learn.microsoft.com/power-platform/admin/powerapps-licensing-faq
+  notClassified (0):
+    none
+  connectors (0):
+    none
   customConnectors (0):
     none
   httpActions (0):

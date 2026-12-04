@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "id": "00000000-0000-0000-0000-000000000001",
+    "name": "Contoso Test"
+  },
+  "capturedAt": "2026-12-01T12:00:00Z",
+  "result": "prohibited",
+  "reasons": [
+    "PowerOpsSeed canvasApp 'pops_workitems_2af60': prohibited (policy 'Tenant Lockdown': connector 'shared_commondataserviceforapps' is blocked; conflicting policies: prohibited by Tenant Lockdown, permitted by Test Allow)",
+    "PowerOpsSeed flow 'Stamp work item status': prohibited (policy 'Tenant Lockdown': connector 'shared_commondataserviceforapps' is blocked; conflicting policies: prohibited by Tenant Lockdown, permitted by Test Allow)"
+  ],
+  "solutions": [
+    {
+      "path": "tests/fixtures/powerops-seed/v2",
+      "uniqueName": "PowerOpsSeed"
+    }
+  ],
+  "resources": [
+    {
+      "solution": "PowerOpsSeed",
+      "kind": "canvasApp",
+      "name": "pops_workitems_2af60",
+      "connectors": [
+        "shared_commondataserviceforapps"
+      ],
+      "result": "prohibited",
+      "reasons": [
+        "policy 'Tenant Lockdown': connector 'shared_commondataserviceforapps' is blocked",
+        "conflicting policies: prohibited by Tenant Lockdown, permitted by Test Allow"
+      ],
+      "policies": [
+        {
+          "name": "Tenant Lockdown",
+          "result": "prohibited"
+        },
+        {
+          "name": "Test Allow",
+          "result": "permitted"
+        }
+      ]
+    },
+    {
+      "solution": "PowerOpsSeed",
+      "kind": "flow",
+      "name": "Stamp work item status",
+      "connectors": [
+        "shared_commondataserviceforapps"
+      ],
+      "result": "prohibited",
+      "reasons": [
+        "policy 'Tenant Lockdown': connector 'shared_commondataserviceforapps' is blocked",
+        "conflicting policies: prohibited by Tenant Lockdown, permitted by Test Allow"
+      ],
+      "policies": [
+        {
+          "name": "Tenant Lockdown",
+          "result": "prohibited"
+        },
+        {
+          "name": "Test Allow",
+          "result": "permitted"
+        }
+      ]
+    }
+  ]
+}

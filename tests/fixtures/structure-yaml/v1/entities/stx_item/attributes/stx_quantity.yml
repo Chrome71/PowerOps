@@ -1,0 +1,10 @@
+attribute:
+  '@PhysicalName': stx_Quantity
+  Type: nvarchar
+  Name: stx_quantity
+  LogicalName: stx_quantity
+  RequiredLevel: none
+  displaynames:
+    displayname:
+      '@description': Quantity
+      '@languagecode': 1033

@@ -40,7 +40,7 @@ public sealed class PO023AnonymousWrite : IRule, INotChecked
 
             if (!effective.Resolved)
             {
-                notes.Add($"PO023 not checked for table permission '{p.Name}': its parent, or a permission above it, is not found in the solution.");
+                notes.Add($"PO023 not checked for table permission '{p.Name}': {effective.Unresolved}.");
             }
 
             foreach (var id in effective.Roles)

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "id": "00000000-0000-0000-0000-000000000001",
+    "name": "Contoso Test"
+  },
+  "capturedAt": "2026-12-01T12:00:00Z",
+  "result": "permitted",
+  "reasons": [],
+  "solutions": [
+    {
+      "path": "tests/fixtures/powerops-seed/v1",
+      "uniqueName": "PowerOpsSeed"
+    }
+  ],
+  "resources": [
+    {
+      "solution": "PowerOpsSeed",
+      "kind": "canvasApp",
+      "name": "pops_workitems_2af60",
+      "connectors": [
+        "shared_commondataserviceforapps"
+      ],
+      "result": "permitted",
+      "reasons": [],
+      "policies": [
+        {
+          "name": "Baseline Standard",
+          "result": "permitted"
+        }
+      ]
+    },
+    {
+      "solution": "PowerOpsSeed",
+      "kind": "flow",
+      "name": "Stamp work item status",
+      "connectors": [
+        "shared_commondataserviceforapps"
+      ],
+      "result": "permitted",
+      "reasons": [],
+      "policies": [
+        {
+          "name": "Baseline Standard",
+          "result": "permitted"
+        }
+      ]
+    }
+  ]
+}

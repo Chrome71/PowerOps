@@ -24,7 +24,7 @@
         {
           "ruleId": "PO034",
           "severity": "warning",
-          "message": "Role 'Service desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.",
+          "message": "Role 'Service desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
           "file": "Roles/Service desk.xml",
           "component": "Service desk",
           "fix": "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.",
@@ -50,7 +50,7 @@
           "message": "Component 'cr123_draft_def456.cr.shared_workiqmcp.shared-workiqmcp-00000000-0000-0000-0000-000000000002' does not use the publisher prefix 'pops'.",
           "file": "customizations.xml",
           "component": "cr123_draft_def456.cr.shared_workiqmcp.shared-workiqmcp-00000000-0000-0000-0000-000000000002",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         },
         {
@@ -59,7 +59,7 @@
           "message": "Component 'cr123_loanhelper_abc123.cr.shared_microsoftlearndocsmcpserver.00000000000000000000000000000001' does not use the publisher prefix 'pops'.",
           "file": "customizations.xml",
           "component": "cr123_loanhelper_abc123.cr.shared_microsoftlearndocsmcpserver.00000000000000000000000000000001",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         }
       ],
@@ -84,7 +84,7 @@
           "message": "Component 'cr123_draft_def456.cr.shared_workiqmcp.shared-workiqmcp-00000000-0000-0000-0000-000000000002' does not use the publisher prefix 'pops'.",
           "file": "customizations.xml",
           "component": "cr123_draft_def456.cr.shared_workiqmcp.shared-workiqmcp-00000000-0000-0000-0000-000000000002",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         },
         {
@@ -93,7 +93,7 @@
           "message": "Component 'cr123_loanhelper_abc123.cr.shared_microsoftlearndocsmcpserver.00000000000000000000000000000001' does not use the publisher prefix 'pops'.",
           "file": "customizations.xml",
           "component": "cr123_loanhelper_abc123.cr.shared_microsoftlearndocsmcpserver.00000000000000000000000000000001",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         }
       ],
@@ -118,7 +118,7 @@
           "message": "Component 'cr123_draft_def456.cr.shared_workiqmcp.shared-workiqmcp-00000000-0000-0000-0000-000000000002' does not use the publisher prefix 'pops'.",
           "file": "customizations.xml",
           "component": "cr123_draft_def456.cr.shared_workiqmcp.shared-workiqmcp-00000000-0000-0000-0000-000000000002",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         },
         {
@@ -127,7 +127,7 @@
           "message": "Component 'cr123_loanhelper_abc123.cr.shared_microsoftlearndocsmcpserver.00000000000000000000000000000001' does not use the publisher prefix 'pops'.",
           "file": "customizations.xml",
           "component": "cr123_loanhelper_abc123.cr.shared_microsoftlearndocsmcpserver.00000000000000000000000000000001",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         }
       ],
@@ -271,7 +271,7 @@
           "message": "Component 'new_sharedcommondataserviceforapps_06411' does not use the publisher prefix 'cat'.",
           "file": "Other/Customizations.xml",
           "component": "new_sharedcommondataserviceforapps_06411",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         },
         {
@@ -280,7 +280,7 @@
           "message": "Component 'new_sharedpowerappsforappmakers_87b9a' does not use the publisher prefix 'cat'.",
           "file": "Other/Customizations.xml",
           "component": "new_sharedpowerappsforappmakers_87b9a",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         },
         {
@@ -289,7 +289,7 @@
           "message": "Flow 'WorkflowCompleteNotification' is turned off.",
           "file": "Workflows/WorkflowCompleteNotification-518F39D7-F4E5-EA11-A817-000D3A56B702.json",
           "component": "WorkflowCompleteNotification",
-          "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+          "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
         },
         {
@@ -354,6 +354,24 @@
           "component": "WorkflowCompleteNotification",
           "fix": "Move self-contained parts of the flow into child flows, and reduce nested scopes, conditions and loops.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO016.md"
+        },
+        {
+          "ruleId": "PO037",
+          "severity": "warning",
+          "message": "Flow 'CreateProject' has a failure handler 'Compose' that tells no one, so the run may end as succeeded.",
+          "file": "Workflows/CreateProject-0405E906-DAE1-EA11-A813-000D3A56B702.json",
+          "component": "CreateProject",
+          "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
+          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
+        },
+        {
+          "ruleId": "PO037",
+          "severity": "warning",
+          "message": "Flow 'DeployToStage' has a failure handler 'Set_variable' that tells no one, so the run may end as succeeded.",
+          "file": "Workflows/DeployToStage-692CD95A-C0E2-EA11-A813-000D3A1ABE26.json",
+          "component": "DeployToStage",
+          "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
+          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
         }
       ],
       "notChecked": []
@@ -377,7 +395,7 @@
           "message": "Flow 'Email Quote' is turned off.",
           "file": "Workflows/EmailQuote-A4C44986-14D6-EC11-A7B5-000D3A1C0439.json",
           "component": "Email Quote",
-          "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+          "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
         },
         {
@@ -386,7 +404,7 @@
           "message": "Flow 'Like Quote' is turned off.",
           "file": "Workflows/LikeQuote-90D90640-11BC-EC11-983F-0022483403A3.json",
           "component": "Like Quote",
-          "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+          "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
         },
         {
@@ -395,7 +413,7 @@
           "message": "Flow 'SÆmple Ø ærlig forsøk' is turned off.",
           "file": "Workflows/Smplerligforsk-37443C82-D03D-ED11-9DB0-0022482E56BE.json",
           "component": "SÆmple Ø ærlig forsøk",
-          "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+          "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
         },
         {
@@ -421,6 +439,32 @@
         "PO014, PO018 and PO036 not checked for canvas app 'CanvasApps/cat_devopskitsamplecanvasapp_c7ec5_DocumentUri.msapp': no Src/*.pa.yaml was read from its .msapp (an older app has none until it is resaved in Studio, and a file that isn't a zip, such as a Git LFS pointer, is not opened).",
         "PO034 not checked for role 'ALM Accelerator Sample Role': 1 of the tables it can create or write are used by no component PowerOps reads, and the solution holds a plugin assembly, whose table use isn't read."
       ]
+    },
+    {
+      "path": "tests/fixtures/both-pair/v1",
+      "uniqueName": "BothPair",
+      "version": "1.0.0.0",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/both-pair/v2",
+      "uniqueName": "BothPair",
+      "version": "1.0.0.1",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
     },
     {
       "path": "tests/fixtures/coe-auditlogs",
@@ -465,36 +509,9 @@
         {
           "ruleId": "PO007",
           "severity": "warning",
-          "message": "Flow 'Deprecated | Admin | Sync Audit Logs' holds a default for environment variable 'admin_AdminMail' that looks like an email address.",
+          "message": "Flow 'Deprecated | Admin | Sync Audit Logs' and 1 other flow hold a default for environment variable 'admin_AdminMail' that looks like an email address.",
           "file": "Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json",
           "component": "admin_AdminMail",
-          "fix": "Leave the default empty and set the value per environment at deployment time, or use a default that is valid everywhere.",
-          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO007.md"
-        },
-        {
-          "ruleId": "PO007",
-          "severity": "warning",
-          "message": "Flow 'Deprecated | [Child] Admin | Sync Logs' holds a default for environment variable 'admin_AdminMail' that looks like an email address.",
-          "file": "Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json",
-          "component": "admin_AdminMail",
-          "fix": "Leave the default empty and set the value per environment at deployment time, or use a default that is valid everywhere.",
-          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO007.md"
-        },
-        {
-          "ruleId": "PO007",
-          "severity": "warning",
-          "message": "Flow 'Deprecated | Admin | Sync Audit Logs' holds a default for environment variable 'admin_PowerAutomateEnvironmentVariable' that looks like a URL.",
-          "file": "Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json",
-          "component": "admin_PowerAutomateEnvironmentVariable",
-          "fix": "Leave the default empty and set the value per environment at deployment time, or use a default that is valid everywhere.",
-          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO007.md"
-        },
-        {
-          "ruleId": "PO007",
-          "severity": "warning",
-          "message": "Flow 'Deprecated | [Child] Admin | Sync Logs' holds a default for environment variable 'admin_PowerAutomateEnvironmentVariable' that looks like a URL.",
-          "file": "Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json",
-          "component": "admin_PowerAutomateEnvironmentVariable",
           "fix": "Leave the default empty and set the value per environment at deployment time, or use a default that is valid everywhere.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO007.md"
         },
@@ -513,7 +530,7 @@
           "message": "Component 'new_CoEAuditLogsDataverse' does not use the publisher prefix 'admin'.",
           "file": "Other/Customizations.xml",
           "component": "new_CoEAuditLogsDataverse",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         },
         {
@@ -522,7 +539,7 @@
           "message": "Component 'new_CoEAuditLogsO365Outlook' does not use the publisher prefix 'admin'.",
           "file": "Other/Customizations.xml",
           "component": "new_CoEAuditLogsO365Outlook",
-          "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+          "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
         },
         {
@@ -531,7 +548,7 @@
           "message": "Flow 'Deprecated | Admin | Sync Audit Logs' is turned off.",
           "file": "Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json",
           "component": "Deprecated | Admin | Sync Audit Logs",
-          "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+          "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
         },
         {
@@ -540,7 +557,7 @@
           "message": "Flow 'Deprecated | [Child] Admin | Sync Logs' is turned off.",
           "file": "Workflows/DeprecatedChildAdminSyncLogs-751183FC-DB68-EA11-A811-000D3A31CF04.json",
           "component": "Deprecated | [Child] Admin | Sync Logs",
-          "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+          "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
         },
         {
@@ -560,6 +577,15 @@
           "component": "Apply_to_each_Audit_Log",
           "fix": "Replace the inner loop with one query, filter or bulk action over the whole set, or fetch the related rows with the outer query's expand option and use one loop.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO017.md"
+        },
+        {
+          "ruleId": "PO037",
+          "severity": "warning",
+          "message": "Flow 'Deprecated | Admin | Sync Audit Logs' has a failure handler 'Catch_-_not_ready_to_take_last_run_date' that tells no one, so the run may end as succeeded.",
+          "file": "Workflows/DeprecatedAdminSyncAuditLogs-FA91974D-6E68-EA11-A811-000D3A31CF04.json",
+          "component": "Deprecated | Admin | Sync Audit Logs",
+          "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
+          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
         }
       ],
       "notChecked": []
@@ -618,7 +644,7 @@
         {
           "ruleId": "PO034",
           "severity": "warning",
-          "message": "Role 'Front desk' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.",
+          "message": "Role 'Front desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
           "file": "Roles/Front desk.xml",
           "component": "Front desk",
           "fix": "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.",
@@ -627,13 +653,39 @@
         {
           "ruleId": "PO034",
           "severity": "warning",
-          "message": "Role 'IT staff' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.",
+          "message": "Role 'IT staff' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
           "file": "Roles/IT staff.xml",
           "component": "IT staff",
           "fix": "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md"
         }
       ],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/flavour-pair/managed",
+      "uniqueName": "FlavourPair",
+      "version": "1.0.0.1",
+      "managed": true,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/flavour-pair/unmanaged",
+      "uniqueName": "FlavourPair",
+      "version": "1.0.0.1",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "contosopub",
+        "prefix": "cnt"
+      },
+      "requires": [],
+      "findings": [],
       "notChecked": []
     },
     {
@@ -663,7 +715,7 @@
         {
           "ruleId": "PO037",
           "severity": "warning",
-          "message": "Flow 'Quarterly cleanup' has a failure handler 'Catch' that tells no one, so the run ends as succeeded.",
+          "message": "Flow 'Quarterly cleanup' has a failure handler 'Catch' that tells no one, so the run may end as succeeded.",
           "file": "Workflows/Quarterlycleanup-00000000-0000-0000-0000-000000000091.json",
           "component": "Quarterly cleanup",
           "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
@@ -793,6 +845,24 @@
           "component": "PowerOps capture",
           "fix": "Move self-contained parts of the flow into child flows, and reduce nested scopes, conditions and loops.",
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO016.md"
+        },
+        {
+          "ruleId": "PO037",
+          "severity": "warning",
+          "message": "Flow 'PowerOps capture' has a failure handler 'Catch' that tells no one, so the run may end as succeeded.",
+          "file": "Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json",
+          "component": "PowerOps capture",
+          "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
+          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
+        },
+        {
+          "ruleId": "PO037",
+          "severity": "warning",
+          "message": "Flow 'PowerOps capture' has a failure handler 'Mixed_after' that tells no one, so the run may end as succeeded.",
+          "file": "Workflows/PowerOpscapture-00000000-0000-0000-0000-000000000058.json",
+          "component": "PowerOps capture",
+          "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
+          "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
         }
       ],
       "notChecked": []
@@ -811,7 +881,7 @@
         {
           "ruleId": "PO037",
           "severity": "warning",
-          "message": "Flow 'Skipped body' has a failure handler 'Pick_code' that tells no one, so the run ends as succeeded.",
+          "message": "Flow 'Skipped body' has a failure handler 'Pick_code' that tells no one, so the run may end as succeeded.",
           "file": "Workflows/Skippedbody-00000000-0000-0000-0000-000000000071.json",
           "component": "Skipped body",
           "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
@@ -924,6 +994,58 @@
       ]
     },
     {
+      "path": "tests/fixtures/structure-yaml/v1",
+      "uniqueName": "StructureYamlSample",
+      "version": "1.0.0.0",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "stxpublisher",
+        "prefix": "stx"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/structure-yaml/v2",
+      "uniqueName": "StructureYamlSample",
+      "version": "1.1.0.0",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "stxpublisher",
+        "prefix": "stx"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/structure/v1",
+      "uniqueName": "StructureSample",
+      "version": "1.0.0.0",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "stxpublisher",
+        "prefix": "stx"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
+      "path": "tests/fixtures/structure/v2",
+      "uniqueName": "StructureSample",
+      "version": "1.1.0.0",
+      "managed": false,
+      "publisher": {
+        "uniqueName": "stxpublisher",
+        "prefix": "stx"
+      },
+      "requires": [],
+      "findings": [],
+      "notChecked": []
+    },
+    {
       "path": "tests/fixtures/zips/ColumnLevelSecuritySampleSolution.zip",
       "uniqueName": "ColumnLevelSecuritySampleSolution",
       "version": "1.0.0.0",
@@ -939,7 +1061,7 @@
         {
           "ruleId": "PO034",
           "severity": "warning",
-          "message": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.",
+          "message": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
           "file": "customizations.xml",
           "component": "Column-level security sample role",
           "fix": "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.",
@@ -964,7 +1086,7 @@
         {
           "ruleId": "PO034",
           "severity": "warning",
-          "message": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component in the solution uses, so it may grant more than the solution needs.",
+          "message": "Role 'Column-level security sample role' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.",
           "file": "customizations.xml",
           "component": "Column-level security sample role",
           "fix": "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.",
@@ -1029,9 +1151,9 @@
     }
   ],
   "summary": {
-    "solutions": 23,
+    "solutions": 31,
     "errors": 0,
-    "warnings": 76,
+    "warnings": 78,
     "baselined": 0
   }
 }

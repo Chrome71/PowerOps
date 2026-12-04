@@ -1,0 +1,10 @@
+attribute:
+  '@PhysicalName': stx_ItemId
+  Type: primarykey
+  Name: stx_itemid
+  LogicalName: stx_itemid
+  RequiredLevel: systemrequired
+  displaynames:
+    displayname:
+      '@description': Item
+      '@languagecode': 1033

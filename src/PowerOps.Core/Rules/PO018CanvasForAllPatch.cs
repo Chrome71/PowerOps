@@ -35,13 +35,14 @@ public sealed class PO018CanvasForAllPatch : IRule, INotChecked
         solution.CanvasAppsWithoutSource.Select(file => $"PO014, PO018 and PO036 not checked for canvas app '{file}': no Src/*.pa.yaml was read from its .msapp (an older app has none until it is resaved in Studio, and a file that isn't a zip, such as a Git LFS pointer, is not opened).")
             .Concat(solution.CanvasAppsWithoutPackage.Select(app => $"PO014, PO018 and PO036 not checked for canvas app '{app.Name}': its package {app.Path} is not in the solution (canvas packages are kept out of Git by default; analyze the exported zip to check it)."));
 
-    // shortcut: a token scan, so a Patch inside a user-defined function that ForAll calls is not seen, an interpolated string ($"...{Patch(...)}...") is skipped whole, and a call in ForAll's table argument counts as inside it; upgrade if a rule needs the syntax tree.
+    // shortcut: a token scan, so a Patch inside a user-defined function that ForAll calls is not seen, a member call such as Service.Patch( is not Patch, an interpolated string ($"...{Patch(...)}...") is skipped whole, and a call in ForAll's table argument counts as inside it; upgrade if a rule needs the syntax tree.
     /// <summary>One linear pass: strings, quoted names and comments are skipped, and a stack of open parentheses says which ones belong to a ForAll call.</summary>
     private static (bool PatchInForAll, bool ForAllInForAll) Scan(string text)
     {
         var open = new Stack<bool>(); // one entry per open parenthesis: true when a ForAll call's
         var inForAll = 0;
         bool patch = false, nested = false;
+        var previous = '\0'; // the last character outside whitespace and comments, so a member call such as Service.Patch( is told apart
         var i = 0;
         while (i < text.Length && !(patch && nested))
         {
@@ -49,6 +50,7 @@ public sealed class PO018CanvasForAllPatch : IRule, INotChecked
             if (c is '"' or '\'')
             {
                 i = EndOfQuoted(text, i);
+                previous = c;
             }
             else if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
             {
@@ -63,6 +65,7 @@ public sealed class PO018CanvasForAllPatch : IRule, INotChecked
             else if (c == '(')
             {
                 open.Push(false);
+                previous = c;
                 i++;
             }
             else if (c == ')')
@@ -72,6 +75,7 @@ public sealed class PO018CanvasForAllPatch : IRule, INotChecked
                     inForAll--;
                 }
 
+                previous = c;
                 i++;
             }
             else if (char.IsLetterOrDigit(c) || c == '_')
@@ -83,8 +87,10 @@ public sealed class PO018CanvasForAllPatch : IRule, INotChecked
                 }
 
                 var name = text.AsSpan(start, i - start);
+                var member = previous == '.';
+                previous = text[i - 1];
                 var isForAll = name.Equals("ForAll", StringComparison.OrdinalIgnoreCase);
-                if (!isForAll && !name.Equals("Patch", StringComparison.OrdinalIgnoreCase))
+                if (!isForAll && (member || !name.Equals("Patch", StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
@@ -104,10 +110,12 @@ public sealed class PO018CanvasForAllPatch : IRule, INotChecked
                 nested |= isForAll && inForAll > 0;
                 open.Push(isForAll);
                 inForAll += isForAll ? 1 : 0;
+                previous = '(';
                 i = next + 1;
             }
             else
             {
+                previous = char.IsWhiteSpace(c) ? previous : c;
                 i++;
             }
         }

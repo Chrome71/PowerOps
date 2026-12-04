@@ -144,6 +144,19 @@
       "lastChecked": "2026-11-21"
     },
     {
+      "id": "msagent-cli",
+      "title": "Copilot Studio CLI (msagent)",
+      "kind": "nuget",
+      "target": "microsoft.agents.hosting.cli",
+      "areas": [
+        "copilot-studio",
+        "alm"
+      ],
+      "affects": "the gate's msagent route and the unrouted list in docs/HANDOFF.md; its triage reads the repository's Command_*.md",
+      "lastSeen": "0.2.154-beta",
+      "lastChecked": "2026-11-21"
+    },
+    {
       "id": "docs-important-changes",
       "title": "Learn: important changes (deprecations) in Power Platform",
       "kind": "github-commits",

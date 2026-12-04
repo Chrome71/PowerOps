@@ -101,6 +101,48 @@ public class FlowSimulatorTests
         Assert.Contains("'V'", run.Message);
     }
 
+    // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: one InitializeVariable action declares one variable.
+    [Fact]
+    public void Two_variables_in_one_action_are_unsupported()
+    {
+        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1},{"name":"b","type":"String"}]},"runAfter":{}}}""");
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("'V'", run.Message);
+        Assert.Contains("InitializeVariable accepts only one variable per action in Power Automate; use separate InitializeVariable actions.", run.Message);
+    }
+
+    [Fact]
+    public void Two_consecutive_actions_of_one_variable_each_initialize_both()
+    {
+        var run = Run("""
+            {"A":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1}]},"runAfter":{}},
+             "B":{"type":"InitializeVariable","inputs":{"variables":[{"name":"b","type":"String"}]},"runAfter":{"A":["Succeeded"]}},
+             "C":{"type":"InitializeVariable","inputs":{"variables":[{"name":"c","type":"array","value":["@{add(variables('a'), 1)}"]}]},"runAfter":{"B":["Succeeded"]}}}
+            """);
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Succeeded", run.Status);
+        Assert.Equal(1, (int?)run.Variables["a"]);
+        Assert.Equal("", (string?)run.Variables["b"]);
+        Same("""["2"]""", run.Variables["c"]);
+    }
+
+    [Theory]
+    [InlineData("""[]""", "no variable to initialize")]
+    [InlineData("""[2]""", "not an object")]
+    [InlineData("""[{"type":"integer"}]""", "no name")]
+    [InlineData("""[{"name":"b","type":"date"}]""", "'date' is not supported")]
+    [InlineData("""[{"name":"b","type":"integer","value":"x"}]""", "not a integer")]
+    public void A_bad_variable_makes_the_action_unsupported(string variables, string message)
+    {
+        var run = Run("""{"V":{"type":"InitializeVariable","inputs":{"variables":""" + variables + """},"runAfter":{}}}""");
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("'V'", run.Message);
+        Assert.Contains(message, run.Message);
+    }
+
     [Fact]
     public void Appending_a_non_string_to_a_string_variable_is_unsupported()
     {
@@ -1551,5 +1593,349 @@ public class FlowSimulatorTests
 
         var after = Snapshot();
         Assert.Equal(before, after);
+    }
+
+    [Theory]
+    [InlineData("""{"S":{"type":"Scope","actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    [InlineData("""{"C":{"type":"If","expression":{"equals":[1,1]},"actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    [InlineData("""{"L":{"type":"Foreach","foreach":"@createArray(1)","actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    [InlineData("""{"U":{"type":"Until","expression":{"equals":[1,1]},"limit":{"count":1,"timeout":"PT1H"},"actions":{"V":{"type":"InitializeVariable","inputs":{"variables":[{"name":"x","type":"integer","value":1}]},"runAfter":{}}},"runAfter":{}}}""")]
+    public void InitializeVariable_nested_inside_a_container_is_unsupported(string actions)
+    {
+        var run = Run(actions);
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("top level", run.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("""{"C":{"type":"If","expression":{"equals":[1,2]},"actions":{},"else":[],"runAfter":{}}}""", "'else'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":[],"default":{"actions":{"Ok":{"type":"Compose","inputs":1}}},"runAfter":{}}}""", "'cases'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"a":{"case":2,"actions":{}}},"default":[],"runAfter":{}}}""", "'default'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":[]},"default":{"actions":{}},"runAfter":{}}}""", "case 'c1'")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"actions":{}},"c2":{"case":1,"actions":{"Fail":{"type":"Compose","inputs":"@variables('missing')"}}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":"a","cases":{"c1":{"case":"a","actions":{}},"c2":{"case":"a","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "no 'case' value")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"Dyn":{"case":"@add(0,1)","actions":{"Fail":{"type":"Compose","inputs":"@variables('missing')"}}}},"default":{"actions":{"Ok":{"type":"Compose","inputs":1}}},"runAfter":{}}}""", "dynamic Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":"x","cases":{"Dyn":{"case":"@{variables('missing')}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "dynamic Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","expression":"p-1","cases":{"Dyn":{"case":"p-@{1}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "dynamic Switch case value")]
+    [InlineData("""{"Sc":{"type":"Scope","runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"L":{"type":"Foreach","foreach":"@createArray(1)","runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"U":{"type":"Until","expression":"@equals(1,1)","limit":{"count":1,"timeout":"PT1H"},"runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"C":{"type":"If","expression":true,"runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"C":{"type":"If","expression":false,"actions":{},"else":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}},"runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"S":{"type":"Switch","expression":"@literal","cases":{"c1":{"case":"@@a","actions":{}},"c2":{"case":"@@a","actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "duplicate Switch case value")]
+    [InlineData("""{"S":{"type":"Switch","cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "no 'expression'")]
+    [InlineData("""{"S":{"type":"Switch","expression":null,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":false,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":[],"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":{},"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1.5,"cases":{"c1":{"case":1,"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":null,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":false,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":[],"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":{},"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1.5,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":2.0,"actions":{}}},"default":{"actions":{}},"runAfter":{}}}""", "not a string or integer")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"default":{"actions":{"T":{"type":"Terminate","inputs":{"runStatus":"Failed"},"runAfter":{}}}},"runAfter":{}}}""", "no 'cases' object")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":1}},"default":{"actions":{}},"runAfter":{}}}""", "no 'actions' object")]
+    [InlineData("""{"S":{"type":"Switch","expression":1,"cases":{"c1":{"case":2,"actions":{}}},"default":{},"runAfter":{}}}""", "no 'actions' object")]
+    public void Malformed_branch_containers_are_unsupported(string actions, string expectedToken)
+    {
+        var run = Run(actions);
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains(expectedToken, run.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("@@literal", true)]
+    [InlineData("@{concat('@', 'literal')}", true)]
+    [InlineData("other", false)]
+    public void Switch_case_with_escaped_leading_double_at_matches_unescaped_at_literal(string expression, bool hitsEscapedCase)
+    {
+        var run = Run("""
+            {"S":{"type":"Switch","expression":"%EXPR%","cases":{"Esc":{"case":"@@literal","actions":{"Ok":{"type":"Compose","inputs":1}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":2}}},"runAfter":{}}}
+            """.Replace("%EXPR%", expression, StringComparison.Ordinal));
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Succeeded", run.Status);
+        if (hitsEscapedCase)
+        {
+            Assert.Equal("Succeeded", St(run, "Ok"));
+            Assert.Equal("Skipped", St(run, "Def"));
+        }
+        else
+        {
+            Assert.Equal("Skipped", St(run, "Ok"));
+            Assert.Equal("Succeeded", St(run, "Def"));
+        }
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"T":{}}""")]
+    [InlineData("""{"T":{"type":null}}""")]
+    [InlineData("""{"T":{"type":"  "}}""")]
+    public void Trigger_without_valid_type_string_is_unsupported(string triggersJson)
+    {
+        var run = Run("""{"A":{"type":"Compose","inputs":1,"runAfter":{}}}""", triggers: triggersJson);
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+    }
+
+    [Fact]
+    public void Switch_case_with_escaped_at_brace_literal_matches_unescaped_expression()
+    {
+        var run = Run("""
+            {"S":{"type":"Switch","expression":"@@{literal}","cases":{"Esc":{"case":"@@{literal}","actions":{"Ok":{"type":"Compose","inputs":1}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":2}}},"runAfter":{}}}
+            """);
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Succeeded", St(run, "Ok"));
+        Assert.Equal("Skipped", St(run, "Def"));
+
+        var dyn = Run("""
+            {"S":{"type":"Switch","expression":"x","cases":{"Dyn":{"case":"@@{literal}@{1}","actions":{}}},"default":{"actions":{}},"runAfter":{}}}
+            """);
+        Assert.Equal(FlowRunOutcome.Unsupported, dyn.Outcome);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("false")]
+    [InlineData("[1]")]
+    [InlineData("""{"k":1}""")]
+    [InlineData("1.5")]
+    public void Switch_with_non_scalar_runtime_subject_fails_with_invalid_template(string choiceJson)
+    {
+        var run = Run("""
+            {"S":{"type":"Switch","expression":"@triggerBody()?['choice']","cases":{"Int":{"case":2,"actions":{"CInt":{"type":"Compose","inputs":"two"}}},"Str":{"case":"2","actions":{"CStr":{"type":"Compose","inputs":"s-two"}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":"def"}}},"runAfter":{}}}
+            """, In(trigger: "{\"body\":{\"choice\":" + choiceJson + "}}"));
+
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal("Failed", run.Status);
+        Assert.Equal("Failed", St(run, "S"));
+        var err = Assert.IsType<JsonObject>(run.Calls["S"][0].Error);
+        Assert.Equal("InvalidTemplate", (string?)err["code"]);
+        Assert.Contains("Switch must give a string or an integer", (string?)err["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain("CInt", run.Calls.Keys);
+        Assert.DoesNotContain("CStr", run.Calls.Keys);
+        Assert.DoesNotContain("Def", run.Calls.Keys);
+    }
+
+    [Fact]
+    public void Switch_with_whole_number_trigger_subject_and_matching_integer_case_runs_normally()
+    {
+        const string actions = """
+            {"S":{"type":"Switch","expression":"@triggerBody()","cases":{"Two":{"case":2,"actions":{"C":{"type":"Compose","inputs":"matched"}}}},"default":{"actions":{"Def":{"type":"Compose","inputs":"default"}}},"runAfter":{}}}
+            """;
+
+        var intRun = Run(actions, In(trigger: """{"body":2}"""));
+        Assert.Equal(FlowRunOutcome.Finished, intRun.Outcome);
+        Assert.Equal("Succeeded", St(intRun, "C"));
+        Assert.Equal("Skipped", St(intRun, "Def"));
+
+        var strRun = Run(actions, In(trigger: """{"body":"2"}"""));
+        Assert.Equal(FlowRunOutcome.Finished, strRun.Outcome);
+        Assert.Equal("Skipped", St(strRun, "C"));
+        Assert.Equal("Succeeded", St(strRun, "Def"));
+    }
+
+    [Theory]
+    [InlineData("@2.0", "{}", false)]
+    [InlineData("@coalesce(2.0, 3)", "{}", false)]
+    [InlineData("@float('2')", "{}", false)]
+    [InlineData("@triggerBody()", """{"body":2.0}""", false)]
+    [InlineData("@2.5", "{}", false)]
+    [InlineData("@2", "{}", true)]
+    [InlineData("@int('2')", "{}", true)]
+    public void Switch_rejects_whole_valued_float_representations_while_accepting_integers(string exprJson, string triggerJson, bool shouldPass)
+    {
+        var actions = """
+            {"S":{"type":"Switch","expression":"%EXPR%","cases":{"Two":{"case":2,"actions":{"C":{"type":"Compose","inputs":"ok"}}}},"default":{"actions":{}},"runAfter":{}}}
+            """.Replace("%EXPR%", exprJson, StringComparison.Ordinal);
+
+        var run = Run(actions, In(trigger: triggerJson));
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        if (shouldPass)
+        {
+            Assert.Equal("Succeeded", run.Status);
+            Assert.Equal("Succeeded", St(run, "C"));
+        }
+        else
+        {
+            Assert.Equal("Failed", run.Status);
+            Assert.Equal("Failed", St(run, "S"));
+            var err = Assert.IsType<JsonObject>(run.Calls["S"][0].Error);
+            Assert.Equal("InvalidTemplate", (string?)err["code"]);
+        }
+    }
+
+    [Theory]
+    [InlineData("2", "\"2\"", true)]
+    [InlineData("2.0", "\"2.0\"", true)]
+    [InlineData("2.00", "\"2.0\"", true)]
+    [InlineData("2.00", "\"2.00\"", false)]
+    [InlineData("[2.0]", "\"[2.0]\"", true)]
+    [InlineData("[2.00]", "\"[2.0]\"", true)]
+    [InlineData("{\"n\":2.0}", "\"{\\\"n\\\":2.0}\"", true)]
+    [InlineData("{\"n\":2.00}", "\"{\\\"n\\\":2.0}\"", true)]
+    [InlineData("{\"a\":1e2}", "\"{\\\"a\\\":100.0}\"", true)]
+    [InlineData("{\"a\":100.0}", "\"{\\\"a\\\":100.0}\"", true)]
+    [InlineData("{\"a\":1,\"b\":2}", "\"{\\\"a\\\":1,\\\"b\\\":2}\"", true)]
+    [InlineData("{\"b\":2,\"a\":1}", "\"{\\\"a\\\":1,\\\"b\\\":2}\"", true)]
+    [InlineData("\"@1.00000000000000000001\"", "\"1.00000000000000000001\"", true)]
+    [InlineData("\"@json('1.00000000000000000001')\"", "\"1.00000000000000000001\"", true)]
+    [InlineData("0e99999999999999999999", "\"0.0\"", true)]
+    [InlineData("0.0", "\"0.0\"", true)]
+    public void Switch_on_string_of_numeric_compose_uses_canonical_float_representation(string composeInput, string caseLiteral, bool shouldHitCase)
+    {
+        var actions = """
+            {"C":{"type":"Compose","inputs":__IN__,"runAfter":{}},"S":{"type":"Switch","expression":"@string(outputs('C'))","cases":{"Hit":{"case":__CASE__,"actions":{"Ok":{"type":"Compose","inputs":"ok"}}}},"default":{"actions":{}},"runAfter":{"C":["Succeeded"]}}}
+            """.Replace("__IN__", composeInput, StringComparison.Ordinal).Replace("__CASE__", caseLiteral, StringComparison.Ordinal);
+
+        var run = Run(actions);
+        Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+        Assert.Equal(shouldHitCase ? "Succeeded" : "Skipped", St(run, "Ok"));
+    }
+
+    [Fact]
+    public void Float_literal_expression_fails_integer_variable_type_check()
+    {
+        var run = Run("""{"Init":{"type":"InitializeVariable","inputs":{"variables":[{"name":"n","type":"integer","value":"@2.0"}]},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+    }
+
+    [Fact]
+    public void Unmet_runAfter_predecessor_skip_message_is_deterministic_across_key_order()
+    {
+        static string RunMessage(string runAfter)
+        {
+            var run = Run("""
+                {
+                  "Try":{"type":"Scope","actions":{
+                    "A":{"type":"Compose","inputs":1,"runAfter":{}},
+                    "B":{"type":"Compose","inputs":2,"runAfter":{}},
+                    "Join":{"type":"Compose","inputs":3,"runAfter":__RUNAFTER__}
+                  },"runAfter":{}},
+                  "Out":{"type":"Compose","inputs":"@result('Try')[2]['error']['message']","runAfter":{"Try":["Succeeded","Failed"]}}
+                }
+                """.Replace("__RUNAFTER__", runAfter, StringComparison.Ordinal));
+            Assert.Equal(FlowRunOutcome.Finished, run.Outcome);
+            return run.Calls["Out"].Single().Outputs!.GetValue<string>();
+        }
+
+        var ab = RunMessage("""{"A":["Failed"],"B":["Failed"]}""");
+        var ba = RunMessage("""{"B":["Failed"],"A":["Failed"]}""");
+        Assert.Equal(ab, ba);
+        Assert.Contains("'A'", ab, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reordering_compose_input_keys_evaluates_in_canonical_order_and_produces_same_caught_error()
+    {
+        const string template = """
+            {
+              "Try":{"type":"Scope","actions":{
+                "C":{"type":"Compose","inputs":__INPUTS__,"runAfter":{}}
+              },"runAfter":{}},
+              "Out":{"type":"Compose","inputs":"@result('Try')[0]['error']['message']","runAfter":{"Try":["Succeeded","Failed"]}}
+            }
+            """;
+        var abActions = template.Replace("__INPUTS__", """{"a":"@int('bad')","b":"@substring('x',3,1)"}""", StringComparison.Ordinal);
+        var baActions = template.Replace("__INPUTS__", """{"b":"@substring('x',3,1)","a":"@int('bad')"}""", StringComparison.Ordinal);
+
+        var runAb = Run(abActions);
+        var runBa = Run(baActions);
+        Assert.Equal(FlowRunOutcome.Finished, runAb.Outcome);
+        Assert.Equal(FlowRunOutcome.Finished, runBa.Outcome);
+        var msgAb = runAb.Calls["Out"].Single().Outputs!.GetValue<string>();
+        var msgBa = runBa.Calls["Out"].Single().Outputs!.GetValue<string>();
+        Assert.Equal(msgAb, msgBa);
+        Assert.Contains("int", msgAb, StringComparison.OrdinalIgnoreCase);
+
+        static string Wrap(string actions) => "{\"properties\":{\"definition\":{\"triggers\":{},\"actions\":" + actions + "}}}";
+        var left = new PowerOps.Core.Model.Solution("Demo", "1.0.0.0", false, new PowerOps.Core.Model.Publisher("pub", "demo"), [], [], [], [],
+            [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(abActions))], []);
+        var right = left with
+        {
+            Workflows = [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(baActions))],
+        };
+        var diff = PowerOps.Core.Diff.SolutionDiff.Compare(left, right);
+        Assert.True(diff.Complete);
+        Assert.Empty(diff.Changes);
+    }
+
+    [Fact]
+    public void Reordering_if_condition_literal_object_keys_evaluates_in_canonical_order()
+    {
+        const string template = """
+            {
+              "Try":{"type":"Scope","actions":{
+                "IfCond":{"type":"If","expression":{"equals":[__OBJ__,1]},"actions":{"Ok":{"type":"Compose","inputs":true,"runAfter":{}}},"runAfter":{}}
+              },"runAfter":{}},
+              "Out":{"type":"Compose","inputs":"@result('Try')[0]['error']['message']","runAfter":{"Try":["Succeeded","Failed"]}}
+            }
+            """;
+        var abActions = template.Replace("__OBJ__", """{"a":"@int('bad')","b":"@substring('x',3,1)"}""", StringComparison.Ordinal);
+        var baActions = template.Replace("__OBJ__", """{"b":"@substring('x',3,1)","a":"@int('bad')"}""", StringComparison.Ordinal);
+
+        var runAb = Run(abActions);
+        var runBa = Run(baActions);
+        Assert.Equal(FlowRunOutcome.Finished, runAb.Outcome);
+        Assert.Equal(FlowRunOutcome.Finished, runBa.Outcome);
+        var msgAb = runAb.Calls["Out"].Single().Outputs!.GetValue<string>();
+        var msgBa = runBa.Calls["Out"].Single().Outputs!.GetValue<string>();
+        Assert.Equal(msgAb, msgBa);
+        Assert.Contains("int", msgAb, StringComparison.OrdinalIgnoreCase);
+
+        static string Wrap(string actions) => "{\"properties\":{\"definition\":{\"triggers\":{},\"actions\":" + actions + "}}}";
+        var left = new PowerOps.Core.Model.Solution("Demo", "1.0.0.0", false, new PowerOps.Core.Model.Publisher("pub", "demo"), [], [], [], [],
+            [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(abActions))], []);
+        var right = left with
+        {
+            Workflows = [new PowerOps.Core.Model.Workflow("11111111-1111-1111-1111-111111111111", "F", 5, 1, "Workflows/F.json", Wrap(baActions))],
+        };
+        var diff = PowerOps.Core.Diff.SolutionDiff.Compare(left, right);
+        Assert.True(diff.Complete);
+        Assert.Empty(diff.Changes);
+    }
+
+    [Fact]
+    public void Invalid_or_duplicate_switch_cases_report_in_ordinal_order()
+    {
+        var runZa = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"Z":1,"A":2},"runAfter":{}}}""");
+        var runAz = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"A":2,"Z":1},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, runZa.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, runAz.Outcome);
+        Assert.Equal(runAz.Message, runZa.Message);
+        Assert.Contains("'A'", runAz.Message, StringComparison.Ordinal);
+
+        var dupBa = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"B":{"case":1,"actions":{}},"A":{"case":1,"actions":{}}},"runAfter":{}}}""");
+        var dupAb = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"A":{"case":1,"actions":{}},"B":{"case":1,"actions":{}}},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, dupBa.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, dupAb.Outcome);
+        Assert.Equal(dupAb.Message, dupBa.Message);
+        Assert.Contains("'B'", dupAb.Message, StringComparison.Ordinal);
+
+        var nestZa = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"Z":{"case":2,"actions":{"InitZ":{"type":"InitializeVariable","inputs":{"variables":[{"name":"z","type":"integer","value":1}]},"runAfter":{}}}},"A":{"case":1,"actions":{"InitA":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1}]},"runAfter":{}}}}},"runAfter":{}}}""");
+        var nestAz = Run("""{"Sw":{"type":"Switch","expression":"1","cases":{"A":{"case":1,"actions":{"InitA":{"type":"InitializeVariable","inputs":{"variables":[{"name":"a","type":"integer","value":1}]},"runAfter":{}}}},"Z":{"case":2,"actions":{"InitZ":{"type":"InitializeVariable","inputs":{"variables":[{"name":"z","type":"integer","value":1}]},"runAfter":{}}}}},"runAfter":{}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, nestZa.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, nestAz.Outcome);
+        Assert.Equal(nestAz.Message, nestZa.Message);
+        Assert.Contains("'InitA'", nestAz.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Invalid_runAfter_predecessors_report_in_ordinal_order()
+    {
+        var runXy = Run("""{"C":{"type":"Compose","inputs":1,"runAfter":{"X":["Succeeded"],"Y":["Succeeded"]}}}""");
+        var runYx = Run("""{"C":{"type":"Compose","inputs":1,"runAfter":{"Y":["Succeeded"],"X":["Succeeded"]}}}""");
+        Assert.Equal(FlowRunOutcome.Unsupported, runXy.Outcome);
+        Assert.Equal(FlowRunOutcome.Unsupported, runYx.Outcome);
+        Assert.Equal(runXy.Message, runYx.Message);
+        Assert.Contains("'X'", runXy.Message, StringComparison.Ordinal);
     }
 }

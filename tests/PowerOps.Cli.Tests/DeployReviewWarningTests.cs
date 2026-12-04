@@ -7,7 +7,7 @@ public class DeployReviewWarningTests : DeployTestBase
 {
     private const string NoneRecords = "no verify.md or security-solution.md under docs/plans records this zip's SHA-256 as its deploy-hash or its solution-hash";
 
-    private const string Tail = "; not compared by diff: security roles, tables, columns, forms, views, app modules and their role maps; this is evidence, not a link";
+    private const string Tail = "; business-rule XAML compared by name, category and state only; this is evidence, not a link";
 
     private Outcome Plan(string folder, FakeTarget? target = null, FakePac? pac = null) => Run(target ?? new FakeTarget(), pac ?? new FakePac(), "deploy", "plan", folder, "--target", TargetValue);
 
@@ -56,6 +56,8 @@ public class DeployReviewWarningTests : DeployTestBase
     [InlineData("security-blocked", "docs/plans/m: security-solution.md is blocked")]
     [InlineData("stale", "docs/plans/m: plan.md has no valid sign-off (changed since sign-off); verify.md was not written for the current plan; security-solution.md was not written for the current plan")]
     [InlineData("draft", "docs/plans/m: plan.md has no valid sign-off (status draft)")]
+    [InlineData("indented-fence-high", "docs/plans/m: verify.md is ready but lists 1 open High finding")]
+    [InlineData("indented-resolution", "docs/plans/m: verify.md is ready but lists 1 open High finding")]
     [InlineData("another-hash", NoneRecords)]
     public void A_report_that_does_not_cover_the_zip_gives_one_warning_and_the_same_plan(string kind, string sentence)
     {
@@ -75,7 +77,7 @@ public class DeployReviewWarningTests : DeployTestBase
             case "stale":
                 EditBody(plan, resign: false);
                 break;
-            case "draft":
+            case var unsigned when Refusing.Contains(unsigned):
                 Unsign(plan, kind);
                 break;
             default:
@@ -145,7 +147,7 @@ public class DeployReviewWarningTests : DeployTestBase
 
         Assert.Equal(0, r.Code);
         Assert.Equal(
-            $"warning: PowerOpsSeed.zip: {NoneRecords}\nnote: PowerOpsSeed.zip: docs/plans/m: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} besides the managed flag{Tail}\n",
+            $"warning: PowerOpsSeed.zip: {NoneRecords}\nnote: PowerOpsSeed.zip: docs/plans/m: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} besides the managed flag; 1 part not compared{Tail}\n",
             r.Err);
         Assert.DoesNotContain(_root, r.Err);
     }

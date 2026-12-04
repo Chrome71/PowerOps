@@ -1,6 +1,7 @@
 using System.CommandLine;
 
 using PowerOps.Core.Diff;
+using PowerOps.Core.Model;
 using PowerOps.Core.Output;
 using PowerOps.Core.Readers;
 
@@ -46,7 +47,9 @@ public static class DiffCommand
             IReadOnlyList<string> found;
             try
             {
-                found = Directory.Exists(p) ? SolutionDiscovery.Find(p) : [];
+                var unreadable = new List<string>();
+                found = Directory.Exists(p) ? SolutionDiscovery.Find(p, unreadable) : [];
+                AnalyzeCommand.WriteUnreadable(unreadable, error);
             }
             catch (InvalidDataException ex)
             {
@@ -80,9 +83,10 @@ public static class DiffCommand
 
         try
         {
-            var context = new LoadContext();
-            var result = SolutionDiff.Compare(SolutionLoader.Load(paths[0], context), SolutionLoader.Load(paths[1], context), redact);
-            TextReport.WriteNotes(context.SkippedLinks, error);
+            // One context per side, so each link not followed is counted against the version that holds it.
+            var (oldContext, newContext) = (new LoadContext { IncludeStructure = true }, new LoadContext { IncludeStructure = true });
+            var result = SolutionDiff.Compare(WithLinks(SolutionLoader.Load(paths[0], oldContext), oldContext, paths[0]), WithLinks(SolutionLoader.Load(paths[1], newContext), newContext, paths[1]), redact);
+            TextReport.WriteNotes(oldContext.SkippedLinks.Concat(newContext.SkippedLinks).Distinct(StringComparer.Ordinal), error);
             TextReport.WriteNotCompared(result.NotCompared, error);
 
             var report = new StringWriter();
@@ -115,5 +119,21 @@ public static class DiffCommand
             error.WriteLine(Environment.GetEnvironmentVariable("POWEROPS_DEBUG") == "1" ? ex.ToString() : $"error: {TextReport.Clean(ex.Message)}");
             return 3;
         }
+    }
+
+    /// <summary>The links the load skipped, as uncompared files relative to the solution's folder (a YAML layout's root), so the diff is not complete and names the side.</summary>
+    private static Solution WithLinks(Solution solution, LoadContext context, string path)
+    {
+        if (context.SkippedLinks.Count == 0)
+        {
+            return solution;
+        }
+
+        var full = Path.GetFullPath(path);
+        var root = File.Exists(full) && Path.GetFileName(full).Equals("solution.yml", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(full)))!
+            : full;
+        var links = context.SkippedLinks.Select(l => Path.GetRelativePath(root, l)).Select(l => Path.DirectorySeparatorChar == '\\' ? l.Replace('\\', '/') : l);
+        return solution with { Uncompared = [.. solution.Uncompared, .. links.Select(l => new UncomparedItem("file", l, 1))] };
     }
 }

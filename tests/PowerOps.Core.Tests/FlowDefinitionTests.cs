@@ -17,6 +17,63 @@ public class FlowDefinitionTests
     private static IEnumerable<string> Dataverse(FlowDefinition flow) =>
         flow.DataverseActions.Select(a => $"{a.Name}|{a.EntitySet}|{a.Expand}|{string.Join(",", a.Binds)}");
 
+    // Wave G: the 1-based line of each action, trigger and environment variable default name, at any depth and in every branch; names with / and ~ are their own keys.
+    [Fact]
+    public void Actions_triggers_and_defaults_record_the_line_of_their_name()
+    {
+        var json = string.Join("\n",
+            "\uFEFF{\"properties\":{\"definition\":{",
+            "\"parameters\":{\"Url (demo_Url)\":{\"type\":\"String\",\"defaultValue\":\"x\"},",
+            "\"$connections\":{\"type\":\"Object\"}},",
+            "\"triggers\":{",
+            "\"manual\":{\"type\":\"Request\"}},",
+            "\"actions\":{\"If\":{\"type\":\"If\",\"inputs\":{\"parameters\":{\"a/b\":1}},",
+            "\"actions\":{\"a/b\":{\"type\":\"Compose\"}},",
+            "\"else\":{\"actions\":{",
+            "\"a~1b\":{\"type\":\"Foreach\",\"actions\":{\"Inner\":{\"type\":\"Until\"}}}}}},",
+            "\"Switch\":{\"type\":\"Switch\",\"default\":{\"actions\":{\"D\":{\"type\":\"Compose\"}}},",
+            "\"cases\":{\"One\":{\"actions\":{",
+            "",
+            "\"C\":" + Action("""{"entityName":"demo_expenses"}""") + "}}}}}}}}");
+
+        var flow = FlowDefinition.Parse(json);
+
+        Assert.Equal(["If:6", "a/b:7", "a~1b:9", "Inner:9", "Switch:10", "D:10", "C:13"], flow.Actions.Select(a => $"{a.Name}:{a.Line}"));
+        Assert.Equal(5, Assert.Single(flow.Triggers).Line);
+        Assert.Equal(2, Assert.Single(flow.EnvironmentVariableDefaults).Line);
+        Assert.Equal(9, Assert.Single(flow.NestedLoops).Line);
+        Assert.Equal(13, Assert.Single(flow.DataverseActions).Line);
+    }
+
+    [Fact]
+    public void Dataverse_actions_resolve_their_connector_through_the_connection_reference_and_keep_their_operation()
+    {
+        var refs = """{"cds":{"api":{"name":"shared_commondataserviceforapps"}},"sql":{"api":{"name":"shared_sql"}}}""";
+        static string Host(string host) => "{\"type\":\"OpenApiConnection\",\"inputs\":{\"host\":" + host + ",\"parameters\":{\"entityName\":\"accounts\"}}}";
+        var json = Flow(refs, "{\"actions\":{"
+            + "\"Direct\":" + Host("""{"apiId":"/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps","operationId":"ListRecords"}""")
+            + ",\"Modern\":" + Host("""{"connectionName":"cds","operationId":"CreateRecord"}""")
+            + ",\"EmptyApis\":" + Host("""{"apiId":"/providers/Microsoft.PowerApps/apis/","connectionName":"cds","operationId":"GetItem"}""")
+            + ",\"Classic\":" + Host("""{"connection":{"name":"@parameters('$connections')['cds']['connectionId']"},"operationId":"UpdateRecord"}""")
+            + ",\"Sql\":" + Host("""{"connectionName":"sql","operationId":"GetItems"}""")
+            + "}}");
+
+        var flow = FlowDefinition.Parse(json);
+
+        Assert.Equal(["Direct:ListRecords", "Modern:CreateRecord", "EmptyApis:GetItem", "Classic:UpdateRecord"], flow.DataverseActions.Select(a => $"{a.Name}:{a.OperationId}"));
+    }
+
+    [Fact]
+    public void Each_action_records_the_branch_of_its_container_it_sits_in()
+    {
+        var flow = FlowDefinition.Parse(Flow("{}", """
+            {"actions":{"If":{"type":"If","actions":{"A":{"type":"Compose"}},"else":{"actions":{"B":{"type":"Compose"}}}},
+            "Switch":{"type":"Switch","cases":{"One":{"actions":{"C":{"type":"Compose"}}}},"default":{"actions":{"D":{"type":"Compose"}}}}}}
+            """));
+
+        Assert.Equal(["If:", "A:", "B:else", "Switch:", "D:default", "C:case:One"], flow.Actions.Select(a => $"{a.Name}:{a.Branch}"));
+    }
+
     [Fact]
     public void Dataverse_actions_are_read_at_any_depth_in_walk_order_with_their_literal_entity_set_expand_and_binds()
     {
@@ -166,7 +223,7 @@ public class FlowDefinitionTests
             + ",\"NoDefault (demo_None)\":{\"type\":\"String\"}"
             + "},\"actions\":{}}"));
 
-        Assert.Equal([new EnvironmentVariableDefault("demo_Mail", " a@b.example "), new EnvironmentVariableDefault("demo_Meta", "y")], flow.EnvironmentVariableDefaults);
+        Assert.Equal([new EnvironmentVariableDefault("demo_Mail", " a@b.example ") { Line = 1 }, new EnvironmentVariableDefault("demo_Meta", "y") { Line = 1 }], flow.EnvironmentVariableDefaults);
         Assert.Equal(["demo_Mail", "demo_Meta", "demo_Num", "demo_Obj", "demo_None"], flow.EnvironmentVariables);
     }
 
@@ -292,8 +349,8 @@ public class FlowDefinitionTests
         Assert.Equal(("terminate", "Failed"), (a["Stop"].Type, a["Stop"].RunStatus));
         Assert.True(a["On"].StaticResult);
         Assert.False(a["Off"].StaticResult);
-        Assert.Equal(new FlowAction("Odd", null, null, null, [], null, false, null, 0, 0), a["Odd"] with { RunAfter = [] });
-        Assert.Equal(new FlowAction("Bare", null, null, null, [], null, false, null, 0, 0), a["Bare"] with { RunAfter = [] });
+        Assert.Equal(new FlowAction("Odd", null, null, null, [], null, false, null, 0, 0), a["Odd"] with { RunAfter = [], Line = null });
+        Assert.Equal(new FlowAction("Bare", null, null, null, [], null, false, null, 0, 0), a["Bare"] with { RunAfter = [], Line = null });
         Assert.Empty(a["Bare"].RunAfter);
     }
 
@@ -460,7 +517,7 @@ public class FlowDefinitionTests
 
         Assert.Equal(3, flow.ActionCount);
         Assert.Equal(1, flow.Depth);
-        Assert.Equal([new NestedLoop("c", "d")], flow.NestedLoops);
+        Assert.Equal([new NestedLoop("c", "d") { Line = 3 }], flow.NestedLoops);
     }
 
     [Fact]
@@ -520,7 +577,7 @@ public class FlowDefinitionTests
             flow.EnvironmentVariables);
         Assert.Equal(36, flow.ActionCount);
         Assert.Equal(5, flow.Depth);
-        Assert.Equal([new NestedLoop("Apply_to_each_cluster", "Apply_to_each_Audit_Log")], flow.NestedLoops);
+        Assert.Equal([new NestedLoop("Apply_to_each_cluster", "Apply_to_each_Audit_Log") { Line = 345 }], flow.NestedLoops);
     }
 
     [Fact]
@@ -529,5 +586,89 @@ public class FlowDefinitionTests
         var flow = ParseFixture("coe-auditlogs", "DeprecatedAdminSyncAuditLogs-");
 
         Assert.Equal(["751183fc-db68-ea11-a811-000d3a31cf04", "5625768c-bd3d-ec11-8c63-00224829720b"], flow.ChildFlowIds);
+    }
+
+    [Theory]
+    [InlineData("""{"properties":null}""")]
+    [InlineData("""{"properties":[]}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true,"actions":{},"else":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{"c1":[]}}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{},"default":[]}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope","actions":{"Bad":null}}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Empty":{}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"NullType":{"type":null}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"BlankType":{"type":"  "}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"S":{"type":"Scope"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":null}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{"T":{"type":"  "}},"actions":{}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"L":{"type":"Foreach"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"U":{"type":"Until"}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":true}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"Http":{"type":"Http"}}}}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"Sw":{"type":"Switch","expression":1,"cases":{"c1":{"case":1,"actions":{}}},"default":{"Compose":{"type":"Compose"}}}}}}}""")]
+    [InlineData("""{"properties":{"definition":{"triggers":{},"actions":{"C":{"type":"If","expression":false,"actions":{},"else":{"Terminate":{"type":"Terminate","inputs":{"runStatus":"Failed"}}}}}}}}""")]
+    public void Malformed_properties_or_nested_containers_record_envelope_error_without_throwing(string clientData)
+    {
+        var flow = FlowDefinition.Parse(clientData);
+
+        Assert.NotNull(flow.EnvelopeError);
+    }
+
+    [Fact]
+    public void Child_flow_ids_ignore_non_workflow_payloads_and_normalize_braced_guids()
+    {
+        var flow = FlowDefinition.Parse(Flow(
+            "{}",
+            """
+            {"actions":{
+              "FakeCompose":{"type":"Compose","inputs":{"workflowReferenceName":"11111111-1111-1111-1111-111111111111","host":{"workflowReferenceName":"22222222-2222-2222-2222-222222222222"}}},
+              "BadWorkflowShape":{"type":"Workflow","inputs":{"workflowReferenceName":"33333333-3333-3333-3333-333333333333"}},
+              "RealNested":{"type":"Scope","actions":{
+                "Child":{"type":"Workflow","inputs":{"host":{"workflowReferenceName":"{AAAAAAAA-0000-0000-0000-000000000001}"}}},
+                "ChildDup":{"type":"Workflow","inputs":{"host":{"workflowReferenceName":"aaaaaaaa-0000-0000-0000-000000000001"}}}
+              }}
+            }}
+            """));
+
+        Assert.Equal(["aaaaaaaa-0000-0000-0000-000000000001"], flow.ChildFlowIds);
+    }
+
+    [Fact]
+    public void String_literals_collect_payload_metadata_and_actions_named_metadata_while_skipping_designer_metadata()
+    {
+        var flow = FlowDefinition.Parse(Flow(
+            "{}",
+            """
+            {"$schema":"https://org-schema.crm.dynamics.com/schema.json",
+            "parameters":{
+              "P":{"type":"String","defaultValue":"https://param.crm.dynamics.com/","metadata":{"description":"https://parammeta.crm.dynamics.com/"}}
+            },
+            "triggers":{
+              "T":{"type":"Request","inputs":{"url":"https://trig.crm.dynamics.com/"},"metadata":{"operationMetadataId":"trig-id","note":"https://trigmeta.crm.dynamics.com/"}}
+            },
+            "actions":{
+              "C":{"type":"Compose","inputs":{"metadata":{"url":"https://org1.crm.dynamics.com/api","$schema":"https://org2.crm.dynamics.com/api","operationMetadataId":"https://org3.crm.dynamics.com/api"}},"metadata":{"note":"https://skip.crm.dynamics.com/"},"operationMetadataId":"https://skip2.crm.dynamics.com/"},
+              "metadata":{"type":"Compose","inputs":{"url":"https://org4.crm.dynamics.com/api"},"metadata":{"note":"https://skip3.crm.dynamics.com/"}}
+            }}
+            """));
+
+        Assert.Equal(
+            [
+                new StringLiteral(true, "String"),
+                new StringLiteral(true, "https://param.crm.dynamics.com/"),
+                new StringLiteral(false, "Request"),
+                new StringLiteral(false, "https://trig.crm.dynamics.com/"),
+                new StringLiteral(false, "Compose"),
+                new StringLiteral(false, "https://org1.crm.dynamics.com/api"),
+                new StringLiteral(false, "https://org2.crm.dynamics.com/api"),
+                new StringLiteral(false, "https://org3.crm.dynamics.com/api"),
+                new StringLiteral(false, "Compose"),
+                new StringLiteral(false, "https://org4.crm.dynamics.com/api"),
+            ],
+            flow.StringLiterals);
     }
 }

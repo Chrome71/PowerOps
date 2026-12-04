@@ -50,7 +50,8 @@ public sealed partial class PO035NavigationName : IRule
                         Severity,
                         $"Flow '{workflow.Name}' action '{action.Name}' names '{used}' on '{action.EntitySet}', but the navigation property of table '{match.Table}' is '{match.Name}'; the Web API matches navigation property names by case.",
                         workflow.File,
-                        action.Name);
+                        action.Name)
+                    { Line = action.Line };
                 }
             }
         }

@@ -404,6 +404,21 @@ public class FlowTestTests
     }
 
     [Fact]
+    public void Environment_variable_names_match_the_flow_and_the_solution_ignoring_case()
+    {
+        Assert.Equal("\"fromTest\"", Got(ParameterRun(ParameterFlow(), "\"environmentVariables\":{\"POPS_defaultstatus\":\"fromTest\"},", Variable("fromCurrent", null))));
+        Assert.Equal("\"fromCurrent\"", Got(ParameterRun(ParameterFlow(), "", Variable("fromCurrent", null) with { SchemaName = "POPS_DEFAULTSTATUS" })));
+    }
+
+    [Fact]
+    public void Environment_variable_keys_that_differ_only_in_case_are_rejected()
+    {
+        var ex = Assert.Throws<InvalidDataException>(() => Parse(Test("\"environmentVariables\":{\"pops_A\":1,\"POPS_a\":2},")));
+
+        Assert.StartsWith(File + ": environmentVariables: 'POPS_a' is given twice", ex.Message);
+    }
+
+    [Fact]
     public void Then_the_solutions_current_value()
     {
         Assert.Equal("\"fromCurrent\"", Got(ParameterRun(ParameterFlow(), "", Variable("fromCurrent", "fromSolutionDefault"))));
@@ -800,6 +815,17 @@ public class FlowTestTests
     }
 
     [Fact]
+    public void Too_many_folders_to_search_is_an_error_that_starts_with_the_path()
+    {
+        using var folder = new TempFolder();
+        folder.Write("a/b/c.flowtest.json", "{}");
+
+        Assert.Single(FlowTestFiles.Find(folder.Path, 3));
+        var ex = Assert.Throws<InvalidDataException>(() => FlowTestFiles.Find(folder.Path, 2));
+        Assert.Equal($"{folder.Path}: more than 2 folders to search; narrow the path.", ex.Message);
+    }
+
+    [Fact]
     public void Linked_folders_are_not_followed()
     {
         using var folder = new TempFolder();
@@ -818,5 +844,66 @@ public class FlowTestTests
         var found = FlowTestFiles.Find(folder.Path).Select(f => System.IO.Path.GetRelativePath(folder.Path, f).Replace('\\', '/'));
 
         Assert.Equal(["a.flowtest.json"], found);
+    }
+
+    [Fact]
+    public void Numeric_output_assertions_compare_large_and_zero_exponent_numbers_exactly_and_reject_extreme_exponents_cleanly()
+    {
+        var zeroFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('0e99999999999999999999')","runAfter":{}}}""");
+        var hugeEqFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('1.0e99999999999999999999')","runAfter":{}}}""");
+        var nestedFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('{\"v\":[0e99999999999999999999, 9223372036854775808]}')","runAfter":{}}}""");
+        var extremeFlow = Flow("F", """{"C":{"type":"Compose","inputs":"@json('1e__9__')","runAfter":{}}}""".Replace("__9__", new string('9', 10_001), StringComparison.Ordinal));
+
+        Assert.Equal(FlowTestOutcome.Passed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":0.0}]"""), zeroFlow).Outcome);
+        var failZero = RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":1.0}]"""), zeroFlow);
+        Assert.Equal(FlowTestOutcome.Failed, failZero.Outcome);
+        Assert.False(Assert.Single(failZero.Assertions).Passed);
+
+        Assert.Equal(FlowTestOutcome.Passed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":10e99999999999999999998}]"""), hugeEqFlow).Outcome);
+        Assert.Equal(FlowTestOutcome.Passed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":{"v":[0.0, 9223372036854775808]}}]"""), nestedFlow).Outcome);
+        Assert.Equal(FlowTestOutcome.Failed, RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":{"v":[0.0, 9223372036854775809]}}]"""), nestedFlow).Outcome);
+
+        var unsupported = RunOne(Test(assertions: """[{"kind":"outputs","action":"C","equals":1.0}]"""), extremeFlow);
+        Assert.Equal(FlowTestOutcome.Unsupported, unsupported.Outcome);
+        Assert.Equal("Succeeded", unsupported.RunStatus);
+        Assert.NotNull(unsupported.Message);
+    }
+
+    [Fact]
+    public void Payload_actions_object_is_not_treated_as_an_executable_action_name()
+    {
+        var flow = Flow("F", """{"C":{"type":"Compose","inputs":{"actions":{"A":1}},"runAfter":{}}}""");
+        var result = RunOne(Test(assertions: """[{"kind":"actionStatus","action":"A","equals":"Succeeded"}]"""), flow);
+
+        Assert.Equal(FlowTestOutcome.Failed, result.Outcome);
+        Assert.Equal("action 'A' is not in the flow", Assert.Single(result.Assertions).Message);
+    }
+
+    [Fact]
+    public void Unsupported_assertion_after_failed_assertion_preserves_prior_assertion_results()
+    {
+        var flow = Flow("F", """{"Ok":{"type":"Compose","inputs":42,"runAfter":{}},"Huge":{"type":"Compose","inputs":"@json('1e__9__')","runAfter":{}}}""".Replace("__9__", new string('9', 10_001), StringComparison.Ordinal));
+        var result = RunOne(Test(assertions: """[{"kind":"outputs","action":"Ok","equals":99},{"kind":"outputs","action":"Huge","equals":1.0}]"""), flow);
+
+        Assert.Equal(FlowTestOutcome.Unsupported, result.Outcome);
+        Assert.Equal("Succeeded", result.RunStatus);
+        Assert.NotNull(result.Message);
+        var prior = Assert.Single(result.Assertions);
+        Assert.Equal(0, prior.Index);
+        Assert.False(prior.Passed);
+
+        var json = new StringWriter();
+        var text = new StringWriter();
+        var markdown = new StringWriter();
+        TestReport.WriteJson([result], json);
+        TestReport.WriteText([result], text);
+        TestReport.WriteMarkdown([result], markdown);
+
+        Assert.Contains("\"runStatus\": \"Succeeded\"", json.ToString(), StringComparison.Ordinal);
+        Assert.Contains("\"index\": 0", json.ToString(), StringComparison.Ordinal);
+        Assert.Contains("run status: Succeeded", text.ToString(), StringComparison.Ordinal);
+        Assert.Contains("assertion 0,", text.ToString(), StringComparison.Ordinal);
+        Assert.Contains("run status: Succeeded", markdown.ToString(), StringComparison.Ordinal);
+        Assert.Contains("assertion 0,", markdown.ToString(), StringComparison.Ordinal);
     }
 }

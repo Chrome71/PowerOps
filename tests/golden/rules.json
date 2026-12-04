@@ -61,7 +61,7 @@
       "id": "PO009",
       "severity": "warning",
       "title": "Component name does not use the publisher prefix",
-      "fix": "Recreate the component under the solution's publisher, or keep it in a solution of the publisher that owns it and add that solution as a dependency.",
+      "fix": "Check which publisher owns the component first: if another solution owns it, keep it there and add that solution as a dependency, and recreate it under the solution's publisher only if this solution should own it.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO009.md"
     },
     {
@@ -75,7 +75,7 @@
       "id": "PO011",
       "severity": "warning",
       "title": "Cloud flow is turned off",
-      "fix": "Turn the flow on before export, or remove it from the solution if it is no longer needed.",
+      "fix": "Turn the flow on before export unless it is an intentionally disabled template, or remove it from the solution if it is no longer needed.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO011.md"
     },
     {
@@ -235,7 +235,7 @@
     {
       "id": "PO034",
       "severity": "warning",
-      "title": "Security role can create or write a table that no component in the solution uses",
+      "title": "Security role can create or write a table that no component PowerOps reads in the solution uses",
       "fix": "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md"
     },
@@ -256,7 +256,7 @@
     {
       "id": "PO037",
       "severity": "warning",
-      "title": "Flow catches a failure, tells no one and ends as succeeded",
+      "title": "Flow catches a failure, tells no one and may end as succeeded",
       "fix": "End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed.",
       "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
     },

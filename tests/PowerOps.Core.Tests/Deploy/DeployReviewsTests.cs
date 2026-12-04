@@ -1,4 +1,5 @@
 using PowerOps.Core.Deploy;
+using PowerOps.Core.Model;
 using PowerOps.Core.Plans;
 using PowerOps.Core.Readers;
 using PowerOps.Core.Tests.Readers;
@@ -270,10 +271,10 @@ public class DeployReviewsTests : IDisposable
 
     private static readonly string Seed = Path.Combine(Golden.RepoRoot, "tests", "fixtures", "powerops-seed", "v1");
 
-    private const string Tail = "; not compared by diff: security roles, tables, columns, forms, views, app modules and their role maps; this is evidence, not a link";
+    private const string Tail = "; business-rule XAML compared by name, category and state only; this is evidence, not a link";
 
     private static string Note(string folders, int changes) =>
-        $"{folders}: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} change{(changes == 1 ? "" : "s")} besides the managed flag{Tail}";
+        $"{folders}: reviewed 'solutions/seed' (digest current); diff against the zip: {changes} change{(changes == 1 ? "" : "s")} besides the managed flag; 1 part not compared{Tail}";
 
     private static string Count(int reports) =>
         $"{reports} ready report{(reports == 1 ? "" : "s")} under docs/plans reviewed this solution, each in an input that changed since the review; none was compared with the zip";
@@ -322,7 +323,7 @@ public class DeployReviewsTests : IDisposable
 
         var zip = Path.Combine(_zips.Path, name + ".zip");
         SolutionZip.Create(dir, zip);
-        return new DeployZip(name + ".zip", DeployPlan.Sha256Hex(File.ReadAllBytes(zip)), SolutionLoader.Load(zip), null, null, null);
+        return new DeployZip(name + ".zip", DeployPlan.Sha256Hex(File.ReadAllBytes(zip)), SolutionLoader.Load(zip, new LoadContext { IncludeStructure = true }), null, null, null);
     }
 
     private static PlanReviews Both(string plan, string hash, string input = "solutions/seed", string state = "ready") =>
@@ -429,7 +430,7 @@ public class DeployReviewsTests : IDisposable
         var zip = SeedZip();
         var loads = 0;
 
-        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", zip.Sha256)], [zip], p => { loads++; return SolutionLoader.Load(p); });
+        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", zip.Sha256)], [zip], p => { loads++; return SolutionLoader.Load(p, new LoadContext { IncludeStructure = true }); });
 
         Assert.Empty(evidence.GetValueOrDefault(zip.File) ?? []);
         Assert.Equal(0, loads);
@@ -442,10 +443,54 @@ public class DeployReviewsTests : IDisposable
         var (one, two) = (SeedZip("One"), SeedZip("Two", extraFlow: true));
         var loads = 0;
 
-        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", digest), Both("b", digest), Both("c", digest)], [one, two], p => { loads++; return SolutionLoader.Load(p); });
+        var evidence = DeployReviews.Evidence(_t.Path, [Both("a", digest), Both("b", digest), Both("c", digest)], [one, two], p => { loads++; return SolutionLoader.Load(p, new LoadContext { IncludeStructure = true }); });
 
         Assert.Equal(1, loads);
         Assert.Equal([Note("docs/plans/a, docs/plans/b, docs/plans/c", 0)], evidence[one.File]);
         Assert.Equal([Note("docs/plans/a, docs/plans/b, docs/plans/c", 1)], evidence[two.File]);
+    }
+
+    [Fact]
+    public void Evidence_reports_structured_unread_and_uncompared_counts_including_agent_components()
+    {
+        var digest = SeedFolder();
+        var plans = new[] { Both("a", digest) };
+        var zipBase = SeedZip();
+
+        var onlyUnread = zipBase with
+        {
+            Solution = zipBase.Solution with { Unread = [new UnreadItem("table", "stx_Shell", "missing-entity-info")] },
+        };
+        Assert.Equal(
+            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 0 changes besides the managed flag; diff could not read 1 part; 1 part not compared{Tail}"],
+            Notes(plans, onlyUnread));
+
+        var agent = new Agent("demo_Agent", "bots/demo_Agent/bot.xml", null, null, "Instructions", "bots/demo_Agent/configuration.json", [])
+        {
+            OtherComponents = [new AgentComponent("Topic", "botcomponents/t/data")],
+        };
+        var onlyUncompared = zipBase with
+        {
+            Solution = zipBase.Solution with
+            {
+                Agents = [agent],
+                Uncompared = [new UncomparedItem("folder", "WebResources/", 1)],
+            },
+        };
+        Assert.Equal(
+            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 1 change besides the managed flag; 3 parts not compared{Tail}"],
+            Notes(plans, onlyUncompared));
+
+        var both = zipBase with
+        {
+            Solution = zipBase.Solution with
+            {
+                Unread = [new UnreadItem("table", "stx_Shell", "missing-entity-info"), new UnreadItem("form", "00000000-0000-0000-0000-000000000025", "unreadable-xml")],
+                Uncompared = [new UncomparedItem("folder", "WebResources/", 1)],
+            },
+        };
+        Assert.Equal(
+            [$"docs/plans/a: reviewed 'solutions/seed' (digest current); diff against the zip: 0 changes besides the managed flag; diff could not read 2 parts; 2 parts not compared{Tail}"],
+            Notes(plans, both));
     }
 }

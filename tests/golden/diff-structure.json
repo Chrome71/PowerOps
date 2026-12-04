@@ -1,0 +1,290 @@
+{
+  "schemaVersion": 9,
+  "canonicalizerVersion": 6,
+  "old": {
+    "uniqueName": "StructureSample",
+    "version": "1.0.0.0"
+  },
+  "new": {
+    "uniqueName": "StructureSample",
+    "version": "1.1.0.0"
+  },
+  "changes": [
+    {
+      "kind": "changed",
+      "component": "solution",
+      "key": "version",
+      "detail": "1.0.0.0 → 1.1.0.0",
+      "risks": [],
+      "mode": "semantic"
+    },
+    {
+      "kind": "added",
+      "component": "rootComponent",
+      "key": "1:stx_extra",
+      "risks": [],
+      "mode": "semantic"
+    },
+    {
+      "kind": "removed",
+      "component": "rootComponent",
+      "key": "1:stx_legacy",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "semantic"
+    },
+    {
+      "kind": "added",
+      "component": "table",
+      "key": "stx_Extra",
+      "risks": [],
+      "mode": "canonical-structured",
+      "afterDigest": "2a2ecf42c4edeb696acfd62e21b2748227e4b3badac9fcdf0a29f4f72cecf964"
+    },
+    {
+      "kind": "removed",
+      "component": "table",
+      "key": "stx_Legacy",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "0a2eccd014f0fe3eb0a3793e546ca5a1769d0c9fd4becee0703a3a4ecf682756"
+    },
+    {
+      "kind": "changed",
+      "component": "column",
+      "key": "stx_Item.stx_name",
+      "detail": "required: none → required",
+      "risks": [],
+      "mode": "canonical-structured",
+      "beforeDigest": "47480e2b91020030ef0d1506a2b1c9b7d3a79893f0fcffb054bdd7de8859742b",
+      "afterDigest": "f5bff0f5dbf93e6046207667f03633ea057b249306cd96a564d5619d1392268a"
+    },
+    {
+      "kind": "added",
+      "component": "column",
+      "key": "stx_Item.stx_notes",
+      "risks": [],
+      "mode": "canonical-structured",
+      "afterDigest": "017ce8eb32ab260ba120b8265b3c1666141e782b9c388cef2b833a4c36d7c9e6"
+    },
+    {
+      "kind": "removed",
+      "component": "column",
+      "key": "stx_Item.stx_oldcode",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "bf9d4073b2662c28895dfd7d9871d96db5687fb90ef135b6e78991e77033b191"
+    },
+    {
+      "kind": "changed",
+      "component": "column",
+      "key": "stx_Item.stx_quantity",
+      "detail": "type: nvarchar → int",
+      "risks": [],
+      "mode": "canonical-structured",
+      "beforeDigest": "412d0d7b8921233a08db5b305edfd0600c4e318555ad1d341863a4a58d0237db",
+      "afterDigest": "2ef13ba1f50b1ee55f19c7663b136b55a785e8a3fbad9d5d5ce4d783531c061f"
+    },
+    {
+      "kind": "changed",
+      "component": "relationship",
+      "key": "stx_category_stx_item",
+      "detail": "definition changed",
+      "risks": [],
+      "mode": "canonical-structured",
+      "beforeDigest": "7262a722553f3ee5a415420a783b0103c34622d460a45940b1e8a9b1b8fe45fb",
+      "afterDigest": "d841f326e7e39da6d42684651e9be017925f7eb74c746608b8240aa0ff463725"
+    },
+    {
+      "kind": "added",
+      "component": "relationship",
+      "key": "stx_extra_stx_item",
+      "risks": [],
+      "mode": "canonical-structured",
+      "afterDigest": "bc9e7ab255811848652588bf7b43f4e311762fa1804d41fecdcd867d1a6eaac7"
+    },
+    {
+      "kind": "removed",
+      "component": "relationship",
+      "key": "stx_legacy_stx_item",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "ace05e8826326429b553819f3c2642d69dd1ffc2c08f21b586f824fc417c6f53"
+    },
+    {
+      "kind": "removed",
+      "component": "role",
+      "key": "00000000-0000-0000-0000-000000000012",
+      "name": "Legacy Reviewer",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "bf7b05a9650bad466463f6fc228573b1cca58c9a9077265a3b7a2f67c07b96c8"
+    },
+    {
+      "kind": "added",
+      "component": "role",
+      "key": "00000000-0000-0000-0000-000000000013",
+      "name": "Item Approver",
+      "risks": [],
+      "mode": "canonical-structured",
+      "afterDigest": "c831b56399162d84609fbd68d55c37408d41d20898c7fa2625128dda32c7b027"
+    },
+    {
+      "kind": "removed",
+      "component": "rolePrivilege",
+      "key": "00000000-0000-0000-0000-000000000011/prvDeletestx_item",
+      "name": "Item Clerk",
+      "risks": [],
+      "mode": "semantic"
+    },
+    {
+      "kind": "changed",
+      "component": "rolePrivilege",
+      "key": "00000000-0000-0000-0000-000000000011/prvReadstx_item",
+      "name": "Item Clerk",
+      "detail": "level: Basic → Global",
+      "risks": [],
+      "mode": "semantic"
+    },
+    {
+      "kind": "added",
+      "component": "rolePrivilege",
+      "key": "00000000-0000-0000-0000-000000000011/prvWritestx_item",
+      "name": "Item Clerk",
+      "risks": [],
+      "mode": "semantic"
+    },
+    {
+      "kind": "changed",
+      "component": "form",
+      "key": "00000000-0000-0000-0000-000000000021",
+      "name": "stx_Item main",
+      "detail": "definition changed",
+      "risks": [],
+      "mode": "canonical-structured",
+      "beforeDigest": "fb0385031bc1474d985b8849d444de63d1f2cf12d62e2067f769fe02be22a436",
+      "afterDigest": "532fe111effefbfc736fe69b1ee85b88c6245f7b9245f95fd6079a99e4aed5b3"
+    },
+    {
+      "kind": "removed",
+      "component": "form",
+      "key": "00000000-0000-0000-0000-000000000022",
+      "name": "stx_Item quick",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "c738138d057cd8e2712057e94b7dfa04174200d95610d1cc022efcc0a2668b11"
+    },
+    {
+      "kind": "added",
+      "component": "form",
+      "key": "00000000-0000-0000-0000-000000000023",
+      "name": "stx_Item card",
+      "risks": [],
+      "mode": "canonical-structured",
+      "afterDigest": "c4d1b5470c5a995758b77ae20808d48ff43ebcea7b539a110fd21013626f1bc7"
+    },
+    {
+      "kind": "changed",
+      "component": "view",
+      "key": "00000000-0000-0000-0000-000000000031",
+      "name": "stx_Item: Active Items",
+      "detail": "definition changed",
+      "risks": [],
+      "mode": "canonical-structured",
+      "beforeDigest": "58d710cb8ee28e53fb4abcea0aca7545955d8ae9cd06a85e4dec4681d026e078",
+      "afterDigest": "c155e5e2c236f36acfaf4b426f350faf468c5f2d002ed10772c309ace0cad7c1"
+    },
+    {
+      "kind": "removed",
+      "component": "view",
+      "key": "00000000-0000-0000-0000-000000000032",
+      "name": "stx_Item: Archived Items",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "4f79fb066191e494947279e999cfde6c5db4a75fc4781f1a799dc1ecb5fdd8da"
+    },
+    {
+      "kind": "added",
+      "component": "view",
+      "key": "00000000-0000-0000-0000-000000000033",
+      "name": "stx_Item: Open Items",
+      "risks": [],
+      "mode": "canonical-structured",
+      "afterDigest": "5c81b1616e87373101a4c6f5a7fc28e0a3fdfe26e282f6e8c675c97b0ce961bb"
+    },
+    {
+      "kind": "removed",
+      "component": "appModule",
+      "key": "stx_LegacyApp",
+      "risks": [
+        "removed-component"
+      ],
+      "mode": "canonical-structured",
+      "beforeDigest": "0a9f037b83c7d30da8a92bf556c8fe5c3eb8625229d2441bfaaa6fb57fba1577"
+    },
+    {
+      "kind": "changed",
+      "component": "appModule",
+      "key": "stx_OperationsApp",
+      "detail": "roles: +00000000-0000-0000-0000-000000000013, -00000000-0000-0000-0000-000000000012; definition chan…",
+      "risks": [],
+      "mode": "canonical-structured",
+      "beforeDigest": "205b71d1591177a984db265043534083049d4c41fe599263dab9bee5db15c8b0",
+      "afterDigest": "e46170d037444769acaddb8f3b4badc6922cbd99c1c058c0c13e3b80cc87411f"
+    },
+    {
+      "kind": "added",
+      "component": "appModule",
+      "key": "stx_PortalApp",
+      "risks": [],
+      "mode": "canonical-structured",
+      "afterDigest": "e0eaf8548fd33e3c60ef7cec2ccf055f79fbf6368d21ed178a9f27b33ee81f0b"
+    }
+  ],
+  "notCompared": [
+    "table 'stx_Shell': metadata not read in the new version: missing EntityInfo",
+    "form '00000000-0000-0000-0000-000000000025': not read in the new version: unreadable XML",
+    "WebResources/: 1 file not compared by diff"
+  ],
+  "summary": {
+    "added": 9,
+    "removed": 9,
+    "changed": 8
+  },
+  "complete": false,
+  "unread": [
+    {
+      "kind": "table",
+      "key": "stx_Shell",
+      "side": "new",
+      "reason": "missing-entity-info"
+    },
+    {
+      "kind": "form",
+      "key": "00000000-0000-0000-0000-000000000025",
+      "side": "new",
+      "reason": "unreadable-xml"
+    }
+  ],
+  "uncompared": [
+    {
+      "kind": "folder",
+      "source": "WebResources/",
+      "side": "new",
+      "count": 1
+    }
+  ]
+}

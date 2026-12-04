@@ -913,12 +913,12 @@ public static class DeployCommand
     // True when the file's SHA-256 is not `expected`, or it cannot be read, or it is now over the cap the first read had.
     private static bool Changed(string path, string? expected, long maxBytes) => HashRegularFile(path, maxBytes) is not { } hash || hash != expected;
 
-    // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::".
+    // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::"; its URLs, ids and addresses are redacted, as a CI log may be public.
     internal static void Forward(TextWriter error, string? text)
     {
         if (!string.IsNullOrEmpty(text))
         {
-            text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList().ForEach(l => error.WriteLine("  | " + Clean(l)));
+            text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList().ForEach(l => error.WriteLine("  | " + TextReport.CleanRedacted(l)));
         }
     }
 
@@ -1060,17 +1060,20 @@ public static class DeployCommand
     }
 
     // Returns null (after printing the reason) when the zip or its settings file cannot be read.
-    private static DeployZip? Load(string name, string path, string folder, TextWriter error)
+    internal static DeployZip? Load(string name, string path, string folder, TextWriter error)
     {
         try
         {
+            // One read: the hash and the analyzed model come from the same bytes.
             var bytes = BoundedRead.ReadAllBytes(path, BoundedRead.MaxZipBytes);
-            var solution = SolutionLoader.Load(path);
+            var hash = DeployPlan.Sha256Hex(bytes);
+            var solution = SolutionLoader.LoadZipBytes(bytes, path, new LoadContext { IncludeStructure = true });
+
             var settingsName = System.IO.Path.GetFileNameWithoutExtension(name) + SettingsSuffix;
             var settingsPath = System.IO.Path.Combine(folder, settingsName);
             if (!File.Exists(settingsPath))
             {
-                return new DeployZip(name, DeployPlan.Sha256Hex(bytes), solution, null, null, null);
+                return new DeployZip(name, hash, solution, null, null, null);
             }
 
             byte[] settings;
@@ -1085,7 +1088,7 @@ public static class DeployCommand
             }
 
             using var reader = new StreamReader(new MemoryStream(settings));
-            return new DeployZip(name, DeployPlan.Sha256Hex(bytes), solution, settingsName, DeployPlan.Sha256Hex(settings), reader.ReadToEnd());
+            return new DeployZip(name, hash, solution, settingsName, DeployPlan.Sha256Hex(settings), reader.ReadToEnd());
         }
         catch (InvalidDataException ex)
         {

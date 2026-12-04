@@ -100,4 +100,17 @@ public class FixtureTests
         Assert.Equal("Update_Project_Stage", f.Component);
         Assert.Equal("Flow 'DeployToStage' action 'Update_Project_Stage' names 'cat_stage' on 'cat_projects', but the navigation property of table 'cat_Project' is 'cat_Stage'; the Web API matches navigation property names by case.", f.Message);
     }
+
+    [Theory]
+    [InlineData("structure", "v1")]
+    [InlineData("structure", "v2")]
+    [InlineData("structure-yaml", "v1", "solutions", "StructureYamlSample", "solution.yml")]
+    [InlineData("structure-yaml", "v2", "solutions", "StructureYamlSample", "solution.yml")]
+    public void Synthetic_structure_fixtures_load_with_zero_analyze_findings(params string[] parts)
+    {
+        var s = SolutionLoader.Load(Fixture(parts));
+
+        Assert.Empty(Analyzer.Run(s));
+        Assert.Empty(Analyzer.NotChecked(s));
+    }
 }

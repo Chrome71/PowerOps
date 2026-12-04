@@ -12,12 +12,13 @@
       "description": "One entry per plan.md found.",
       "items": {
         "type": "object",
-        "required": ["path", "status", "review", "signedOff", "environment", "depth", "supersedes", "openQuestions", "adminQuestions", "bodyHash", "reports", "writes", "violations", "warnings"],
+        "required": ["path", "status", "review", "signedOff", "signOff", "environment", "depth", "supersedes", "openQuestions", "adminQuestions", "bodyHash", "reports", "writes", "violations", "warnings"],
         "properties": {
           "path": { "type": "string", "description": "Plan folder, relative to the working folder." },
           "status": { "type": ["string", "null"], "description": "draft, approved, signed-off, implementing or done; null when the header is malformed." },
           "review": { "type": ["string", "null"], "description": "pending, done or skipped; null when the header is malformed." },
-          "signedOff": { "type": ["string", "null"], "description": "Sign-off date (yyyy-MM-dd), or null." },
+          "signedOff": { "type": ["string", "null"], "description": "Sign-off date from the header (yyyy-MM-dd), or null. Says nothing about validity: see signOff." },
+          "signOff": { "enum": ["valid", "none", "changed", "without-tool", "unread"], "description": "Whether the plan has a valid sign-off: valid when signed-off, implementing or done matches its recorded body hash; none when draft or approved; changed when the body changed since sign-off; without-tool when signed-off, implementing or done lacks signed-off or signed-off-hash; unread when plan.md could not be read or its header is malformed." },
           "environment": { "type": ["string", "null"], "description": "The header's environment: its role (Dev, Test or Prod), or a name in a plan written before M77; null when not set." },
           "depth": { "enum": ["quick", "standard", "deep", null], "description": "How deep the planning questions go, or null." },
           "supersedes": { "type": ["string", "null"], "description": "Folder name of the earlier plan this one replaces, or null." },

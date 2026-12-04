@@ -642,7 +642,7 @@ public class DriftCommandTests : IDisposable
 
         var r = RunLive(fakes, Args(DevEnv, TestEnv));
 
-        Assert.Equal("error: --env 2: the Web API read of `solution` failed (HTTP 400).\n  | Entity 'nosuchtable' With Id = 00000000-0000-0000-0000-000000000000 Does Not Exist\n", r.Err);
+        Assert.Equal("error: --env 2: the Web API read of `solution` failed (HTTP 400).\n  | Entity 'nosuchtable' With Id = [id] Does Not Exist\n", r.Err);
         Assert.Equal("", r.Out);
     }
 

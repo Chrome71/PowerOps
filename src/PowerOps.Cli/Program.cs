@@ -56,6 +56,7 @@ public static class Program
         root.Subcommands.Add(AnalyzeCommand.Create(output, error));
         root.Subcommands.Add(BaselineCommand.Create(error));
         root.Subcommands.Add(DiffCommand.Create(output, error));
+        root.Subcommands.Add(DlpCommand.Create(output, error));
         root.Subcommands.Add(InventoryCommand.Create(output, error));
         root.Subcommands.Add(ManifestCommand.Create(output, error));
         root.Subcommands.Add(PlanCommand.Create(output, error, pac));

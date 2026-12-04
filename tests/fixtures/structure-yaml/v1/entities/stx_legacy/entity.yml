@@ -1,0 +1,17 @@
+Entity:
+  Name:
+    '@LocalizedName': Legacy
+    '@OriginalName': Legacy
+    '#text': stx_legacy
+  EntityInfo:
+    entity:
+      '@Name': stx_legacy
+      LocalizedNames:
+        LocalizedName:
+          '@description': Legacy
+          '@languagecode': 1033
+      LocalizedCollectionNames:
+        LocalizedCollectionName:
+          '@description': Legacies
+          '@languagecode': 1033
+      EntitySetName: stx_legacys

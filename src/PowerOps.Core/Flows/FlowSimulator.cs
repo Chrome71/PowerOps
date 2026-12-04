@@ -198,8 +198,36 @@ public static class FlowSimulator
         /// <summary>Every block of actions inside an action: <c>actions</c>, <c>else.actions</c>, <c>cases.*.actions</c> and <c>default.actions</c>.</summary>
         private static IEnumerable<JsonObject> Blocks(JsonObject action, string owner = "An action")
         {
-            var holders = new[] { action, action["else"], action["default"] }.Concat(action["cases"] is JsonObject cases ? cases.Select(c => c.Value) : []);
-            return holders.OfType<JsonObject>().Select(h => Field<JsonObject>(h, "actions", owner)).OfType<JsonObject>();
+            var holders = new List<JsonObject> { action };
+            if (Field<JsonObject>(action, "else", owner) is { } @else)
+            {
+                if (!@else.ContainsKey("actions"))
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"{owner} has 'else' with no 'actions' object.");
+                }
+
+                holders.Add(@else);
+            }
+
+            if (Field<JsonObject>(action, "default", owner) is { } @default)
+            {
+                holders.Add(@default);
+            }
+
+            if (Field<JsonObject>(action, "cases", owner) is { } cases)
+            {
+                foreach (var (caseName, caseNode) in cases.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    if (caseNode is not JsonObject caseObj)
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"{owner} has case '{caseName}' that is not an object.");
+                    }
+
+                    holders.Add(caseObj);
+                }
+            }
+
+            return holders.Select(h => Field<JsonObject>(h, "actions", owner)).OfType<JsonObject>();
         }
 
         /// <summary>A property that may be absent but, when there, must be a <typeparamref name="T"/> (an object or an array): a malformed definition must not pass by running nothing.</summary>
@@ -212,9 +240,32 @@ public static class FlowSimulator
         private static bool StaticResultOn(JsonObject action) =>
             action["runtimeConfiguration"] is JsonObject rc && rc["staticResult"] is JsonObject sr && Str(sr["staticResultOptions"]) == "Enabled";
 
+        private static bool IsDynamicCaseValue(JsonNode? node)
+        {
+            if (node is not JsonValue v || !v.TryGetValue(out string? s))
+            {
+                return false;
+            }
+
+            // Matches Expression.Evaluate: a leading `@@` escapes the first `@`; only unescaped `@` or `@{` after it is dynamic.
+            var start = s.StartsWith("@@", StringComparison.Ordinal) ? 2 : 0;
+            return (start == 0 && s.StartsWith('@'))
+                || s.IndexOf("@{", start, StringComparison.Ordinal) >= 0;
+        }
+
+        private static bool IsSwitchScalar(JsonNode? node) =>
+            node is JsonValue v
+            && (v.GetValueKind() == JsonValueKind.String
+                || (!ExpressionFunctions.IsFloat(v) && ExpressionFunctions.TryLong(v, out _)));
+
+        private static JsonNode? NormalizeStaticCase(JsonNode? node) =>
+            node is JsonValue v && v.TryGetValue(out string? s) && s.StartsWith("@@", StringComparison.Ordinal)
+                ? JsonValue.Create(s[1..])
+                : node;
+
         private static bool TakesMock(ActionInfo action) => MockedTypes.Contains(action.Type) || StaticResultOn(action.Definition);
 
-        private void Index(JsonObject? block, IReadOnlyList<string> loops)
+        private void Index(JsonObject? block, IReadOnlyList<string> loops, int depth = 0)
         {
             foreach (var (name, node) in block ?? new JsonObject())
             {
@@ -224,14 +275,90 @@ public static class FlowSimulator
                 }
 
                 var type = Str(action["type"]) ?? "";
+                if (string.Equals(type, "InitializeVariable", StringComparison.OrdinalIgnoreCase) && depth > 0)
+                {
+                    // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: global/top level only.
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}': InitializeVariable is only allowed at the top level of a flow.");
+                }
+
+                if ((string.Equals(type, "Scope", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(type, "Foreach", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(type, "Until", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(type, "If", StringComparison.OrdinalIgnoreCase))
+                    && !action.ContainsKey("actions"))
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' ({type}) has no 'actions' object.");
+                }
+
                 if (!_actions.TryAdd(name, new ActionInfo(name, type, action, loops)))
                 {
                     throw new RunStop(FlowRunOutcome.Unsupported, $"The flow has two actions named '{name}'.");
                 }
 
+                if (string.Equals(type, "Switch", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!action.ContainsKey("expression"))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has no 'expression'.");
+                    }
+
+                    if (!IsSwitchScalar(action["expression"]))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has 'expression' that is not a string or integer.");
+                    }
+
+                    if (!action.ContainsKey("cases"))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has no 'cases' object.");
+                    }
+
+                    var cases = Field<JsonObject>(action, "cases", $"Action '{name}'")!;
+                    var seenCaseValues = new List<JsonNode?>();
+                    foreach (var (caseName, caseNode) in cases.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    {
+                        if (caseNode is not JsonObject caseObj)
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' that is not an object.");
+                        }
+
+                        if (!caseObj.TryGetPropertyValue("case", out var caseValue))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' with no 'case' value.");
+                        }
+
+                        if (IsDynamicCaseValue(caseValue))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has dynamic Switch case value on '{caseName}'; Switch cases must be static constants.");
+                        }
+
+                        if (!IsSwitchScalar(caseValue))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' with a 'case' value that is not a string or integer.");
+                        }
+
+                        if (!caseObj.ContainsKey("actions"))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has case '{caseName}' with no 'actions' object.");
+                        }
+
+                        var normalizedCase = NormalizeStaticCase(caseValue);
+                        if (seenCaseValues.Any(prev => JsonNode.DeepEquals(prev, normalizedCase)))
+                        {
+                            throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has duplicate Switch case value on '{caseName}'.");
+                        }
+
+                        seenCaseValues.Add(normalizedCase);
+                    }
+
+                    if (Field<JsonObject>(action, "default", $"Action '{name}'") is { } defaultObj && !defaultObj.ContainsKey("actions"))
+                    {
+                        throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Switch) has 'default' with no 'actions' object.");
+                    }
+                }
+
                 foreach (var inner in Blocks(action, $"Action '{name}'"))
                 {
-                    Index(inner, type is "Foreach" or "Until" ? [.. loops, name] : loops);
+                    Index(inner, type is "Foreach" or "Until" ? [.. loops, name] : loops, depth + 1);
                 }
             }
         }
@@ -259,7 +386,17 @@ public static class FlowSimulator
 
         private bool TriggerSkipsRun()
         {
-            if (definition["triggers"] is not JsonObject { Count: > 0 } triggers)
+            if (!definition.TryGetPropertyValue("triggers", out var triggersNode))
+            {
+                return false;
+            }
+
+            if (triggersNode is not JsonObject triggers)
+            {
+                throw new RunStop(FlowRunOutcome.Unsupported, "Flow definition has 'triggers' that is not an object.");
+            }
+
+            if (triggers.Count == 0)
             {
                 return false;
             }
@@ -269,9 +406,15 @@ public static class FlowSimulator
                 throw new RunStop(FlowRunOutcome.Unsupported, "The flow has more than one trigger.");
             }
 
-            if (triggers.Single().Value is not JsonObject trigger)
+            var (triggerName, triggerNode) = triggers.Single();
+            if (triggerNode is not JsonObject trigger)
             {
-                return false;
+                throw new RunStop(FlowRunOutcome.Unsupported, $"Flow trigger '{triggerName}' is not an object.");
+            }
+
+            if (string.IsNullOrWhiteSpace(Str(trigger["type"])))
+            {
+                throw new RunStop(FlowRunOutcome.Unsupported, $"Flow trigger '{triggerName}' has no 'type' string.");
             }
 
             if (trigger.ContainsKey("splitOn"))
@@ -478,7 +621,7 @@ public static class FlowSimulator
                 ready.Remove(ready.Min);
 
                 // Learn doesn't say whether a container that failed only through a timeout is Failed or TimedOut, so a handler must list both.
-                if (after[next].FirstOrDefault(p => timeoutOnly.Contains(p.Key) && p.Value.Contains("Failed") != p.Value.Contains("TimedOut")) is { Key: { } container, Value: { } statuses })
+                if (after[next].OrderBy(p => p.Key, StringComparer.Ordinal).FirstOrDefault(p => timeoutOnly.Contains(p.Key) && p.Value.Contains("Failed") != p.Value.Contains("TimedOut")) is { Key: { } container, Value: { } statuses })
                 {
                     var listed = statuses.Contains("Failed") ? "Failed" : "TimedOut";
                     throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{next}' runs after '{container}' on {listed} only, and '{container}' failed because an action in it timed out: Learn doesn't say whether '{container}' is then Failed or TimedOut. List both in its runAfter.");
@@ -494,7 +637,7 @@ public static class FlowSimulator
                 }
                 else
                 {
-                    var unmet = after[next].First(p => !p.Value.Contains(done[p.Key]));
+                    var unmet = after[next].Where(p => !p.Value.Contains(done[p.Key])).OrderBy(p => p.Key, StringComparer.Ordinal).First();
                     SkipAction(next, (JsonObject)block[next]!, RunAfterNotMet(unmet.Key, unmet.Value, done[unmet.Key]));
                     done[next] = "Skipped";
                 }
@@ -529,7 +672,7 @@ public static class FlowSimulator
         private static Dictionary<string, string[]> ReadRunAfter(JsonObject block, string name, JsonObject action)
         {
             var result = new Dictionary<string, string[]>();
-            foreach (var (predecessor, statuses) in Field<JsonObject>(action, "runAfter", $"Action '{name}'") ?? [])
+            foreach (var (predecessor, statuses) in (Field<JsonObject>(action, "runAfter", $"Action '{name}'") ?? []).OrderBy(p => p.Key, StringComparer.Ordinal))
             {
                 if (!block.ContainsKey(predecessor))
                 {
@@ -609,7 +752,12 @@ public static class FlowSimulator
                     return Branch(def, holds ? def["actions"] : (def["else"] as JsonObject)?["actions"]);
                 case "Switch":
                     var subject = Expression.EvaluateValue(def["expression"], this);
-                    var chosen = (def["cases"] as JsonObject)?.Select(c => c.Value).OfType<JsonObject>().FirstOrDefault(c => JsonNode.DeepEquals(c["case"], subject)) ?? def["default"] as JsonObject;
+                    if (!IsSwitchScalar(subject))
+                    {
+                        throw new ExpressionException("The expression of Switch must give a string or an integer.");
+                    }
+
+                    var chosen = (def["cases"] as JsonObject)?.Select(c => c.Value).OfType<JsonObject>().FirstOrDefault(c => JsonNode.DeepEquals(NormalizeStaticCase(c["case"]), subject)) ?? def["default"] as JsonObject;
                     return Branch(def, chosen?["actions"]);
                 case "Scope":
                     // the capture run (Try): a Scope that fails because of its actions
@@ -718,24 +866,39 @@ public static class FlowSimulator
         private ActionCall InitializeVariable(ActionInfo action)
         {
             var evaluated = EvaluateInputs(action);
-            if (evaluated is not JsonObject { } io || io["variables"] is not JsonArray { Count: > 0 } list || list[0] is not JsonObject variable)
+            if (evaluated is JsonObject { } many && many["variables"] is JsonArray { Count: > 1 })
+            {
+                // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: one variable per action.
+                throw new UnsupportedException("InitializeVariable accepts only one variable per action in Power Automate; use separate InitializeVariable actions.");
+            }
+
+            if (evaluated is not JsonObject { } io || io["variables"] is not JsonArray { Count: 1 } list)
             {
                 throw new UnsupportedException("it has no variable to initialize.");
             }
 
-            var name = Str(variable["name"]) ?? throw new UnsupportedException("its variable has no name.");
-            var type = Str(variable["type"])?.ToLowerInvariant();
-            if (type is null || !VariableTypes.Contains(type))
+            foreach (var item in list)
             {
-                throw new UnsupportedException($"variable type '{Str(variable["type"])}' is not supported.");
+                if (item is not JsonObject variable)
+                {
+                    throw new UnsupportedException("one of its variables is not an object.");
+                }
+
+                var name = Str(variable["name"]) ?? throw new UnsupportedException("its variable has no name.");
+                var type = Str(variable["type"])?.ToLowerInvariant();
+                if (type is null || !VariableTypes.Contains(type))
+                {
+                    throw new UnsupportedException($"variable type '{Str(variable["type"])}' is not supported.");
+                }
+
+                CheckType(name, type, variable["value"]);
+                CheckDepth(variable["value"]);
+                Charge(variable["value"]);
+
+                // the capture run M17: a string variable initialized without a value reads as ""
+                _vars[name] = new Var(type) { Value = type == "string" && !variable.ContainsKey("value") ? JsonValue.Create("") : variable["value"]?.DeepClone() };
             }
 
-            CheckType(name, type, variable["value"]);
-            CheckDepth(variable["value"]);
-            Charge(variable["value"]);
-
-            // the capture run M17: a string variable initialized without a value reads as ""
-            _vars[name] = new Var(type) { Value = type == "string" && !variable.ContainsKey("value") ? JsonValue.Create("") : variable["value"]?.DeepClone() };
             return new("Succeeded", evaluated, null, null);
         }
 

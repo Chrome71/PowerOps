@@ -1,0 +1,22 @@
+SolutionComponents:
+  Component:
+  - '@path': /publishers/stxpublisher
+  - '@path': /entityrelationships/stx_reorder_stx_item
+  - '@path': /entityrelationships/stx_extra_stx_item
+  - '@path': /entityrelationships/stx_category_stx_item
+  - '@path': /entities/stx_shell
+  - '@path': /entities/stx_extra
+  - '@path': /entities/stx_extra/attributes/stx_extraid.yml
+  - '@path': /entities/stx_item
+  - '@path': /entities/stx_item/attributes/stx_notes.yml
+  - '@path': /entities/stx_item/attributes/stx_quantity.yml
+  - '@path': /entities/stx_item/attributes/stx_name.yml
+  - '@path': /entities/stx_item/attributes/stx_itemid.yml
+  - '@path': /entities/stx_item/formxml/main/00000000-0000-0000-0000-000000000025
+  - '@path': /entities/stx_item/formxml/main/00000000-0000-0000-0000-000000000024
+  - '@path': /entities/stx_item/formxml/card/00000000-0000-0000-0000-000000000023
+  - '@path': /entities/stx_item/formxml/main/00000000-0000-0000-0000-000000000021
+  - '@path': /entities/stx_item/savedqueries/00000000-0000-0000-0000-000000000034
+  - '@path': /entities/stx_item/savedqueries/00000000-0000-0000-0000-000000000033
+  - '@path': /entities/stx_item/savedqueries/00000000-0000-0000-0000-000000000031
+  - '@path': /WebResources/stx_script.js

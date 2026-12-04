@@ -18,7 +18,7 @@ public sealed class PO017NestedLoop : IRule
         {
             foreach (var n in flow.NestedLoops)
             {
-                yield return new Finding(Id, Severity, $"Flow '{w.Name}' runs loop '{n.Inner}' inside loop '{n.Outer}'.", w.File, n.Inner);
+                yield return new Finding(Id, Severity, $"Flow '{w.Name}' runs loop '{n.Inner}' inside loop '{n.Outer}'.", w.File, n.Inner) { Line = n.Line };
             }
         }
     }

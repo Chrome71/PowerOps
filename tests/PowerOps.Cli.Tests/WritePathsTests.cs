@@ -391,6 +391,28 @@ public class WritePathsTests : IDisposable
         Assert.Equal(expected, File.ReadAllText(captured));
     }
 
+    // A new open of /dev/stdout would truncate the file (even under >>) and write from its start; the process's own descriptor appends.
+    [Fact]
+    public void Out_dev_stdout_appends_to_a_file_stdout_is_appended_to_and_keeps_what_was_there()
+    {
+        Tools.Require("bash");
+        var expected = Run("settings", "generate", V2).Out;
+        var captured = Path.Combine(_temp, "appended.txt");
+        File.WriteAllText(captured, "earlier line\n");
+        var start = new ProcessStartInfo(Tools.Bash);
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("dotnet \"$0\" settings generate \"$1\" --out /dev/stdout >> \"$2\"");
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "powerops.dll"));
+        start.ArgumentList.Add(V2);
+        start.ArgumentList.Add(captured);
+
+        var (code, _, error) = Execute(start);
+
+        Assert.Equal(0, code);
+        Assert.Equal("", error);
+        Assert.Equal("earlier line\n" + expected, File.ReadAllText(captured));
+    }
+
     // Standard error is always read; standard output only when the start info redirects it.
     private static (int Code, string Out, string Err) Execute(ProcessStartInfo start)
     {

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<savedqueries xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <savedquery>
+    <IsCustomizable>1</IsCustomizable>
+    <isdefault>1</isdefault>
+    <savedqueryid>{00000000-0000-0000-0000-000000000035}</savedqueryid>
+    <querytype>0</querytype>
+    <fetchxml>
+      <fetch version="1.0" mapping="logical">
+        <entity name="stx_legacy">
+          <attribute name="stx_legacyid" />
+          <filter type="and">
+            <condition attribute="statecode" operator="eq" value="0" />
+          </filter>
+        </entity>
+      </fetch>
+    </fetchxml>
+    <LocalizedNames>
+      <LocalizedName description="Legacy View" languagecode="1033" />
+    </LocalizedNames>
+  </savedquery>
+</savedqueries>

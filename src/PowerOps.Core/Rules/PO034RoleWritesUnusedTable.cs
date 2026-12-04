@@ -5,19 +5,40 @@ namespace PowerOps.Core.Rules;
 
 public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
 {
+    // Platform tables that hold a user's own runtime state, which a role copied from Basic User or App Opener grants: background jobs, process sessions, saved views and forms, settings, imports.
+    // UserEntityUISettings: Learn lists Create, Read and Write on it among the minimum privileges. Business tables (Account, Contact, SharePointData, msdyn_*) stay checked.
+    private static readonly string[] PlatformTables =
+    [
+        "UserEntityUISettings", "AsyncOperation", "WorkflowSession", "TranslationProcess", "NewProcess", "ExpiredProcess", "UserForm", "UserQuery", "UserQueryVisualizations",
+        "UserApplicationMetadata", "UserEntityInstanceData", "UserSettings", "TraceLog", "MailboxTrackingFolder", "CallbackRegistration", "ExchangeSyncIdMapping", "Import", "ImportFile", "ImportMap",
+        "ProcessSession", "ActionCard", "ActionCardUserSettings", "EmailSignature", "PersonalDocumentTemplate", "SyncError", "ExpanderEvent",
+    ];
+
     public string Id => "PO034";
 
     public Severity Severity => Severity.Warning;
 
-    public string Title => "Security role can create or write a table that no component in the solution uses";
+    public string Title => "Security role can create or write a table that no component PowerOps reads in the solution uses";
 
     public string Fix => "Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't.";
 
     public IEnumerable<Finding> Evaluate(Solution solution)
     {
         var reason = Unreadable(solution);
-        return reason is not null ? [] : Left(solution).SelectMany(x => x.Tables.Select(t =>
-            new Finding(Id, Severity, $"Role '{x.Role.Name}' has {t.Verbs} on '{t.Table}', which no component in the solution uses, so it may grant more than the solution needs.", x.Role.File, x.Role.Name)));
+        return reason is not null ? [] : Left(solution).Select(x => new Finding(Id, Severity, Message(x.Role, x.Tables), x.Role.File, x.Role.Name));
+    }
+
+    // One finding per role: a role with many unused tables gave one finding per table, which buried the rest of the report.
+    private static string Message(Role role, List<(string Table, string Verbs)> tables)
+    {
+        if (tables.Count == 1)
+        {
+            var t = tables[0];
+            return $"Role '{role.Name}' has {t.Verbs} on '{t.Table}', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs.";
+        }
+
+        var list = string.Join(", ", tables.Take(5).Select(t => $"{t.Table} ({t.Verbs})")) + (tables.Count > 5 ? $", and {tables.Count - 5} more" : "");
+        return $"Role '{role.Name}' can create or write {tables.Count} tables that no component PowerOps reads in the solution uses ({list}), so it may grant more than the solution needs.";
     }
 
     // Plugin code, classic workflows and agent parts it can't place can write any table, so a finding there could be wrong. A business rule counts for its primary table and a Dataverse tool for the table it names (M74).
@@ -30,9 +51,32 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
         s.RootComponents.Any(c => c.Type == "91") ? "a plugin assembly"
         : s.CanvasApps.Any(c => c.Tables is null) ? "a canvas app with no readable CdsDependencies"
         : s.Workflows.Any(w => w.ClientData is null && !IsBusinessRule(w)) ? "a workflow with no readable definition"
-        : AgentBlocker(s);
+        : DynamicTable(s) ?? AgentBlocker(s);
 
     private static bool IsBusinessRule(Workflow w) => w is { Category: 2, PrimaryEntity: not null };
+
+    // The Dataverse connector operations that act on the table their entityName parameter names.
+    private static readonly HashSet<string> TableOperations = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ListRecords", "GetItem", "CreateRecord", "UpdateRecord", "UpdateOnlyRecord", "DeleteRecord", "AssociateEntities", "DisassociateEntities", "PerformBoundAction",
+    };
+
+    // The first cloud flow action, in flow then walk order, whose table is an expression, so the table it writes isn't known.
+    private static string? DynamicTable(Solution s)
+    {
+        foreach (var (w, flow) in RuleHelpers.CloudFlows(s))
+        {
+            foreach (var dataverse in flow.DataverseActions)
+            {
+                if (dataverse.EntitySet is null && dataverse.OperationId is { } op && TableOperations.Contains(op))
+                {
+                    return $"flow '{Cut(w.Name)}' action '{Cut(dataverse.Name)}' (a Dataverse action whose entityName is an expression)";
+                }
+            }
+        }
+
+        return null;
+    }
 
     // The first agent, in order of its bot.xml, that has a part whose table use isn't read: an unread file, another component, a topic with an action node, then a tool.
     private static string? AgentBlocker(Solution s)
@@ -85,25 +129,30 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
     // Per custom role with known privileges: the tables it can Create or Write that nothing in the solution uses, sorted ordinal ignoring case, with the verbs named.
     private static IEnumerable<(Role Role, List<(string Table, string Verbs)> Tables)> Left(Solution s)
     {
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "UserEntityUISettings" }; // Learn lists Create, Read and Write on it among the minimum privileges.
+        var used = new HashSet<string>(PlatformTables, StringComparer.OrdinalIgnoreCase);
         used.UnionWith(s.RootComponents.Where(c => c.Type == "1" && c.SchemaName is not null).Select(c => c.SchemaName!));
+        used.UnionWith(s.AppModules.SelectMany(a => a.Tables));
+        used.UnionWith(s.SiteMaps.SelectMany(m => m.Tables));
         used.UnionWith(s.MissingDependencies.Where(d => d.Required.Type == "1" && d.Required.SchemaName is not null).Select(d => d.Required.SchemaName!));
         used.UnionWith(s.CanvasApps.SelectMany(c => c.Tables ?? []));
         used.UnionWith(s.Workflows.Where(IsBusinessRule).Select(w => w.PrimaryEntity!));
         used.UnionWith(s.Agents.SelectMany(a => a.Tools).Select(t => t.Table?.Name).OfType<string>()); // a guard for a table file whose root component is missing; in an export that table is already used
 
-        // Whether a table appears in some flow, found once per table and shared by every role.
-        var inFlow = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        bool InFlow(string table)
+        // The tables cloud flows act on: each Dataverse action's literal entity set and each trigger's table, and the table a solution table's EntitySetName maps such a set to.
+        // Text elsewhere in a flow, such as a Compose or an email body, doesn't count.
+        var flowNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, flow) in RuleHelpers.CloudFlows(s))
         {
-            if (!inFlow.TryGetValue(table, out var found))
-            {
-                // shortcut: a case-insensitive substring of the flow's clientdata, which can only hide a finding, never add one; upgrade to reading the flow's table names if a missed finding is reported.
-                inFlow[table] = found = s.Workflows.Any(w => w.ClientData?.Contains(table, StringComparison.OrdinalIgnoreCase) == true);
-            }
-
-            return found;
+            flowNames.UnionWith(flow.DataverseActions.Select(a => a.EntitySet).OfType<string>());
+            flowNames.UnionWith(flow.Triggers.Select(t => t.Entity).OfType<string>());
         }
+
+        flowNames.UnionWith([.. flowNames.Select(n => s.EntitySets.GetValueOrDefault(n)).OfType<string>()]);
+
+        // A set not in the solution's tables still matches a table by the regular plurals: s, es, and ies for a consonant and y.
+        bool InFlow(string table) =>
+            flowNames.Contains(table) || flowNames.Contains(table + "s") || flowNames.Contains(table + "es")
+            || (table.Length > 1 && table[^1] is 'y' or 'Y' && !"aeiouAEIOU".Contains(table[^2]) && flowNames.Contains(table[..^1] + "ies"));
 
         foreach (var role in SecurityRoles.Custom(s).Where(r => r.Privileges is not null))
         {
