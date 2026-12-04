@@ -1,5 +1,70 @@
 # Changelog
 
+## [1.0.0](https://github.com/Chrome71/PowerOps/compare/PowerOps-v0.1.0...PowerOps-v1.0.0) (2026-12-04)
+
+
+### Features
+
+* **core,cli:** M127 structural diff, M128 offline DLP, and production hardening (Waves A–AF) ([45acc14](https://github.com/Chrome71/PowerOps/commit/45acc14be762cd844411736c3b23ee6ececafedf))
+* **deploy:** report structured unread and uncompared counts in review notes ([63a3f97](https://github.com/Chrome71/PowerOps/commit/63a3f97b65a6594052aec089d578b2dc87b06a08))
+* **diff:** bump diff json schema to v4 with digests and structured unread/uncompared ([66f3ff9](https://github.com/Chrome71/PowerOps/commit/66f3ff9f517ccddc4657562118875164fcc8428f))
+* **diff:** compare structural components and record unread/uncompared items ([3c77187](https://github.com/Chrome71/PowerOps/commit/3c7718782c3bfd1cc467145583ef4ddf55f8bfb3))
+* **dlp:** add closed dlp policy snapshot reader and schema ([fb2769f](https://github.com/Chrome71/PowerOps/commit/fb2769f4ef72b103231e5dc43744345ce473e9f7))
+* **dlp:** add powerops dlp command, report formatter, schemas, goldens, and docs ([83b8db1](https://github.com/Chrome71/PowerOps/commit/83b8db18d3e9276bd0cd5f277ed5f843c1b67a96))
+* **dlp:** implement offline dlp policy evaluator ([ad35472](https://github.com/Chrome71/PowerOps/commit/ad35472f62e46fda9b014b1bc52e2517b4b85ab1))
+* **readers:** load opt-in structural digests and uncompared inventory ([e3d029f](https://github.com/Chrome71/PowerOps/commit/e3d029f9ce6f5cc0fd200239cb7823f41ab26d4f))
+* **release:** finalize PowerOps hardening wave AF for 1.0.0 release ([6d4838b](https://github.com/Chrome71/PowerOps/commit/6d4838b53e8276b60327224309b2e5329a5b1012))
+
+
+### Bug Fixes
+
+* **ci:** normalize Windows symlink note paths in tests and skip duplicate PowerShell marker scans ([f8cd434](https://github.com/Chrome71/PowerOps/commit/f8cd434385948e3e06800b89e8956075ebbe3910))
+* **cli:** Wave C C6 hardening of text cleaning, doctor, plan facts, settings, MCP and SafeWrite ([cae0839](https://github.com/Chrome71/PowerOps/commit/cae08396665bda05086c504928ce61daef63b495))
+* **core:** canonicalize container text, tighten reader cardinality, and scope gate env checks (Wave Y) ([52c5205](https://github.com/Chrome71/PowerOps/commit/52c520534df6f2e4bc5031c635933aca9f594498))
+* **core:** preserve case-colliding key order, exact numeric comparison, reader completeness, and gate read-only env queries ([6ed1c21](https://github.com/Chrome71/PowerOps/commit/6ed1c212313d5eab8c0489d48b4769960dbffda4))
+* **core:** preserve workflow action order in diff and use exact numeric equality in flow assertions ([80e6c15](https://github.com/Chrome71/PowerOps/commit/80e6c15ce784a5055a61b059903b75918a61414c))
+* **core:** scope child-flow and literal scanning structurally, normalize PO004 GUIDs, and order unmet runAfter skips ([cd2b496](https://github.com/Chrome71/PowerOps/commit/cd2b496c777d3e356e3afb7aebfd8c3b0fd2f9f5))
+* **core:** unify type-29 workflow identity and two-phase URL boundary parsing ([4927efb](https://github.com/Chrome71/PowerOps/commit/4927efb3a624995018f42fd89c5ca75a6bcf6f13))
+* **deploy,cli,docs:** complete Wave F hardening and Tier L record ([3130d9b](https://github.com/Chrome71/PowerOps/commit/3130d9ba4c92e04d56b5b2c8d5214b1579063094))
+* **deploy:** redact ids and addresses in forwarded pac and az output ([36d3b32](https://github.com/Chrome71/PowerOps/commit/36d3b326c7ef1d8d849965d35b75e1d5198e15a9))
+* **deploy:** Wave C C5 deploy gate bypass hardening ([f24de45](https://github.com/Chrome71/PowerOps/commit/f24de45fcc213463284b022ece05169be92d5f25))
+* **diff,gate,simulator,sarif:** Wave J hardening for Both flavour, HashStream, ImportCall, InitializeVariable and SARIF ([331be55](https://github.com/Chrome71/PowerOps/commit/331be5561c74abeab720c3c23645bac025493151))
+* **diff,readers,tests,docs:** Wave I hardening, fixtures, corpus budget and docs sync ([e54181a](https://github.com/Chrome71/PowerOps/commit/e54181ad6063989b79e96f44b4144ab242dac5c5))
+* **diff:** report orphaned child files and preserve long duplicate-key suppression ([95ecba4](https://github.com/Chrome71/PowerOps/commit/95ecba40c93833294ec9716334c7067b37e0e49f))
+* **diff:** Wave D hardening of canvas, segmented, Both and unread comparison ([10a036a](https://github.com/Chrome71/PowerOps/commit/10a036a89babc2db7125da98cf67042853497cc8))
+* **dlp,inventory,rules,flows:** complete Wave E hardening ([12b7dc7](https://github.com/Chrome71/PowerOps/commit/12b7dc70c349969512e86e97fda1c7dafb76c99f))
+* **dlp,simulator,rules,gate,readers:** Wave L hardening closing Astra v4, Fable v4, and Carbon v4 findings ([3ac68a3](https://github.com/Chrome71/PowerOps/commit/3ac68a3a4a190d120038dfca710d44b76754d370))
+* **flows:** Wave C C4 simulator hardening ([665200a](https://github.com/Chrome71/PowerOps/commit/665200a44ae307d4e0269474d75e34025496a8ab))
+* **gate,simulator,cli:** Wave G hardening for PlanChecker, ImportCall, simulator, MCP and SARIF ([b79b57d](https://github.com/Chrome71/PowerOps/commit/b79b57d36a43de4a2e2b8064fe2db4f07ce30492))
+* harden action types, scope/switch validation, PO007 annotations, and deploy gate ([0b9f828](https://github.com/Chrome71/PowerOps/commit/0b9f828b181fcec994a6341acc51250ea84f28fa))
+* harden flow envelope validation, manifest/yaml duplicate checks, diff canonicalizer v3, and deploy gate pipe/substitution parsing ([022f6e3](https://github.com/Chrome71/PowerOps/commit/022f6e380f0cfe537b35b8e43a878c71867142ae))
+* harden nested flow envelopes, inventory/dlp errors, switch cases, PO007 domains, and deploy gate ([306425a](https://github.com/Chrome71/PowerOps/commit/306425ab5a7881b9157a13454a80542aeaffc29a))
+* harden Wave O flow trigger validation, Switch escaping, PO007 nested Graph projections, and deploy gate wrappers/pipes ([40e979c](https://github.com/Chrome71/PowerOps/commit/40e979c8e74be95c3673b14b6b95e42070687226))
+* harden Wave P workflow category/inventory coverage, simulator triggers/@@{, PO007 tenant lookup, and deploy gate attached redirects/pipes ([02155d2](https://github.com/Chrome71/PowerOps/commit/02155d23e6226c87297fc4384f9a11ef7eaf7964))
+* harden Wave Q workflow Category/ModernFlowType, bodyless agent-flow, simulator triggers:null, PO007 domain_hint, and gate brace/backtick pipes ([3620763](https://github.com/Chrome71/PowerOps/commit/36207632d8b8f51165840b41ba6071bf98b331bd))
+* harden Wave R manifest workflow reconciliation, ModernFlowType blank check, Switch validation, PO007 OData media allowlist, and deploy gate heredoc/group/quote parsing ([6b6d1b6](https://github.com/Chrome71/PowerOps/commit/6b6d1b64418409705b39e9f34e33aad1842c1629))
+* harden Wave S deploy gate heredoc disjunction, absent workflow Category coverage, and Switch literal expression validation ([b5f8723](https://github.com/Chrome71/PowerOps/commit/b5f872364450a9f8c23bf653b373dee1b0f027f4))
+* harden workflow duplicates, switch scalar checks, and deploy gate pipe/heredoc handling ([0aa95fe](https://github.com/Chrome71/PowerOps/commit/0aa95febd8d872b6cfe92208d6834367536084f4))
+* **inventory,dlp:** Wave C C1-C3 connector identification, inventory v3 and DLP hardening ([3426e32](https://github.com/Chrome71/PowerOps/commit/3426e329caa0cbcdf154fdd7119fc119b6f6cd59))
+* **inventory:** match operation-group connectionName against connection reference ApiName ([2821766](https://github.com/Chrome71/PowerOps/commit/28217663fe7dfeaff74de51f2d41daf45b51bdd1))
+* **plan:** report sign-off validity in plan status ([b0c8500](https://github.com/Chrome71/PowerOps/commit/b0c8500ba85a008eca60531a7d3accbcd3493737))
+* port msagent deploy gate route (ECO-0023) ([26767da](https://github.com/Chrome71/PowerOps/commit/26767da75bcb4d5aa55c1df02b8ffe3c8d5ace91))
+* **readers,diff:** complete Wave A hardening, DiffSchema v5, budgets, and baseline multiplicity ([4c61411](https://github.com/Chrome71/PowerOps/commit/4c614111e70b70e86dea4f23083321ba4c1d8eb3))
+* **readers,rules,flows,output:** Wave AD hardening for canonical workflow GUIDs, RFC3986 URL authority, PO004 dependency id, Switch order, and unsupported test reports ([cb5264c](https://github.com/Chrome71/PowerOps/commit/cb5264cecfbb5ca5b6c6ef86b180703c301ddec8))
+* **readers,rules,flows:** Wave AE hardening for wrapped-compact workflow GUIDs, v6 digest stability, RFC3986 userinfo/FQDN/prose URLs, and nested Switch case order ([fa0252b](https://github.com/Chrome71/PowerOps/commit/fa0252b6230c605d5d9ec74d53d014ddc43c7068))
+* reject duplicate connection references and YAML keys, preserve JSON int/float diff semantics, and refine deploy gate substitution/pipe checks ([cde16f2](https://github.com/Chrome71/PowerOps/commit/cde16f27bf082abe35d30a97dd77aa4fea317085))
+* reject duplicate workflow containers and states, diff modernFlowType, harden switch float/case checks, and close quoted eval-wrapper gate bypass ([2031f16](https://github.com/Chrome71/PowerOps/commit/2031f16309740727a35c9678b47bfbc1f2c8afd0))
+* **rules,inventory,dlp,docs:** Wave K connector resolution, PO007/PO037/PO040/PO042 and golden updates ([bbd310d](https://github.com/Chrome71/PowerOps/commit/bbd310d94a181a4acfd3b2b6b56dc4bd0177222a))
+* **rules,inventory,dlp,flows:** Wave AC hardening for child-flow eligibility, URL authority, canonical evaluation, connector deny-list, and assertion retention ([4bfb5bf](https://github.com/Chrome71/PowerOps/commit/4bfb5bf79c54b419c1a70c2310f75baffd0a0cc1))
+* **rules,inventory,dlp:** Wave H hardening for connector resolution, DLP, PO007/PO034/PO036/PO037 ([7a43333](https://github.com/Chrome71/PowerOps/commit/7a4333385362caaf703f27c00cd6faad8bdee773))
+* **rules:** complete Wave B rule precision, recall, and determinism hardening ([6bcc255](https://github.com/Chrome71/PowerOps/commit/6bcc25552cb665b75f0e31b47bb57e9a182870c4))
+* unify canonical JSON float handling across simulator and diff, harden YAML stream/singleton checks, and tighten deploy gate startup-var detection ([2e24699](https://github.com/Chrome71/PowerOps/commit/2e24699aa840bc3163f5822bb45e4e72f8c2ae9d))
+
+
+### Performance Improvements
+
+* **deploy:** prefilter Markers regex and deduplicate Bash scans ([6697eac](https://github.com/Chrome71/PowerOps/commit/6697eacd9eb2216d78686c50150ab4dc6a774ecc))
+
 ## 0.1.0 (2026-11-23)
 
 
