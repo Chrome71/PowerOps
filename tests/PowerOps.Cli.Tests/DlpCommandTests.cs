@@ -237,7 +237,7 @@ public class DlpCommandTests : IDisposable
         var (code, output, err) = Run("dlp", solDir, "--policies", PermittedSnapshot);
 
         Assert.Equal(1, code);
-        var expectedNoteLine = "note: " + InventoryReport.Redact(TextReport.Clean(linkPath)) + ": a link inside the solution, not followed and not read\n";
+        var expectedNoteLine = "note: " + InventoryReport.Redact(TextReport.Clean(linkPath.Replace('\\', '/'))) + ": a link inside the solution, not followed and not read\n";
         Assert.Contains("[id]", expectedNoteLine, StringComparison.Ordinal);
         Assert.Contains(expectedNoteLine, output, StringComparison.Ordinal);
         Assert.Equal(expectedNoteLine, err);

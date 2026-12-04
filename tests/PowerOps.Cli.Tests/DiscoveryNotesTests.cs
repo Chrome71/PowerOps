@@ -76,7 +76,7 @@ public sealed class DiscoveryNotesTests : IDisposable
         File.WriteAllText(settings, "{}");
         var (_, _, err) = sub == "generate" ? Run("settings", "generate", sol) : Run("settings", "validate", sol, "--settings", settings);
 
-        Assert.Contains($"note: {link}: a link inside the solution, not followed and not read\n", err);
+        Assert.Contains($"note: {link.Replace('\\', '/')}: a link inside the solution, not followed and not read\n", err);
     }
 
     private static void CopyFolder(string from, string to)

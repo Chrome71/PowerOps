@@ -201,11 +201,26 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
-    private static string Normalize(string text) => Decode(Decode(Joiners().Replace(BraceGroup().Replace(text.Replace("\\\n", "", StringComparison.Ordinal), m => m.Value.Replace(",", "", StringComparison.Ordinal)), "")));
+    private static string Normalize(string text)
+    {
+        var unescaped = text.IndexOf("\\\n", StringComparison.Ordinal) >= 0 ? text.Replace("\\\n", "", StringComparison.Ordinal) : text;
+        var unbraced = unescaped.IndexOf('{') >= 0 ? BraceGroup().Replace(unescaped, m => m.Value.Replace(",", "", StringComparison.Ordinal)) : unescaped;
+        var joined = Joiners().Replace(unbraced, "");
+        return joined.IndexOf('%') >= 0 ? Decode(Decode(joined)) : joined;
+    }
 
-    private static string Decode(string text) => PercentEscape().Replace(text, m => ((char)Convert.ToInt32(m.Value[1..], 16)).ToString());
+    private static string Decode(string text) => text.IndexOf('%') >= 0 ? PercentEscape().Replace(text, m => ((char)Convert.ToInt32(m.Value[1..], 16)).ToString()) : text;
 
-    private static bool HasMarker(string text) => Marks(text) || Marks(Normalize(text));
+    private static bool HasMarker(string text)
+    {
+        if (Marks(text))
+        {
+            return true;
+        }
+
+        var normalized = Normalize(text);
+        return !string.Equals(normalized, text, StringComparison.Ordinal) && Marks(normalized);
+    }
 
     private static bool Marks(string text) =>
         Markers().IsMatch(text) || (PacWrites().IsMatch(text) && PacWord().IsMatch(text)) || (SignOff().IsMatch(text) && PowerOpsWord().IsMatch(text));
@@ -363,8 +378,15 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         {
             // String concatenation ('pa'+'c') and backtick escapes are joined first.
             var concatenated = Normalize(PowerShellJoiners().Replace(command, ""));
-            var writes = PacWrites().IsMatch(command) || PacWrites().IsMatch(concatenated) || SignOff().IsMatch(command) || SignOff().IsMatch(concatenated);
-            return HasMarker(command) || PacWord().IsMatch(command) || Marks(concatenated) || PacWord().IsMatch(concatenated) || (writes && PowerShellVariable().IsMatch(command))
+            var same = string.Equals(concatenated, command, StringComparison.Ordinal);
+            var writes = PacWrites().IsMatch(command)
+                || (!same && PacWrites().IsMatch(concatenated))
+                || SignOff().IsMatch(command)
+                || (!same && SignOff().IsMatch(concatenated));
+            return HasMarker(command)
+                || PacWord().IsMatch(command)
+                || (!same && (Marks(concatenated) || PacWord().IsMatch(concatenated)))
+                || (writes && PowerShellVariable().IsMatch(command))
                 ? new ImportRead.Blocked(["imports are read only in Bash commands, not in PowerShell"], true)
                 : new ImportRead.NotImport();
         }
