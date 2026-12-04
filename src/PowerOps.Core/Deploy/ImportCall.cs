@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -115,6 +116,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex($"solution{Gap}import|solution{Gap}upgrade|pipeline{Gap}deploy|package{Gap}deploy|solution-settings\\.js|import-template-solution|encode-solution-file|ImportSolution|StageAndUpgrade|DeployPackageAsync|RetryFailedDeploymentAsync|(?<!\\w)(?:pcf{Gap}push|application{Gap}install|code{Gap}push|catalog{Gap}install|(?:apps?{Gap}push|(?:pages|powerpages|paportal){Gap}(?:upload|migrate-datamodel)|genpage{Gap}upload|copilot{Gap}(?:push|publish|init)|(?<![\\w-])agent{Opts}{Gap}(?:deploy|package{Opts}{Gap}upload))(?!\\w))|install-application-package|Import-CrmSolution|manage-agent\\.bundle|(?<![\\w-])(?:settings|deploy){Gap}apply(?![\\w-])|DeleteAndPromote|UninstallSolution|PublishAllXml|PublishXml", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Markers();
 
+    // Every disjunct of Markers() requires at least one of these contiguous ASCII substrings (case-insensitive).
+    private static readonly SearchValues<string> MarkerVerbs = SearchValues.Create(
+        ["import", "upgrade", "deploy", "solution-settings.js", "encode-solution-file", "push", "install", "upload", "migrate-datamodel", "publish", "init", "manage-agent.bundle", "apply", "deleteandpromote", "uninstallsolution"],
+        StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesMarker(string text) =>
+        (!Ascii.IsValid(text) || text.AsSpan().ContainsAny(MarkerVerbs)) && Markers().IsMatch(text);
+
     // An optional fd number and a redirection operator, then nothing, &digit or a plain target: a redirection that holds no word the shell would expand.
     [GeneratedRegex(@"^[0-9]*(?:>>|&>|>|<)(?:&[0-9]|[A-Za-z0-9/._-]*)$")]
     private static partial Regex PlainRedirect();
@@ -223,7 +232,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     }
 
     private static bool Marks(string text) =>
-        Markers().IsMatch(text) || (PacWrites().IsMatch(text) && PacWord().IsMatch(text)) || (SignOff().IsMatch(text) && PowerOpsWord().IsMatch(text));
+        MatchesMarker(text) || (PacWrites().IsMatch(text) && PacWord().IsMatch(text)) || (SignOff().IsMatch(text) && PowerOpsWord().IsMatch(text));
 
     // On Windows two slashes or backslashes in any mix (\\host, /\host, \\?\, \\.\) open another host or a device, which can send the user's NTLM credentials; on Unix // is / and /\x is a root file named \x, so nothing real is lost.
     public static bool IsNetworkPath(string value) => value.Length >= 2 && value[0] is '/' or '\\' && value[1] is '/' or '\\';
@@ -394,8 +403,8 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         if (IsDisplayOnlyQuotedCatHeredoc(command))
         {
             var normalized = Normalize(command);
-            if (!Markers().IsMatch(command)
-                && !Markers().IsMatch(normalized)
+            if (!MatchesMarker(command)
+                && (string.Equals(normalized, command, StringComparison.Ordinal) || !MatchesMarker(normalized))
                 && !WebApiActions().IsMatch(normalized)
                 && !(PacWrites().IsMatch(command) && PacWord().IsMatch(command))
                 && !(PacWrites().IsMatch(normalized) && PacWord().IsMatch(normalized)))
@@ -617,9 +626,15 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         static Word[] ShellWords(Segment s) => [.. s.Words.Skip(UnwindToProgramIndex(s.Words, out _, out _))];
         var defines = FunctionDefinition().IsMatch(command) || segments.Any(s => ShellWords(s) is [{ Value: "alias" or "function" }, ..]);
         var left = new string(rest);
+        var leftNormalized = Normalize(left);
+        var leftSameNormalized = string.Equals(leftNormalized, left, StringComparison.Ordinal);
         var joined = Normalize(PowerShellJoiners().Replace(command, ""));
+        var joinedSameLeft = string.Equals(joined, left, StringComparison.Ordinal);
         var anyDynamic = segments.Any(s => s.Words.Any(w => !w.Literal));
-        var hasWrite = PacWrites().IsMatch(left) || PacWrites().IsMatch(joined) || SignOff().IsMatch(left) || SignOff().IsMatch(joined);
+        var hasWrite = PacWrites().IsMatch(left)
+            || (!joinedSameLeft && PacWrites().IsMatch(joined))
+            || SignOff().IsMatch(left)
+            || (!joinedSameLeft && SignOff().IsMatch(joined));
         var definesWithWrite = defines && (HasMarker(left) || (hasWrite && anyDynamic));
         var builtWithWrite = built.Count > 0 && hasWrite;
         if (!evalReadsInput && hasExpansion)
@@ -628,8 +643,9 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         var evalWithWrite = evalReadsInput && hasWrite && hasExpansion;
-        if (Markers().IsMatch(left) || Markers().IsMatch(Normalize(left)) || definesWithWrite || builtWithWrite || evalWithWrite
-            || segments.Where(s => !recognized.Contains(s)).Any(s => SegmentMarked(command, s, built.Contains(s))))
+        var leftHasMarker = MatchesMarker(left) || (!leftSameNormalized && MatchesMarker(leftNormalized));
+        if (leftHasMarker || definesWithWrite || builtWithWrite || evalWithWrite
+            || segments.Where(s => !recognized.Contains(s)).Any(s => SegmentMarked(command, s, built.Contains(s), left, leftHasMarker)))
         {
             lines.Add(CantRead);
         }
@@ -1509,13 +1525,22 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     }
 
     // A marker in the segment's words, or a write word in its words/raw text with pac/powerops named, a built command word, an eval wrapper with $ or backticks, or a dynamic prefix before/in the write subcommand.
-    private static bool SegmentMarked(string command, Segment segment, bool built)
+    private static bool SegmentMarked(string command, Segment segment, bool built, string left, bool leftHasMarker)
     {
         var (text, raw) = (Join(segment), command[segment.Start..segment.End]);
-        string[] texts = [text, Normalize(text), raw, Normalize(raw)];
-        bool Has(Regex regex) => texts.Any(regex.IsMatch);
+        var textNorm = Normalize(text);
+        var textSameNorm = string.Equals(textNorm, text, StringComparison.Ordinal);
+        var rawSameText = string.Equals(raw, text, StringComparison.Ordinal);
+        var rawNorm = rawSameText ? textNorm : Normalize(raw);
+        bool Has(Regex regex) => regex.IsMatch(text)
+            || (!textSameNorm && regex.IsMatch(textNorm))
+            || (!rawSameText && regex.IsMatch(raw))
+            || (!string.Equals(rawNorm, raw, StringComparison.Ordinal) && !string.Equals(rawNorm, textNorm, StringComparison.Ordinal) && regex.IsMatch(rawNorm));
         var evalInSegment = RunsEvalWrapper(segment, out _) && (raw.Contains('$') || raw.Contains('`'));
-        return Markers().IsMatch(texts[0]) || Markers().IsMatch(texts[1])
+        var segmentHasMarker = string.Equals(text, left, StringComparison.Ordinal)
+            ? leftHasMarker
+            : MatchesMarker(text) || (!textSameNorm && MatchesMarker(textNorm));
+        return segmentHasMarker
             || (Has(PacWrites()) && (built || evalInSegment || Has(PacWord()) || HasDynamicPrefix(segment, text, PacWrites())))
             || (Has(SignOff()) && (built || evalInSegment || Has(PowerOpsWord()) || HasDynamicPrefix(segment, text, SignOff())));
     }
@@ -2054,7 +2079,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             ? PlainRedirect().IsMatch(w.Raw) && (w.Raw[^1] is not ('>' or '<') || (j + 1 < words.Length && !words[j + 1].Redirect))
             : Plain(w) && !w.Value.StartsWith('@')).All(ok => ok);
         var cut = Next(command, segment.End) == '(' || Previous(command, segment.Start) == ')';
-        return !plain || cut || Markers().IsMatch(Join(segment)) ? CantRead : null;
+        return !plain || cut || MatchesMarker(Join(segment)) ? CantRead : null;
     }
 
     private static string FileName(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
