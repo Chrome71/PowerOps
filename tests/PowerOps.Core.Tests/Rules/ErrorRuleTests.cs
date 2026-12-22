@@ -505,9 +505,27 @@ public class ErrorRuleTests
     {
         var tool = B.Tool("demo_agent.tool.Docs", mcp: true, mode: "Maker") with { Action = null, Kind = "McpTool" };
         var rule = new PO027McpToolWithoutGenerativeOrchestration();
+        var expected = "PO027, PO030 and PO031 not checked for McpTool components of agent 'demo_agent': these rules read only TaskDialog tools.";
 
         Assert.Empty(Run(rule, WithAgents(B.Agent(generative: false, tools: [tool]))));
-        Assert.Empty(rule.NotChecked(WithAgents(B.Agent(generative: null, tools: [tool]))));
+        Assert.Equal([expected], rule.NotChecked(WithAgents(B.Agent(generative: false, tools: [tool]))));
+        Assert.Equal([expected], rule.NotChecked(WithAgents(B.Agent(generative: null, tools: [tool]))));
+    }
+
+    [Fact]
+    public void Analyzer_not_checked_reports_both_mcptool_and_configuration_instructions_for_a_standard_harness_agent()
+    {
+        var tool = B.Tool("demo_agent.tool.Docs", mcp: true, mode: "Maker") with { Action = null, Kind = "McpTool" };
+        var s = WithAgents(B.Agent(generative: true, instructions: "ignored", tools: [tool]) with
+        {
+            InstructionsFromConfiguration = true,
+            InstructionsFile = "bots/demo_agent/configuration.json",
+        });
+
+        var notes = Analyzer.NotChecked(s);
+
+        Assert.Contains("PO027, PO030 and PO031 not checked for McpTool components of agent 'demo_agent': these rules read only TaskDialog tools.", notes);
+        Assert.Contains("PO028 not checked for agent 'demo_agent': it has no single Custom GPT component whose instructions are text.", notes);
     }
 
     [Fact]

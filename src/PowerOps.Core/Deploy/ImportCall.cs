@@ -208,6 +208,16 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"\$\{(?:BASH_ENV|ENV):?=", RegexOptions.CultureInvariant)]
     private static partial Regex StartupEnvParamAssign();
 
+    [GeneratedRegex(@"^(?:python(?:[23](?:\.\d+)?)?|py|perl|ruby|php|lua|deno|bun|bunx|nodejs|tsx|ts-node|osascript)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex InterpreterWrapper();
+
+    private static bool IsInterpreterWrapper(string name) => InterpreterWrapper().IsMatch(name);
+
+    [GeneratedRegex(@"\\*['""`]\s*,\s*(?:[\[(]\s*)?\\*['""`]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ListSeparator();
+
+    private static string DeList(string text) => text.IndexOf(',') >= 0 ? ListSeparator().Replace(text, " ") : text;
+
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
     private static string Normalize(string text)
@@ -421,6 +431,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         var recognized = new HashSet<Segment>();
+        var unrecognizedRunnerSegments = new List<Segment>();
         var built = new HashSet<Segment>();
         var imports = new List<Segment>();
         var applies = new List<Segment>();
@@ -441,7 +452,19 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             // The word the shell runs, read as the shell would join it, whatever the assignments before it hold.
             var shellWords = words[assigned..];
             var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
-            wrapped |= Wrappers.Contains(baseRun);
+            var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
+            var progRun = progIdx < words.Length ? BaseName(words[progIdx].Raw) : "";
+            wrapped |= Wrappers.Contains(baseRun) || IsInterpreterWrapper(baseRun) || IsInterpreterWrapper(progRun);
+            if (baseRun == "node" || progRun == "node" || Bin(baseRun) == "npx" || Bin(progRun) == "npx")
+            {
+                unrecognizedRunnerSegments.Add(segment);
+            }
+
+            if (!wrapped && hasExpansion)
+            {
+                wrapped = words.Any(w => WordRunsQuotedWrapper(w));
+            }
+
             if (!evalReadsInput && hasExpansion
                 && RunsEvalWrapper(segment, out var evalIdx)
                 && (EvalWrapperReadsDynamicScript(segment, evalIdx)
@@ -451,7 +474,6 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
 
             // A command word the shell builds ($CMD, ${P}c, `}` split out of `${...}`, or after shell prefixes `if`/`while`/`until`/`then`/`do`/`!`/`builtin`/`setsid`/`command`/`{`/wrappers) can be pac or powerops. Bare `[`, `[[` and `{` are shell syntax tokens, not dynamic words.
-            var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
             if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')' || (shellWords.Length > 1 && shellWords[0].Raw.StartsWith('}') && shellWords.Skip(1).Any(w => !w.Redirect))))
                 || (progIdx < words.Length && !words[progIdx].Literal && !IsBracketTest(words[progIdx]))
                 || (progUnsure && wrapperStart >= 0 && words.Skip(wrapperStart + 1).Any(w => !w.Literal && !IsBracketTest(w))))
@@ -650,10 +672,19 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             lines.Add(CantRead);
         }
 
-        // sh -c, xargs, pwsh -c and the like run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere.
-        if (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined)))
+        // sh -c, xargs, pwsh -c, interpreters and unrecognized node/npx calls run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere.
+        wrapped |= unrecognizedRunnerSegments.Any(s => !recognized.Contains(s));
+        if (wrapped)
         {
-            lines.Add(CantRead);
+            var normalized = Normalize(command);
+            var delisted = DeList(command);
+            var delistedChanged = !string.Equals(delisted, command, StringComparison.Ordinal);
+            var delistedNormalized = delistedChanged ? Normalize(delisted) : normalized;
+            if (PacWord().IsMatch(normalized) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined)
+                || (delistedChanged && (PacWord().IsMatch(delistedNormalized) || Marks(delistedNormalized) || Marks(delisted))))
+            {
+                lines.Add(CantRead);
+            }
         }
 
         foreach (Match action in WebApiActions().Matches(Normalize(command)))
@@ -1870,6 +1901,62 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 i = end;
             }
         }
+    }
+
+    private static bool WordRunsQuotedWrapper(Word w, int depth = 0)
+    {
+        if (w.Literal || (!w.Raw.Contains("$(", StringComparison.Ordinal) && !w.Raw.Contains('`')))
+        {
+            return false;
+        }
+
+        foreach (var sub in QuotedSubstitutionSpans(w.Raw))
+        {
+            string inner;
+            if (sub.StartsWith("$(", StringComparison.Ordinal))
+            {
+                inner = sub.EndsWith(')') ? sub[2..^1] : sub[2..];
+            }
+            else if (sub.Length >= 2 && sub[0] == '`')
+            {
+                inner = UnescapeBacktick(sub[^1] == '`' ? sub[1..^1] : sub[1..]);
+            }
+            else
+            {
+                continue;
+            }
+
+            if (depth >= 8)
+            {
+                return true;
+            }
+
+            var innerSegments = Tokenize(inner, out _);
+            foreach (var innerSeg in innerSegments)
+            {
+                var words = innerSeg.Words;
+                var assigned = words.TakeWhile(IsAssignment).Count();
+                var shellWords = words[assigned..];
+                var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
+                var progIdx = UnwindToProgramIndex(words, out _, out _);
+                var progRun = progIdx < words.Length ? BaseName(words[progIdx].Raw) : "";
+                if (Wrappers.Contains(baseRun) || IsInterpreterWrapper(baseRun) || IsInterpreterWrapper(progRun)
+                    || baseRun == "node" || progRun == "node" || Bin(baseRun) == "npx" || Bin(progRun) == "npx")
+                {
+                    return true;
+                }
+
+                foreach (var iw in words)
+                {
+                    if (WordRunsQuotedWrapper(iw, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w, bool maySetStartupEnv, int depth = 0)

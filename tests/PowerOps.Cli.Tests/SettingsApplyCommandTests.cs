@@ -418,4 +418,30 @@ public class SettingsApplyCommandTests : IDisposable
         Assert.Contains("import: ok\nflows: failed\n", r.Out);
         Assert.Contains("The import succeeded. Reading a cloud flow's state", r.Out);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_zip_or_settings_file_swapped_during_org_who_exits_3_without_importing(bool settings)
+    {
+        var zip = SeedZip();
+        var settingsCopy = Path.Combine(_dir, "seed.settings.json");
+        File.Copy(Valid, settingsCopy, overwrite: true);
+        var (swapped, name) = settings ? (settingsCopy, "seed.settings.json") : (zip, "seed.zip");
+        var inner = Pac();
+        var r = Run(call =>
+        {
+            if (call == "org who")
+            {
+                File.WriteAllBytes(swapped, [.. File.ReadAllBytes(swapped), (byte)' ']);
+            }
+
+            return inner(call);
+        }, "settings", "apply", zip, "--settings", settingsCopy, "--apply", "--target", "Contoso Dev");
+
+        Assert.Equal(3, r.Code);
+        Assert.False(Imported(r));
+        Assert.Contains("plan: ok\nimport: failed\nflows: skipped\n", r.Out);
+        Assert.Contains($"{name} changed after validation, so nothing was imported.", r.Out);
+    }
 }

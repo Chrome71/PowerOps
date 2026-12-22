@@ -16,7 +16,7 @@ public static class DeployCommand
 {
     private const int UsageError = 2;
     private const int InternalError = 3;
-    private const long MaxSettingsBytes = 1024 * 1024;
+    internal const long MaxSettingsBytes = 1024 * 1024;
     private const string SettingsSuffix = ".settings.json";
 
     /// <summary>Half of both clients' default hook timeout of 600 seconds.</summary>
@@ -879,7 +879,7 @@ public static class DeployCommand
 
     // The SHA-256 of a regular file, or null when it does not exist, is a symbolic link, is not a seekable file (a FIFO), is over the cap or cannot be read.
     // The bytes read must equal the length it reports and be followed by the end of the file, so a device such as /dev/zero (seekable, length 0) is refused too.
-    private static string? HashRegularFile(string path, long maxBytes)
+    internal static string? HashRegularFile(string path, long maxBytes)
     {
         try
         {
@@ -911,7 +911,7 @@ public static class DeployCommand
     }
 
     // True when the file's SHA-256 is not `expected`, or it cannot be read, or it is now over the cap the first read had.
-    private static bool Changed(string path, string? expected, long maxBytes) => HashRegularFile(path, maxBytes) is not { } hash || hash != expected;
+    internal static bool Changed(string path, string? expected, long maxBytes) => HashRegularFile(path, maxBytes) is not { } hash || hash != expected;
 
     // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::"; its URLs, ids and addresses are redacted, as a CI log may be public.
     internal static void Forward(TextWriter error, string? text)
