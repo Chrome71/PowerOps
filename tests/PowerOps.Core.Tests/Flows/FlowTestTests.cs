@@ -906,4 +906,67 @@ public class FlowTestTests
         Assert.Contains("run status: Succeeded", markdown.ToString(), StringComparison.Ordinal);
         Assert.Contains("assertion 0,", markdown.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void A_failed_run_without_a_runStatus_assertion_fails_the_test()
+    {
+        var actions = """{"Call":{"type":"OpenApiConnection","inputs":{"parameters":{"id":1}},"runAfter":{}}}""";
+        var test = Test(
+            "\"mocks\":{\"Call\":{\"status\":\"Failed\"}},",
+            assertions: """[{"kind":"inputs","action":"Call","path":["parameters","id"],"equals":1}]""");
+
+        var result = RunOne(test, Flow("F", actions));
+
+        Assert.Equal(FlowTestOutcome.Failed, result.Outcome);
+        Assert.Equal("Failed", result.RunStatus);
+        Assert.Contains("'Failed'", result.Message);
+        Assert.Contains("runStatus", result.Message);
+        Assert.True(Assert.Single(result.Assertions).Passed);
+    }
+
+    [Fact]
+    public void A_failed_run_with_a_matching_runStatus_assertion_passes()
+    {
+        var actions = """{"Call":{"type":"OpenApiConnection","inputs":{"parameters":{"id":1}},"runAfter":{}}}""";
+        var test = Test(
+            "\"mocks\":{\"Call\":{\"status\":\"Failed\"}},",
+            assertions: """[{"kind":"inputs","action":"Call","path":["parameters","id"],"equals":1},{"kind":"runStatus","equals":"Failed"}]""");
+
+        var result = RunOne(test, Flow("F", actions));
+
+        Assert.Equal(FlowTestOutcome.Passed, result.Outcome);
+        Assert.Equal("Failed", result.RunStatus);
+        Assert.Null(result.Message);
+        Assert.All(result.Assertions, a => Assert.True(a.Passed));
+    }
+
+    [Fact]
+    public void A_cancelled_run_fails_without_a_runStatus_assertion_and_passes_with_one()
+    {
+        var actions = """{"Stop":{"type":"Terminate","inputs":{"runStatus":"Cancelled"},"runAfter":{}}}""";
+        var without = RunOne(Test(assertions: """[{"kind":"actionStatus","action":"Stop","equals":"Succeeded"}]"""), Flow("F", actions));
+        var with = RunOne(Test(assertions: """[{"kind":"runStatus","equals":"Cancelled"}]"""), Flow("F", actions));
+
+        Assert.Equal(FlowTestOutcome.Failed, without.Outcome);
+        Assert.Equal("Cancelled", without.RunStatus);
+        Assert.Contains("'Cancelled'", without.Message);
+        Assert.Contains("runStatus", without.Message);
+        Assert.True(Assert.Single(without.Assertions).Passed);
+        Assert.Equal(FlowTestOutcome.Passed, with.Outcome);
+        Assert.Equal("Cancelled", with.RunStatus);
+        Assert.Null(with.Message);
+    }
+
+    [Fact]
+    public void A_skipped_run_fails_without_a_runStatus_assertion()
+    {
+        var triggers = """{"manual":{"type":"Request","conditions":[{"expression":"@equals(1, 2)"}]}}""";
+
+        var result = RunOne(Test(assertions: """[{"kind":"actionStatus","action":"C","equals":"Skipped"}]"""), Flow("F", Compose, triggers: triggers));
+
+        Assert.Equal(FlowTestOutcome.Failed, result.Outcome);
+        Assert.Equal("Skipped", result.RunStatus);
+        Assert.Contains("'Skipped'", result.Message);
+        Assert.Contains("runStatus", result.Message);
+    }
 }

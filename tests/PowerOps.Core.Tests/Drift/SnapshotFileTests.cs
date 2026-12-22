@@ -373,4 +373,20 @@ public class SnapshotFileTests
     [InlineData("")]
     [InlineData(null)]
     public void Hash_of_no_value_is_null(string? value) => Assert.Null(Snapshot.Hash(value));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Duplicate_json_properties_are_rejected_without_quoting_values(bool nested)
+    {
+        const string Secret = "SECRET-MARKER-42";
+        var json = nested
+            ? Json(("\"schemaName\": \"a_Var\",", $"\"schemaName\": \"{Secret}\",\n      \"schemaName\": \"a_Var\","))
+            : Json(("\"environment\": \"Dev\",", $"\"environment\": \"{Secret}\",\n  \"environment\": \"Dev\","));
+
+        var ex = Assert.Throws<InvalidDataException>(() => SnapshotFile.Read(json));
+
+        Assert.StartsWith("not JSON (", ex.Message);
+        Assert.DoesNotContain(Secret, ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

@@ -198,8 +198,9 @@ public static class SettingsCommand
                 return UsageError;
             }
 
+            var zipHash = DeployCommand.HashRegularFile(path, BoundedRead.MaxZipBytes);
             var loaded = Load(path, error);
-            if (Problems(loaded, file, error) is not (var problems, _))
+            if (Problems(loaded, file, error) is not (var problems, var settingsHash))
             {
                 return InternalError;
             }
@@ -282,6 +283,14 @@ public static class SettingsCommand
             }
 
             steps.Add(new("plan", "ok"));
+            var changed = DeployCommand.Changed(path, zipHash, BoundedRead.MaxZipBytes) ? path
+                : DeployCommand.Changed(file, settingsHash, DeployCommand.MaxSettingsBytes) ? file
+                : null;
+            if (changed is not null)
+            {
+                return Finish(InternalError, "failed", $"{TextReport.Clean(Path.GetFileName(changed))} changed after validation, so nothing was imported.");
+            }
+
             if (json)
             {
                 error.Write(SettingsApplyReport.Header(environment));
