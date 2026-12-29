@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/Chrome71/PowerOps/compare/PowerOps-v1.0.0...PowerOps-v1.1.0) (2026-12-29)
+
+
+### Features
+
+* harden deploy gates, reconcile readiness patches, add offline ACP v2 and Codex hooks ([#214](https://github.com/Chrome71/PowerOps/issues/214)) ([63a581b](https://github.com/Chrome71/PowerOps/commit/63a581bfa5ce0768d35403e3d8be63a7fc0bf215))
+
 ## [1.0.0](https://github.com/Chrome71/PowerOps/compare/PowerOps-v0.1.0...PowerOps-v1.0.0) (2026-12-04)
 
 
