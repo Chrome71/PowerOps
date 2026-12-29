@@ -45,7 +45,7 @@
     {
       "id": "environment-type",
       "status": "not-read",
-      "detail": "no documented read; you name the plan's environments, and the admin center shows each one's type"
+      "detail": "no documented read; you name the plan's environments, and the admin center shows each one's type (unmanaged developer environments entered suspension 2026-12-15 and face deletion from 2027-01-15; Managed Developer Environments require premium licences)"
     }
   ]
 }

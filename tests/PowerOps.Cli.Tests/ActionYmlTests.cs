@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 using PowerOps.Tests.Shared;
 
@@ -168,6 +169,24 @@ public sealed class ActionYmlTests
             Assert.Matches(@"^[0-9]+\.[0-9]+\.[0-9]+$", releaseMatch.Groups[1].Value);
             Assert.Matches("^[0-9a-f]{64}$", shaMatch.Groups[1].Value);
         }
+    }
+
+    [Fact]
+    public void The_release_pin_matches_the_project_version_when_set()
+    {
+        var lines = File.ReadAllLines(Path.Combine(Golden.RepoRoot, "action.yml"));
+        var release = Assert.Single(lines, l => l.TrimStart().StartsWith("PO_RELEASE:", StringComparison.Ordinal));
+        var releaseMatch = Regex.Match(release, @"^\s*PO_RELEASE: '([^']*)'$");
+        Assert.True(releaseMatch.Success, "PO_RELEASE is a single-quoted string");
+        var pinned = releaseMatch.Groups[1].Value;
+        if (pinned == "")
+        {
+            return;
+        }
+
+        var props = XDocument.Load(Path.Combine(Golden.RepoRoot, "Directory.Build.props"));
+        var version = props.Root!.Elements("PropertyGroup").Elements("Version").Single().Value;
+        Assert.Equal(version, pinned);
     }
 
     [Fact]

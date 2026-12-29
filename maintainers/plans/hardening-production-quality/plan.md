@@ -1,6 +1,6 @@
 ---
-status: draft
-review: pending
+status: approved
+review: skipped
 environment: null
 depth: deep
 supersedes: null
@@ -100,3 +100,8 @@ Done when the owner has read this record and the diff of the paths below, signed
 
 - A new spelling of an import that neither names `pac` nor holds a marker passes the gate, as before, and so does a narrowed write word in a segment that runs pac under a name the gate can't see (decision 3); `docs/HANDOFF.md` says the deny rules come first.
 - A consumer pinned to `diff` version 8 or earlier, or `inventory` version 2, must take the new schema or keep an older copy.
+
+## Closure record (2026-12-13)
+
+- Merged in PR #195 (`45acc14`, `2026-12-03`) and shipped in `PowerOps-v1.0.0` (`539db8b`).
+- Waves A–AF were reviewed and merged via PR #195; header moved to `status: approved` / `review: skipped` so the owner can run `powerops plan sign-off maintainers/plans/hardening-production-quality/plan.md` (and mark `status: done`) if body-hash sign-off is desired via CLI.

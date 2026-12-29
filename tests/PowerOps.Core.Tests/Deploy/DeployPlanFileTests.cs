@@ -229,4 +229,20 @@ public class DeployPlanFileTests
         Assert.StartsWith("not a plan file:", ex.Message);
         Assert.DoesNotContain("ud800", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Duplicate_json_properties_are_rejected_without_quoting_values(bool nested)
+    {
+        var json = File();
+        json = nested
+            ? json.Replace("\"zip\": \"a.zip\",", "\"zip\": \"SENTINEL.zip\",\n        \"zip\": \"a.zip\",")
+            : json.Replace("\"target\": \"Contoso Test\",", "\"target\": \"SENTINEL\",\n  \"target\": \"Contoso Test\",");
+
+        var ex = Assert.Throws<InvalidDataException>(() => DeployPlanFile.Read(json, Tool));
+
+        Assert.StartsWith("the plan file is not JSON (", ex.Message);
+        Assert.DoesNotContain("SENTINEL", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

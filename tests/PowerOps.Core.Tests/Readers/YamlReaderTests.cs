@@ -934,4 +934,18 @@ public class YamlReaderTests
         var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
         Assert.Contains("duplicate environmentvariabledefinition", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Self_aliasing_sequence_is_rejected_without_expanding()
+    {
+        const string yaml = "&a [*a]";
+
+        var convertEx = Assert.Throws<InvalidDataException>(() => YamlXml.Convert(yaml, _ => { }));
+        var readEx = Assert.Throws<InvalidDataException>(() => YamlXml.Read(yaml, _ => { }, attributes: false));
+
+        Assert.Contains("anchors", convertEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("aliases", convertEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("anchors", readEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("aliases", readEx.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

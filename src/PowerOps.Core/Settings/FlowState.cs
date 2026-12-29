@@ -26,7 +26,7 @@ public static class FlowState
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(pacJson);
+            doc = JsonDocument.Parse(pacJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
         }
         catch (JsonException e)
         {

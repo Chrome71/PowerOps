@@ -376,6 +376,11 @@ public static class FlowTestRunner
                 results.Add(Check(i, test.Assertions[i], run, actions));
             }
 
+            if (run.Status != "Succeeded" && !test.Assertions.Any(a => a.Kind == "runStatus"))
+            {
+                return new FlowTestResult(file, workflow.Name, solution.UniqueName, FlowTestOutcome.Failed, run.Status, $"The flow run ended with status '{run.Status}', not 'Succeeded'; add a runStatus assertion if that status is expected.", results);
+            }
+
             return new FlowTestResult(file, workflow.Name, solution.UniqueName, results.All(r => r.Passed) ? FlowTestOutcome.Passed : FlowTestOutcome.Failed, run.Status, null, results);
         }
         catch (UnsupportedException e)

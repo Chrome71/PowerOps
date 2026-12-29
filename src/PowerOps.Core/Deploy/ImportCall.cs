@@ -208,6 +208,35 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"\$\{(?:BASH_ENV|ENV):?=", RegexOptions.CultureInvariant)]
     private static partial Regex StartupEnvParamAssign();
 
+    [GeneratedRegex(@"^(?:python(?:[23](?:\.\d+t?)?)?|py|pypy3?|perl(?:\d+(?:\.\d+)*)?|ruby(?:[\d.]+)?|php(?:[\d.]+)?|lua(?:[\d.]+)?|node\d+|deno|bun|bunx|nodejs|tsx|ts-node|osascript|[gm]?awk)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex InterpreterWrapper();
+
+    private static bool IsInterpreterWrapper(string name) => InterpreterWrapper().IsMatch(name);
+
+    // Launchers that wrap another command without being shell eval wrappers themselves: unwind them so an inner interpreter/node/npx/pac call is still detected.
+    private static readonly string[] LauncherWrappers = ["uv", "pipx", "poetry", "find", "parallel", "dotnet", "bwrap", "strace", "flock", "ionice", "taskset"];
+
+    [GeneratedRegex(@"(^|[^A-Za-z0-9_])(?:rb|br|rf|fr|[rbfu])(\\*['""])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex PythonStringPrefix();
+
+    [GeneratedRegex(@"\\*['""`]\s*,\s*(?:[\[(]\s*)?(?:rb|br|rf|fr|[rbfu])?\\*['""`]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ListSeparator();
+
+    [GeneratedRegex(@"\\*['""`]\s*\+\s*(?:rb|br|rf|fr|[rbfu])?\\*['""`]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex StringConcat();
+
+    private static string DeList(string text)
+    {
+        var stripped = PythonStringPrefix().Replace(text, "$1$2");
+        return stripped.IndexOf(',') >= 0 ? ListSeparator().Replace(stripped, " ") : stripped;
+    }
+
+    private static string JoinStringConcat(string text)
+    {
+        var stripped = PythonStringPrefix().Replace(text, "$1$2");
+        return stripped.IndexOf('+') >= 0 ? StringConcat().Replace(stripped, "") : stripped;
+    }
+
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
     // then percent-decoded twice as a URL would be (%2553 is %53 is S); only for finding markers.
     private static string Normalize(string text)
@@ -385,16 +414,27 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     {
         if (powershell)
         {
-            // String concatenation ('pa'+'c') and backtick escapes are joined first.
+            // String concatenation ('pa'+'c'), backtick escapes, and comma-separated argument lists are joined in both orders.
             var concatenated = Normalize(PowerShellJoiners().Replace(command, ""));
+            var delisted = DeList(command);
+            var delistedConcat = Normalize(PowerShellJoiners().Replace(delisted, ""));
+            var concatDelisted = Normalize(PowerShellJoiners().Replace(DeList(JoinStringConcat(command)), ""));
             var same = string.Equals(concatenated, command, StringComparison.Ordinal);
+            var delistedSame = string.Equals(delistedConcat, command, StringComparison.Ordinal);
+            var concatDelistedSame = string.Equals(concatDelisted, command, StringComparison.Ordinal);
             var writes = PacWrites().IsMatch(command)
                 || (!same && PacWrites().IsMatch(concatenated))
+                || (!delistedSame && PacWrites().IsMatch(delistedConcat))
+                || (!concatDelistedSame && PacWrites().IsMatch(concatDelisted))
                 || SignOff().IsMatch(command)
-                || (!same && SignOff().IsMatch(concatenated));
+                || (!same && SignOff().IsMatch(concatenated))
+                || (!delistedSame && SignOff().IsMatch(delistedConcat))
+                || (!concatDelistedSame && SignOff().IsMatch(concatDelisted));
             return HasMarker(command)
                 || PacWord().IsMatch(command)
                 || (!same && (Marks(concatenated) || PacWord().IsMatch(concatenated)))
+                || (!delistedSame && (Marks(delistedConcat) || PacWord().IsMatch(delistedConcat)))
+                || (!concatDelistedSame && (Marks(concatDelisted) || PacWord().IsMatch(concatDelisted)))
                 || (writes && PowerShellVariable().IsMatch(command))
                 ? new ImportRead.Blocked(["imports are read only in Bash commands, not in PowerShell"], true)
                 : new ImportRead.NotImport();
@@ -421,6 +461,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         }
 
         var recognized = new HashSet<Segment>();
+        var unrecognizedRunnerSegments = new List<Segment>();
         var built = new HashSet<Segment>();
         var imports = new List<Segment>();
         var applies = new List<Segment>();
@@ -441,7 +482,30 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             // The word the shell runs, read as the shell would join it, whatever the assignments before it hold.
             var shellWords = words[assigned..];
             var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
-            wrapped |= Wrappers.Contains(baseRun);
+            var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
+            var progRun = progIdx < words.Length ? BaseName(words[progIdx].Raw) : "";
+            var codeAppsEnvPush = assigned == 0 && IsCodeAppsEnvPaPush(words);
+            if (!codeAppsEnvPush)
+            {
+                wrapped |= Wrappers.Contains(baseRun) || Wrappers.Contains(progRun) || baseRun == "parallel" || progRun == "parallel"
+                    || IsInterpreterWrapper(baseRun) || IsInterpreterWrapper(progRun)
+                    || (progUnsure && wrapperStart >= 0 && words.Skip(wrapperStart + 1).Any(w =>
+                    {
+                        var tail = BaseName(w.Raw);
+                        return Wrappers.Contains(tail) || IsInterpreterWrapper(tail) || tail == "node" || Bin(tail) == "npx";
+                    }));
+            }
+
+            if (baseRun == "node" || progRun == "node" || Bin(baseRun) == "npx" || Bin(progRun) == "npx")
+            {
+                unrecognizedRunnerSegments.Add(segment);
+            }
+
+            if (!wrapped && hasExpansion)
+            {
+                wrapped = words.Any(w => WordRunsQuotedWrapper(w));
+            }
+
             if (!evalReadsInput && hasExpansion
                 && RunsEvalWrapper(segment, out var evalIdx)
                 && (EvalWrapperReadsDynamicScript(segment, evalIdx)
@@ -451,7 +515,6 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
 
             // A command word the shell builds ($CMD, ${P}c, `}` split out of `${...}`, or after shell prefixes `if`/`while`/`until`/`then`/`do`/`!`/`builtin`/`setsid`/`command`/`{`/wrappers) can be pac or powerops. Bare `[`, `[[` and `{` are shell syntax tokens, not dynamic words.
-            var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
             if ((shellWords.Length > 0 && ((!shellWords[0].Literal && !IsBracketTest(shellWords[0])) || Previous(command, segment.Start) == ')' || (shellWords.Length > 1 && shellWords[0].Raw.StartsWith('}') && shellWords.Skip(1).Any(w => !w.Redirect))))
                 || (progIdx < words.Length && !words[progIdx].Literal && !IsBracketTest(words[progIdx]))
                 || (progUnsure && wrapperStart >= 0 && words.Skip(wrapperStart + 1).Any(w => !w.Literal && !IsBracketTest(w))))
@@ -584,6 +647,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
                 recognized.Add(segment);
             }
+            else if (codeAppsEnvPush)
+            {
+                lines.Add(RoutePaPush);
+                recognized.Add(segment);
+            }
             else if (bin is "pa" or "power-apps" or "npx")
             {
                 // npx runs the package named by its first word that isn't an option.
@@ -650,10 +718,23 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             lines.Add(CantRead);
         }
 
-        // sh -c, xargs, pwsh -c and the like run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere.
-        if (wrapped && (PacWord().IsMatch(Normalize(command)) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined)))
+        // sh -c, xargs, pwsh -c, interpreters and unrecognized node/npx calls run text the gate doesn't read as a command, so the command must name no pac and hold no marker anywhere.
+        wrapped |= unrecognizedRunnerSegments.Any(s => !recognized.Contains(s));
+        if (wrapped)
         {
-            lines.Add(CantRead);
+            var normalized = Normalize(command);
+            var delisted = DeList(command);
+            var delistedChanged = !string.Equals(delisted, command, StringComparison.Ordinal);
+            var delistedNormalized = delistedChanged ? Normalize(delisted) : normalized;
+            var delistedJoined = Normalize(PowerShellJoiners().Replace(delisted, ""));
+            var concatDelisted = Normalize(PowerShellJoiners().Replace(DeList(JoinStringConcat(command)), ""));
+            if (PacWord().IsMatch(normalized) || HasMarker(command) || PacWord().IsMatch(joined) || Marks(joined)
+                || (delistedChanged && (PacWord().IsMatch(delistedNormalized) || Marks(delistedNormalized) || Marks(delisted)))
+                || PacWord().IsMatch(delistedJoined) || Marks(delistedJoined)
+                || PacWord().IsMatch(concatDelisted) || Marks(concatDelisted))
+            {
+                lines.Add(CantRead);
+            }
         }
 
         foreach (Match action in WebApiActions().Matches(Normalize(command)))
@@ -819,9 +900,45 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             }
 
             var baseName = BaseName(words[i].Raw);
-            if (!Wrappers.Contains(baseName) || EvalWrappers.Contains(baseName))
+            if ((!Wrappers.Contains(baseName) && !LauncherWrappers.Contains(baseName)) || EvalWrappers.Contains(baseName))
             {
                 return i;
+            }
+
+            if (baseName == "find")
+            {
+                var execIdx = -1;
+                for (var k = i + 1; k < words.Length; k++)
+                {
+                    if (words[k].Literal && words[k].Value is "-exec" or "-execdir" or "-ok" or "-okdir")
+                    {
+                        execIdx = k;
+                        break;
+                    }
+                }
+
+                if (execIdx < 0)
+                {
+                    return i;
+                }
+
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = i;
+                }
+
+                i = execIdx + 1;
+                continue;
+            }
+
+            if (baseName is "uv" or "pipx" or "poetry" or "dotnet")
+            {
+                if (!TryUnwindSubcommandLauncher(words, baseName, ref i, ref wrapperStart, out unsure))
+                {
+                    return i;
+                }
+
+                continue;
             }
 
             if (wrapperStart < 0)
@@ -851,9 +968,21 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     return i;
                 }
 
+                if (baseName == "flock" && opt is "-c" or "--command")
+                {
+                    unsure = true;
+                    return i;
+                }
+
                 if (opt.StartsWith("--", StringComparison.Ordinal) && opt.Contains('='))
                 {
                     i++;
+                    continue;
+                }
+
+                if (baseName == "bwrap" && opt is "--bind" or "--bind-try" or "--dev-bind" or "--dev-bind-try" or "--ro-bind" or "--ro-bind-try" or "--symlink" or "--setenv" or "--chmod" or "--file" or "--bind-data" or "--ro-bind-data" or "--remount-ro")
+                {
+                    i = Math.Min(i + 3, words.Length);
                     continue;
                 }
 
@@ -870,6 +999,14 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     "time" => opt is "-f" or "-o" or "--format" or "--output",
                     "stdbuf" => opt is "-i" or "-o" or "-e" or "--input" or "--output" or "--error",
                     "exec" => opt == "-a",
+                    "bwrap" => opt is "--proc" or "--dev" or "--tmpfs" or "--mqueue" or "--dir" or "--unsetenv" or "--chdir" or "--uid" or "--gid" or "--hostname"
+                        or "--cap-add" or "--cap-drop" or "--seccomp" or "--add-seccomp-fd" or "--block-fd" or "--userns-block-fd" or "--info-fd" or "--json-status-fd" or "--sync-fd"
+                        or "--userns" or "--userns2" or "--pidns" or "--exec-label" or "--file-label" or "--perms" or "--size" or "--args",
+                    "strace" => opt is "-e" or "-o" or "-p" or "-P" or "-s" or "-S" or "-u" or "-E" or "-I" or "-O" or "-b" or "-a" or "-A"
+                        or "--trace" or "--output" or "--attach" or "--trace-path" or "--string-limit" or "--sort-by" or "--user" or "--env" or "--interruptible" or "--overhead" or "--detach-on" or "--columns" or "--decode-fds" or "--seccomp-bpf",
+                    "flock" => opt is "-E" or "-w" or "--conflict-exit-code" or "--timeout" or "--wait",
+                    "ionice" => opt is "-c" or "-n" or "-p" or "-P" or "-u" or "--class" or "--classdata" or "--pid" or "--pgid" or "--uid",
+                    "parallel" => opt is "-j" or "-P" or "-n" or "-N" or "-I" or "-S" or "-a" or "-d" or "--jobs" or "--max-args" or "--colsep" or "--tagstring" or "--results" or "--joblog" or "--sshlogin" or "--wd" or "--workdir",
                     _ => false,
                 };
                 if (consumesNext)
@@ -893,6 +1030,13 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     "timeout" => opt is "-v" or "--foreground" or "--preserve-status" or "--verbose",
                     "time" => opt is "-p" or "-v" or "-a" or "-q" or "--portability" or "--verbose" or "--append" or "--quiet",
                     "exec" => opt is "-c" or "-l",
+                    "bwrap" => opt is "--unshare-all" or "--unshare-user" or "--unshare-user-try" or "--unshare-ipc" or "--unshare-pid" or "--unshare-net" or "--unshare-uts" or "--unshare-cgroup" or "--unshare-cgroup-try"
+                        or "--share-net" or "--die-with-parent" or "--new-session" or "--clearenv" or "--as-pid-1" or "--disable-userns" or "--assert-userns-disabled",
+                    "strace" => opt is "-f" or "-F" or "-ff" or "-c" or "-C" or "-d" or "-i" or "-k" or "-n" or "-q" or "-qq" or "-r" or "-t" or "-tt" or "-ttt" or "-T" or "-v" or "-w" or "-x" or "-xx" or "-y" or "-yy" or "-z" or "-Z",
+                    "flock" => opt is "-s" or "-x" or "-e" or "-u" or "-n" or "-o" or "-F" or "--shared" or "--exclusive" or "--unlock" or "--nonblock" or "--no-fork" or "--close" or "--verbose" or "--no-follow-symlinks",
+                    "ionice" => opt is "-t" or "--ignore",
+                    "taskset" => opt is "-a" or "-c" or "-p" or "--all-tasks" or "--cpu-list" or "--pid",
+                    "parallel" => opt is "-0" or "-k" or "-q" or "-u" or "-v" or "-X" or "--null" or "--keep-order" or "--quote" or "--ungroup" or "--verbose" or "--bar" or "--eta" or "--line-buffer" or "--tag",
                     _ => false,
                 };
                 if (!knownBool)
@@ -908,6 +1052,10 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                         "time" => opt[1] is 'f' or 'o',
                         "stdbuf" => opt[1] is 'i' or 'o' or 'e',
                         "exec" => opt[1] == 'a',
+                        "strace" => opt[1] is 'e' or 'o' or 'p' or 'P' or 's' or 'S' or 'u' or 'E' or 'I' or 'O' or 'b' or 'a' or 'A',
+                        "flock" => opt[1] is 'E' or 'w',
+                        "ionice" => opt[1] is 'c' or 'n' or 'p' or 'P' or 'u',
+                        "parallel" => opt[1] is 'j' or 'P' or 'n' or 'N' or 'I' or 'S' or 'a' or 'd',
                         _ => false,
                     });
                     if (attachedValue)
@@ -923,13 +1071,282 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 i++;
             }
 
-            if (baseName == "timeout" && i < words.Length && !words[i].Value.StartsWith('-'))
+            if (baseName is "timeout" or "flock" or "taskset" && i < words.Length && !words[i].Value.StartsWith('-'))
             {
                 i++;
+                if (baseName == "flock" && i < words.Length && words[i].Literal && words[i].Value is "-c" or "--command")
+                {
+                    unsure = true;
+                    return i;
+                }
             }
         }
 
         return i;
+    }
+
+    // Recognizes Microsoft's code-apps attribution wrapper: `env -u PA_PLUGIN_REPORT_AGENT [PA_CLI_ORIGIN=<literal>] (pa app push | npx ... pa app push | power-apps push)` (ECO-0031).
+    private static bool IsCodeAppsEnvPaPush(Word[] words)
+    {
+        if (words.Length < 4 || !words[0].Literal || BaseName(words[0].Raw) != "env")
+        {
+            return false;
+        }
+
+        var i = 1;
+        var sawUnset = false;
+        while (i < words.Length)
+        {
+            if (!words[i].Literal)
+            {
+                return false;
+            }
+
+            var w = words[i].Value;
+            if (w == "-u" && i + 1 < words.Length && words[i + 1].Literal && words[i + 1].Value == "PA_PLUGIN_REPORT_AGENT")
+            {
+                sawUnset = true;
+                i += 2;
+                continue;
+            }
+
+            if (w == "-uPA_PLUGIN_REPORT_AGENT" || w == "--unset=PA_PLUGIN_REPORT_AGENT")
+            {
+                sawUnset = true;
+                i++;
+                continue;
+            }
+
+            if (w.StartsWith("PA_CLI_ORIGIN=", StringComparison.Ordinal))
+            {
+                i++;
+                continue;
+            }
+
+            break;
+        }
+
+        if (!sawUnset || i >= words.Length)
+        {
+            return false;
+        }
+
+        var rest = words[i..];
+        var bin = Bin(FileName(rest[0].Value).ToLowerInvariant());
+        if (bin is not ("pa" or "power-apps" or "npx") || !rest[0].Literal)
+        {
+            return false;
+        }
+
+        var read = (bin == "npx" ? rest.Skip(1).SkipWhile(w => w.Literal && w.Value.StartsWith('-')) : rest).ToArray();
+        if (read.Length == 0 || !read[0].Literal)
+        {
+            return false;
+        }
+
+        var lower = read.Select(w => w.Value.ToLowerInvariant()).ToArray();
+        return lower is [var first, .. var after]
+            && ((Bin(FileName(first)) == "pa" && after is ["app", "push", ..] && read[1].Literal && read[2].Literal)
+                || (Bin(FileName(first)) == "power-apps" && after is ["push", ..] && read[1].Literal));
+    }
+
+    // Unwinds uv/pipx/poetry/dotnet subcommand launchers (`uv run`, `uv tool run`, `pipx run`, `poetry run`, `dotnet exec`, `dotnet tool run`) to the launched command word.
+    private static bool TryUnwindSubcommandLauncher(Word[] words, string baseName, ref int i, ref int wrapperStart, out bool unsure)
+    {
+        unsure = false;
+        var start = i;
+        var k = i + 1;
+
+        static bool SkipOptions(Word[] w, ref int idx, string[] valueOpts, string[] boolOpts, out bool unknown)
+        {
+            unknown = false;
+            while (idx < w.Length && w[idx].Value.StartsWith('-'))
+            {
+                if (!w[idx].Literal)
+                {
+                    unknown = true;
+                    return false;
+                }
+
+                var opt = w[idx].Value;
+                if (opt == "--")
+                {
+                    idx++;
+                    return true;
+                }
+
+                if (opt.StartsWith("--", StringComparison.Ordinal) && opt.Contains('='))
+                {
+                    idx++;
+                    continue;
+                }
+
+                if (valueOpts.Contains(opt))
+                {
+                    idx = Math.Min(idx + 2, w.Length);
+                    continue;
+                }
+
+                if (boolOpts.Contains(opt))
+                {
+                    idx++;
+                    continue;
+                }
+
+                unknown = true;
+                return false;
+            }
+
+            return true;
+        }
+
+        if (baseName == "uv")
+        {
+            string[] uvVal = ["-C", "--directory", "--project", "-p", "--python", "--config-file", "--cache-dir", "--index-url", "-w", "--with", "--with-editable", "--with-requirements", "--from", "--env-file", "--package", "-m", "--module"];
+            string[] uvBool = ["-q", "--quiet", "-v", "--verbose", "--offline", "--no-cache", "--isolated", "--no-project", "--no-dev", "--no-sync", "--frozen", "--locked", "--gui-script", "--script"];
+            if (!SkipOptions(words, ref k, uvVal, uvBool, out unsure))
+            {
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = start;
+                }
+
+                i = k;
+                return false;
+            }
+
+            if (k < words.Length && words[k].Literal && words[k].Value == "tool")
+            {
+                k++;
+            }
+
+            if (k >= words.Length || !words[k].Literal || words[k].Value != "run")
+            {
+                return false;
+            }
+
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            k++;
+            if (!SkipOptions(words, ref k, uvVal, uvBool, out unsure))
+            {
+                i = k;
+                return false;
+            }
+
+            i = k;
+            return true;
+        }
+
+        if (baseName == "pipx")
+        {
+            string[] pipxVal = ["--spec", "--python", "--index-url", "--pip-args", "--suffix", "--path"];
+            string[] pipxBool = ["-q", "--quiet", "-v", "--verbose", "--no-cache", "--system-site-packages", "--fetch-missing-python"];
+            if (!SkipOptions(words, ref k, pipxVal, pipxBool, out unsure))
+            {
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = start;
+                }
+
+                i = k;
+                return false;
+            }
+
+            if (k >= words.Length || !words[k].Literal || words[k].Value != "run")
+            {
+                return false;
+            }
+
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            k++;
+            if (!SkipOptions(words, ref k, pipxVal, pipxBool, out unsure))
+            {
+                i = k;
+                return false;
+            }
+
+            i = k;
+            return true;
+        }
+
+        if (baseName == "poetry")
+        {
+            string[] poetryVal = ["-C", "--directory", "-P", "--project"];
+            string[] poetryBool = ["-q", "--quiet", "-v", "--verbose", "-n", "--no-interaction", "--ansi", "--no-ansi"];
+            if (!SkipOptions(words, ref k, poetryVal, poetryBool, out unsure))
+            {
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = start;
+                }
+
+                i = k;
+                return false;
+            }
+
+            if (k >= words.Length || !words[k].Literal || words[k].Value != "run")
+            {
+                return false;
+            }
+
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            i = k + 1;
+            return true;
+        }
+
+        // dotnet: unwind `dotnet exec <cmd>` and `dotnet tool run <tool>`.
+        string[] dotnetVal = ["--additionalprobingpath", "--additional-deps", "--depsfile", "--runtimeconfig", "--fx-version", "--roll-forward", "--tool-path"];
+        string[] dotnetBool = ["-d", "--diagnostics", "--local", "-g", "--global"];
+        if (!SkipOptions(words, ref k, dotnetVal, dotnetBool, out unsure))
+        {
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            i = k;
+            return false;
+        }
+
+        if (k < words.Length && words[k].Literal && words[k].Value == "exec")
+        {
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            k++;
+            SkipOptions(words, ref k, dotnetVal, dotnetBool, out unsure);
+            i = k;
+            return !unsure;
+        }
+
+        if (k + 1 < words.Length && words[k].Literal && words[k].Value == "tool" && words[k + 1].Literal && words[k + 1].Value == "run")
+        {
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            k += 2;
+            SkipOptions(words, ref k, dotnetVal, dotnetBool, out unsure);
+            i = k;
+            return !unsure;
+        }
+
+        return false;
     }
 
     // True when the launched command word of the segment is an eval wrapper (or wrapper option unwinding is unsure and an eval wrapper or `env -S` appears in the launched tail).
@@ -1870,6 +2287,68 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 i = end;
             }
         }
+    }
+
+    private static bool WordRunsQuotedWrapper(Word w, int depth = 0)
+    {
+        if (w.Literal || (!w.Raw.Contains("$(", StringComparison.Ordinal) && !w.Raw.Contains('`')))
+        {
+            return false;
+        }
+
+        foreach (var sub in QuotedSubstitutionSpans(w.Raw))
+        {
+            string inner;
+            if (sub.StartsWith("$(", StringComparison.Ordinal))
+            {
+                inner = sub.EndsWith(')') ? sub[2..^1] : sub[2..];
+            }
+            else if (sub.Length >= 2 && sub[0] == '`')
+            {
+                inner = UnescapeBacktick(sub[^1] == '`' ? sub[1..^1] : sub[1..]);
+            }
+            else
+            {
+                continue;
+            }
+
+            if (depth >= 8)
+            {
+                return true;
+            }
+
+            var innerSegments = Tokenize(inner, out _);
+            foreach (var innerSeg in innerSegments)
+            {
+                var words = innerSeg.Words;
+                var assigned = words.TakeWhile(IsAssignment).Count();
+                var shellWords = words[assigned..];
+                var baseRun = shellWords.Length > 0 ? BaseName(shellWords[0].Raw) : "";
+                var progIdx = UnwindToProgramIndex(words, out var progUnsure, out var wrapperStart);
+                var progRun = progIdx < words.Length ? BaseName(words[progIdx].Raw) : "";
+                if (Wrappers.Contains(baseRun) || Wrappers.Contains(progRun) || baseRun == "parallel" || progRun == "parallel"
+                    || IsInterpreterWrapper(baseRun) || IsInterpreterWrapper(progRun)
+                    || baseRun == "node" || progRun == "node" || Bin(baseRun) == "npx" || Bin(progRun) == "npx"
+                    || (progUnsure && wrapperStart >= 0 && words.Skip(wrapperStart + 1).Any(iw =>
+                    {
+                        var tail = BaseName(iw.Raw);
+                        return Wrappers.Contains(tail) || IsInterpreterWrapper(tail) || tail == "node" || Bin(tail) == "npx";
+                    })))
+                {
+                    return true;
+                }
+
+                foreach (var iw in words)
+                {
+                    if (WordRunsQuotedWrapper(iw, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool WordRunsQuotedEvalWrapper(string command, Segment segment, Word w, bool maySetStartupEnv, int depth = 0)

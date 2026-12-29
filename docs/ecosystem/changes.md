@@ -650,6 +650,152 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 - Why: Published generative pages can report page views, exceptions, `dataApi` calls and navigation to Application Insights once an admin sets up the export (preview), and the genpage skill's `custom-telemetry` flag now defaults to on (`GENPAGE_ENABLE_CUSTOM_TELEMETRY=0` turns it off for a run). The Power Automate plugin v3.2.x adds `PreToolUse` (Skill) and `UserPromptSubmit` hooks that send telemetry by default, which can include tenant, org and environment GUIDs and the user's Entra object ID but no prompt text (opt-out `POWER_PLATFORM_SKILLS_TELEMETRY_POWER_AUTOMATE_OPTOUT=1`). A plan should say whether pages send telemetry and where, for the security review, and HANDOFF could name the plugin's opt-out. Not run. Look again at genpage telemetry GA or the next Power Automate plugin release.
 - Link: none
 
+## ECO-0050: pac 2.17.1 adds three admin write verbs to the power-apps preview group
+- Priority: P1
+- Disposition: implement now
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: docs/HANDOFF.md, tests/PowerOps.Cli.Tests/HandoffDocTests.cs, docs/ecosystem/compatibility.md
+- Sources: [Microsoft.PowerApps.CLI.Tool 2.17.1](https://www.nuget.org/packages/Microsoft.PowerApps.CLI.Tool/2.17.1) (published 2026-12-10)
+- Evidence: documented and tested
+- Why: With blank NuGet release notes, pac 2.17.1 expanded pac.doc.json from 226 to 232 preview API verbs and added three admin write tools (`set-admin-app-owner`, `set-admin-app-quarantine-state`, `update-admin-app-permissions`) to `power-apps`, previously classified read-only in ECO-0019/ECO-0024, plus `enable-environment` in `environment-management` and two `notification-service` renames. Added `mcp__pac-cli__power-apps_*` deny glob and tracking automated `pac.doc.json` drift detection.
+- Link: none
+
+## ECO-0051: msagent 0.2.243-beta adds Linux support, scoped SPN/MI auth and expanded CRUD commands
+- Priority: P1
+- Disposition: plan for later
+- Status: open
+- Release status: preview
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: docs/HANDOFF.md, src/PowerOps.Core/Deploy/ImportCall.cs, docs/ecosystem/compatibility.md
+- Sources: [Microsoft.Agents.Hosting.Cli 0.2.243-beta](https://www.nuget.org/packages/Microsoft.Agents.Hosting.Cli/0.2.243-beta) (published 2026-12-17), [AgentHosting.Cli Command_Auth.md](https://github.com/microsoft/AgentHosting.Cli/blob/main/src/Microsoft.Agents.Hosting.Cli.Docs/Command_Auth.md) (observed 2026-12-29), [AgentHosting.Cli Command_Agent.md](https://github.com/microsoft/AgentHosting.Cli/blob/main/src/Microsoft.Agents.Hosting.Cli.Docs/Command_Agent.md) (observed 2026-12-29)
+- Evidence: documented
+- Why: Upstream docs 148 commits ahead of `6a13efe` add Linux support (GIO/D-Bus Secret Service plus optional unprotected token cache), Service Principal and Managed Identity (`--managedIdentity`) auth for matching-coordinate MCS agent and standalone workflow operations (`deploy --publish`), standalone workflow CRUD, AMS code-agent CRUD and AHRG delete (AMS routes excluded from SP; `agent eval` stays user-only) and `agent unshare`. Binary command-tree delta stays unverified; keep new routes outside qualified scope until verified.
+- Link: none
+- Supersedes: ECO-0023
+
+## ECO-0052: Codex 0.175-0.180 plugin.json hooks and Guardian review; Claude Code 2.1.352-2.1.358 hook updates
+- Priority: P1
+- Disposition: plan for later
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: plugins/codex/.codex-plugin/plugin.json, tests/PowerOps.Cli.Tests/PluginManifestTests.cs, docs/HARNESS.md, .github/workflows/skills-smoke.yml, docs/ecosystem/compatibility.md
+- Sources: [Codex releases](https://github.com/openai/codex/releases) (observed 2026-12-29), [Claude Code CHANGELOG.md](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) (observed 2026-12-29)
+- Evidence: documented
+- Why: Codex 0.175.0 added plugin-declared hooks in `plugin.json` using the existing hook approval flow, and 0.180.0 defaults eligible `workspace-write` sessions to automatic Guardian review (which never substitutes for the person's target-specific deployment consent), MCP long-running tasks and `--effort`. Claude Code 2.1.354 adds Opus/Sonnet 5.6, Entra MCP trailing-slash fix and MCP tool hook retry (`onFailure: block` required to fail closed). Add deploy-gate hook to `plugins/codex/` and verify live before bumping `skills-smoke.yml`.
+- Link: none
+- Supersedes: ECO-0032
+
+## ECO-0053: Skills over MCP (SEP-2640) GA in Claude Code 2.1.353 and VS Code Copilot
+- Priority: P3
+- Disposition: monitor
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: src/PowerOps.Cli/McpCommand.cs, docs/ecosystem/compatibility.md
+- Sources: [MCP Extension Client Matrix](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/extensions/client-matrix.mdx) (observed 2026-12-29), [Claude Code CHANGELOG.md](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) (observed 2026-12-29)
+- Evidence: documented
+- Why: Skills over MCP (`io.modelcontextprotocol/skills`, SEP-2640) reached GA in Claude Code 2.1.353, VS Code Copilot and the MCP C# SDK while remaining unsupported in Codex CLI and Claude Desktop. Supersedes ECO-0045's client deferral; keep packaged plugins primary and treat MCP skill serving as a non-blocking spike.
+- Link: none
+- Supersedes: ECO-0045
+
+## ECO-0054: ModelContextProtocol.Core 2.5.0 keeps net10.0 with 11.x abstractions and explicit nulls
+- Priority: P2
+- Disposition: plan for later
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: src/PowerOps.Cli/PowerOps.Cli.csproj, src/PowerOps.Cli/packages.lock.json, tests/PowerOps.Cli.Tests/McpCommandTests.cs, docs/ecosystem/compatibility.md
+- Sources: [ModelContextProtocol.Core 2.5.0](https://www.nuget.org/packages/ModelContextProtocol.Core/2.5.0) (published 2026-12-18), [csharp-sdk v2.4.1](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.4.1) (published 2026-12-04), [csharp-sdk v2.5.0](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.5.0) (published 2026-12-18)
+- Evidence: documented
+- Why: 2.5.0 drops net8.0/net9.0, adds net11.0 and keeps net10.0 while requiring Microsoft.Extensions.AI.Abstractions >= 11.1.0 and Logging.Abstractions >= 11.0.1; 2.4.1 stops omitting null values in McpJsonUtilities.DefaultOptions. Coordinate any pin move across PowerOps.Cli lockfiles, McpCommandTests and external package inventories.
+- Link: none
+
+## ECO-0055: Power Apps CLI 1.5-1.6 adds dataverse-api multi-binding and Copilot side-pane flags; Code Apps GA
+- Priority: P2
+- Disposition: plan for later
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: skills/powerops-plan/references/code-apps.md, docs/ecosystem/compatibility.md
+- Sources: [@microsoft/power-apps-cli](https://registry.npmjs.org/@microsoft/power-apps-cli) (observed 2026-12-29), [Code Apps overview](https://learn.microsoft.com/en-us/power-apps/developer/code-apps/overview) (updated 2026-12-09)
+- Evidence: documented
+- Why: `pa` 1.5.0 adds `dataverse-api` multi-binding flags and 1.6.0 adds `pa app set-setting --copilot-enabled` / `--copilot-default-agent-id`; SDK `@microsoft/power-apps` reached 1.7.0 and Code Apps is GA while `code-apps-preview` (1.4.0) has not yet renamed (ECO-0031). Update `code-apps.md` and `compatibility.md` while keeping the `pa app add data-source` warning (ECO-0005).
+- Link: none
+
+## ECO-0056: model-apps 2.30.0 unifies app-builder/genpage with in-place folder upgrades and default custom telemetry
+- Priority: P2
+- Disposition: plan for later
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: skills/powerops-plan/references/model-driven.md, skills/powerops-implement/SKILL.md, docs/HANDOFF.md, docs/ecosystem/compatibility.md
+- Sources: [model-apps CHANGELOG.md](https://github.com/microsoft/power-platform-skills/blob/main/plugins/model-apps/CHANGELOG.md) (observed 2026-12-29), [Generative Pages](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/generative-pages) (updated 2026-12-15)
+- Evidence: documented
+- Why: `model-apps` 2.30.0 unifies `/app-builder` and `/genpage`, upgrades app folders in place (incompatible with older plugin versions), tightens teardown/recovery and enables custom App Insights telemetry by default (`GENPAGE_ENABLE_CUSTOM_TELEMETRY=0`). Document irreversible upgrades, telemetry opt-out and unapproved `--allow-destructive`/`data-fix.js` refusals.
+- Link: none
+
+## ECO-0057: Portal AI designer features retired Nov-Dec 2026; FlowAgent 3.2.15 adds tiered MCP confirmation
+- Priority: P2
+- Disposition: plan for later
+- Status: open
+- Release status: retired
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: docs/HANDOFF.md, skills/powerops-plan/references/canvas.md, skills/powerops-plan/references/model-driven.md, docs/ecosystem/compatibility.md
+- Sources: [Important changes coming](https://learn.microsoft.com/en-us/power-platform/important-changes-coming) (updated 2026-12-14), [power-platform-skills](https://github.com/microsoft/power-platform-skills) (observed 2026-12-29)
+- Evidence: documented
+- Why: Microsoft retired flow-designer Copilot and "Describe it to design it" (2026-11-30), PPAC Data Export inventory (2026-12-01), and Power Apps Ideas / Create a formula / Rename controls (2026-12-11), with designer comment import/export retiring 2027-01-11. Makers are directed to `power-automate` 3.2.15 (`PA_CONSENT_MODE=host`, fail-closed backups, unpruned `~/.flowagent/telemetry.jsonl`). Keep deny rules on non-form writes (`create_flow`, `publish_flow`, `run_flow`).
+- Link: none
+
+## ECO-0058: powerplatform-actions 1.9.3 isolates nuget.config; Pipelines enforce 30-day Managed Env warning
+- Priority: P2
+- Disposition: implement now
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: docs/examples/promote-dev-to-test.yml, docs/examples/ephemeral-pr.yml, docs/examples/ephemeral-sweep.yml, docs/ecosystem/compatibility.md
+- Sources: [powerplatform-actions v1.9.3](https://github.com/microsoft/powerplatform-actions/releases/tag/v1.9.3) (published 2026-12-15), [powerplatform-build-tools v2.0.166](https://github.com/microsoft/powerplatform-build-tools/releases/tag/v2.0.166) (published 2026-12-15), [Extend pipelines](https://learn.microsoft.com/en-us/power-platform/alm/extend-pipelines) (updated 2026-12-11)
+- Evidence: documented
+- Why: `powerplatform-actions` 1.9.3 isolates `nuget.config` (still bundling `pac` 2.8.1), `build-tools` 2.0.166 adds Node 24 and `pac` 2.14.1, and Power Platform Pipelines enforce a 30-day Managed Environment target warning. Pass explicit `--source https://api.nuget.org/v3/index.json` / isolated `nuget.config` in example workflows so repository NuGet configs cannot hijack `pac` installation.
+- Link: none
+
+## ECO-0059: Power Pages EDM Dec 2026 updates and power-pages 3.2.0; Enhanced Authorization missed Nov GA
+- Priority: P3
+- Disposition: monitor
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: skills/powerops-plan/references/power-pages.md, docs/HANDOFF.md, docs/ecosystem/compatibility.md
+- Sources: [Enhanced data model](https://learn.microsoft.com/en-us/power-pages/admin/enhanced-data-model) (updated 2026-12-18), [Migrate enhanced data model](https://learn.microsoft.com/en-us/power-pages/admin/migrate-enhanced-data-model) (updated 2026-12-18), [power-pages skills](https://github.com/microsoft/power-platform-skills/tree/main/plugins/power-pages/skills) (observed 2026-12-29)
+- Evidence: documented
+- Why: Dec 18 EDM docs cover `--revertToStandardDataModel`; `power-pages` 3.2.0 adds `audit-accessibility`, interactive `audit-permissions` and external-auth checks while `manage-governance` remains disabled; Enhanced Authorization (576750) missed Nov 2026 GA and traditional-site plugin (577900) / Power Pages MCP (577813) target January CY2027.
+- Link: none
+
+## ECO-0060: .NET 11.0 STS GA with same 2028-11-14 EOL as .NET 10.0 LTS; .NET 8 and 9 EOL
+- Priority: P3
+- Disposition: implement now
+- Status: open
+- Release status: GA
+- Found: 2026-12-29, mode A
+- Verified: 2026-12-29
+- Affects: docs/INSTALL.md, docs/ecosystem/compatibility.md
+- Sources: [dotnet/core releases-index.json](https://raw.githubusercontent.com/dotnet/core/main/release-notes/releases-index.json) (updated 2026-12-08)
+- Evidence: documented
+- Why: .NET 11.0 STS (11.0.1 / SDK 11.0.101) reached GA on 2026-11-10 with the same 2028-11-14 EOL as .NET 10.0 LTS (10.0.16 / SDK 10.0.405), while .NET 8.0 and 9.0 reached EOL on 2026-11-10. Both `pac` 2.17.1 and `msagent` 0.2.243-beta target `net10.0`, so PowerOps stays on `net10.0` LTS and documents side-by-side .NET 10 + 11 SDK installation.
+- Link: none
+
 ## Review log
 
 - 2026-11-10, mode A: 19 automated read, 0 not checked, 10 by hand; ECO-0001, ECO-0002, ECO-0003, ECO-0004, ECO-0005, ECO-0006, ECO-0007, ECO-0008, ECO-0009, ECO-0010, ECO-0011, ECO-0012, ECO-0013, ECO-0014, ECO-0015, ECO-0016, ECO-0017, ECO-0018, ECO-0019. Cheap path: dataverse-skills@v1.18.0, power-platform-skills@7558c8e974b199747ce8e3c0c922ec415ed48585, skills-for-copilot-studio@9c42d3a612c6e06389b6e5b4eed579aaed1a8b63, copilot-studio-plugin@4014ae689d1228d86cb3aaab938b1e66f8e2e10d, skills-for-fabric@c13604ae6f4fb727ac7bc74784eeff4332433c63, power-cat-overflow@1f81439b98d7aa5fa389a6d4fcc2b261de073afc, power-cat-overpage@f01f9ca893596fe5fb9f127c49736a2fa03b48fc, pa-persistence@0.8.2735.117-preview, docs-important-changes@2cc849531308d84aaf81cb03f5756f19a579f6db, docs-alm-yaml@62494850aa43e90630db7eb82672faeb0bfcae76, docs-alm-settings@8ad877ec951e492c0a1a3aed01765f21c3113df8, docs-git-integration-faqs@da4eb304bd15d1e8ee2330104f35b9d2eb065bdf, docs-pac-mcp@76e446549b0c94831c50ef2e48df14e885faa519, docs-pa-cli@8e42d75ad9f2151be916b75dafede418f7ef3e76, docs-canvas-yaml@6d1e70ba261f80bddd70a03fdfaf830187f1f59a. In entries: pac-cli@2.14.1 (ECO-0012), pa-cli@1.4.1 (ECO-0001), mcp-spec@2026-07-28 (ECO-0015), docs-dataverse-mcp@69cf4c7a9213db15b66ae961757de7120093163f (ECO-0004); the 5a observations pa-cli@1.6.0 and docs-flow-limits@82f95a85c3d523e03c52a06b50d5daac1a20a4a0 went with their sources' changes (ECO-0001, ECO-0002). No baseline (first observation, value recorded): pa-cli as the CLI package, m365-roadmap, power-bi-latest, fabric-roadmap. By hand: copilot-studio-whats-new, copilot-studio-mcp, power-bi-authoring-mcp, power-bi-latest, programmability, claude-code, codex, docs-flow-limits, release-plans (archived, removed, ECO-0003) and m365-roadmap (all 66 Power Platform items modified 2026-10-13 or later read by title and status, 10 opened). Not read: fabric-roadmap, whose page renders only through script (a fetch gets "Loading features"); it keeps its date and stays due. Folder-level watching of the power-platform-skills plugins: worth it, narrowed to the cited files of code-apps and model-apps (ECO-0018), after step 7 measures the weekly rate.
@@ -660,3 +806,4 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 - 2026-11-21, mode A: 20 automated read, 0 not checked, 11 by hand; ECO-0023, ECO-0024, ECO-0025, ECO-0026, ECO-0027, ECO-0028, ECO-0029, ECO-0030, ECO-0031, ECO-0032, ECO-0033, ECO-0034, ECO-0035, ECO-0036, ECO-0037, ECO-0038, ECO-0039, ECO-0040, ECO-0041, ECO-0042, ECO-0043, ECO-0044, ECO-0045, ECO-0046, ECO-0047, ECO-0048, ECO-0049. Cheap path: pa-cli@1.4.2, dataverse-skills@v1.19.0, skills-for-fabric@64563263c7a5eaf7e93fe0a48b5f4dd636746766, docs-important-changes@c77ff362f7340f1c15b0ba924dd76743378528be, docs-pa-cli@9caf0f190087b49417a05067ba9833707037fdb5, docs-dataverse-mcp@8a635ff8c2b4cb76570a22629e44f518ed6d80b4, power-platform-skills@7558c8e974b199747ce8e3c0c922ec415ed48585, skills-for-copilot-studio@9c42d3a612c6e06389b6e5b4eed579aaed1a8b63, copilot-studio-plugin@4014ae689d1228d86cb3aaab938b1e66f8e2e10d, power-cat-overflow@1f81439b98d7aa5fa389a6d4fcc2b261de073afc, power-cat-overpage@f01f9ca893596fe5fb9f127c49736a2fa03b48fc, pa-persistence@0.8.2735.117-preview, docs-alm-yaml@62494850aa43e90630db7eb82672faeb0bfcae76, docs-alm-settings@8ad877ec951e492c0a1a3aed01765f21c3113df8, docs-git-integration-faqs@da4eb304bd15d1e8ee2330104f35b9d2eb065bdf, docs-pac-mcp@76e446549b0c94831c50ef2e48df14e885faa519, docs-canvas-yaml@6d1e70ba261f80bddd70a03fdfaf830187f1f59a, docs-license-designation@cc40846ddae025054d572df3a1d075e246bb8467. In entries: pac-cli@2.16.1 (ECO-0024, ECO-0043), mcp-spec@2026-07-28 (ECO-0045). By hand, none due: copilot-studio-whats-new, copilot-studio-mcp, power-bi-latest, power-bi-authoring-mcp, programmability, claude-code, codex, docs-flow-limits, docs-power-automate-license-types, docs-developer-plan (its commits caf484d and 3e569d8) and m365-roadmap (148 Power Platform and Copilot items modified 2026-09-21 or later read by title and status, 13 opened); beyond the watch, the 20 power-platform-skills commits cb07d81..main by plugin, power-cat-skills outside its watched paths, the Power Automate plugin's commits since 2026-09-21 and the MCP spec repo's commits since 2026-09-21. Not read: fabric-roadmap (not due), docs-powerapps-licensing-faq, docs-desktop-flows-connector, docs-desktop-flow-license-check and docs-http-webhook-training (not due); they keep their dates.
 - 2026-11-21, mode B: 0 automated read, 0 not checked, 8 by hand; ECO-0023. By hand, for the eco-0023-msagent-gate plan: the msagent command reference, Deploy and promote, Manage agent connections, Manage a standalone workflow and Evaluate agent behavior on Learn (prerelease documentation), the repository microsoft/AgentHosting.Cli at `6a13efe` (its `Command_*.md`, the command tree and the `msagent-assistant` plugin), and Claude Code's permissions page, read for the plan's Assumptions A1, A2 and A4; Codex's rules page was read for the deny-rule line of `docs/HANDOFF.md`.
 - 2026-11-22, mode B: 0 automated read, 0 not checked, 4 by hand; no entries. By hand, for WP G1 (Managed Developer Environment examples): re-checked Learn's Important changes coming, Power Apps Developer Plan, Licensing requirements for Managed Environments, and `pac admin` reference (`create`, `reset`, `set-governance-config`), plus entries ECO-0006 and ECO-0022 (done) and ECO-0043 (open); confirmed 2026-11-15 / 2026-12-15 / 2027-01-15 dates and kept `PAC_VERSION` at 2.14.1 and deletable types restricted to `Sandbox` and `Trial`.
+- 2026-12-29, mode A: 0 automated read, 0 not checked, 11 by hand; ECO-0050, ECO-0051, ECO-0052, ECO-0053, ECO-0054, ECO-0055, ECO-0056, ECO-0057, ECO-0058, ECO-0059, ECO-0060. By hand: December 2026 ecosystem refresh covering pac 2.17.1 (`pac.doc.json` 232 preview verbs, `power-apps` admin writes), `msagent` 0.2.243-beta, Codex 0.175-0.180, Claude Code 2.1.352-2.1.358, SEP-2640, `ModelContextProtocol.Core` 2.5.0, `pa` 1.6.0, `model-apps` 2.30.0, `power-automate` 3.2.15, `powerplatform-actions` 1.9.3, `power-pages` 3.2.0, .NET 11.0 STS vs 10.0 LTS, and `ECO-0010`/`0022`/`0026`–`0034`/`0044`/`0046`/`0049` re-verification.

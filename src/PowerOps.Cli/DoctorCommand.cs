@@ -83,7 +83,7 @@ public static class DoctorCommand
         var az = azFound ? AzSignIn(host.Az) : new("az-sign-in", "az sign-in", "not-read", "az is missing");
         checks.Add(az);
         checks.Add(az.Status == "ok" ? Licences(host.Az) : new("licences", "licences", "not-read", "needs the az sign-in"));
-        checks.Add(new("environment-type", "environment type", "not-read", "no documented read; you name the plan's environments, and the admin center shows each one's type"));
+        checks.Add(new("environment-type", "environment type", "not-read", "no documented read; you name the plan's environments, and the admin center shows each one's type (unmanaged developer environments entered suspension 2026-12-15 and face deletion from 2027-01-15; Managed Developer Environments require premium licences)"));
         return checks;
     }
 

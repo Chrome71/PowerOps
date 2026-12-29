@@ -23,4 +23,10 @@ internal static class Agents
         solution.Agents.Where(a => !InStandardHarness(a)).OrderBy(a => a.File, StringComparer.Ordinal).Select(a => a.Configuration is null
             ? $"PO027 to PO031 not checked for agent '{a.SchemaName}': its configuration.json is missing or isn't a JSON object."
             : $"PO027 to PO031 not checked for agent '{a.SchemaName}': its recognizer is '{a.Configuration.Recognizer}', not GenerativeAIRecognizer or VirtualAgentsRecognizer, so it may not run on the standard harness that these rules read.");
+
+    /// <summary>One note per standard-harness agent that holds McpTool components the rules skip.</summary>
+    public static IEnumerable<string> McpToolNotes(Solution solution) =>
+        Placed(solution)
+            .Where(a => a.Tools.Any(t => t.Kind == "McpTool"))
+            .Select(a => $"PO027, PO030 and PO031 not checked for McpTool components of agent '{a.SchemaName}': these rules read only TaskDialog tools.");
 }

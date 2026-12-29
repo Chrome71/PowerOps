@@ -218,6 +218,7 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("mcp__pac_cli__app_management_install_application_package", "pac app-management install-application-package installs an application package that no plan holds")]
     [InlineData("Bash", "pa app push publishes an app that no plan holds", "pa app push")]
     [InlineData("Bash", "pa app push publishes an app that no plan holds", "PA_CLI_ORIGIN=plugin/claude-code pa app push --solution-id x")]
+    [InlineData("Bash", "pa app push publishes an app that no plan holds", "env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code pa app push --solution-id x")]
     [InlineData("Bash", "pac copilot init may import a solution that no plan holds", "pac copilot init --environment 00000000-0000-0000-0000-000000000001")]
     [InlineData("Bash", "copilot-studio's manage-agent push and publish change an agent that no plan holds", "node ${CLAUDE_SKILL_DIR}/../../scripts/manage-agent.bundle.js publish --workspace /x/agent")]
     [InlineData("Bash", "msagent agent deploy and agent package upload send an agent that no plan holds to an environment", "msagent agent deploy --deployment-name production --publish")]
@@ -1151,6 +1152,44 @@ public class DeployGateCommandTests : DeployTestBase
 
         Assert.Equal(expectedExit, r.Code);
         Assert.Equal("", r.Out);
+        Assert.Empty(pac.Calls);
+        Assert.Equal(0, test.Calls);
+    }
+
+    [Theory]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\",\"--path\",\"/tmp/x\"])'", 2)]
+    [InlineData("python -c 'subprocess.run([\"powerops\",\"deploy\",\"apply\",\"--apply\"])'", 2)]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\",\"--path\",\"/tmp/x\"])'", 2)]
+    [InlineData("perl -e 'system(\"pac\", \"solution\", \"import\")'", 2)]
+    [InlineData("ruby -e 'system(\"pac\", \"solution\", \"import\")'", 2)]
+    [InlineData("env python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'", 2)]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"deploy\\\", \\\"apply\\\", \\\"--apply\\\"])\"", 2)]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"plan\\\", \\\"sign-off\\\", \\\"docs/plans/x\\\"])\"", 2)]
+    [InlineData("node -e \"require('child_process').execFileSync(\\\"pa\\\", [\\\"app\\\", \\\"push\\\"])\"", 2)]
+    [InlineData("echo \"$(python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])')\"", 2)]
+    [InlineData("npx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'", 2)]
+    [InlineData("python3 -c 'print(\"hello\")'", 0)]
+    [InlineData("python3 -c \"print([\\\"hello\\\", \\\"world\\\"])\"", 0)]
+    [InlineData("npx tsx -e 'console.log(\"hello\")'", 0)]
+    [InlineData("node scripts/manage-agent.bundle.js pull", 0)]
+    public void Interpreter_wrapper_probes_block_and_safe_calls_pass(string command, int expectedExit)
+    {
+        var test = SeedTarget();
+        var pac = new FakePac();
+
+        var r = Gate(Environments(test), Hook("Bash", new JsonObject { ["command"] = command }), pac);
+
+        Assert.Equal(expectedExit, r.Code);
+        Assert.Equal("", r.Out);
+        if (expectedExit == 2)
+        {
+            Assert.Contains($"{Prefix}the command holds an import that the gate can't read", r.Err.Split('\n'));
+        }
+        else
+        {
+            Assert.Equal("", r.Err);
+        }
+
         Assert.Empty(pac.Calls);
         Assert.Equal(0, test.Calls);
     }

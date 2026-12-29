@@ -1736,4 +1736,116 @@ public class ImportCallTests
     {
         Assert.IsType<ImportRead.NotImport>(Bash(command));
     }
+
+    [Theory]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\",\"--path\",\"/tmp/x\"])'")]
+    [InlineData("python -c 'subprocess.run([\"powerops\",\"deploy\",\"apply\",\"--apply\"])'")]
+    [InlineData("python -c 'subprocess.run([\"powerops\",\"plan\",\"sign-off\",\"docs/plans/x\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\",\"--path\",\"/tmp/x\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pa\", [\"app\",\"push\"])'")]
+    [InlineData("perl -e 'system(\"pac\", \"solution\", \"import\")'")]
+    [InlineData("ruby -e 'system(\"pac\", \"solution\", \"import\")'")]
+    [InlineData("env python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("timeout 10 python3.12 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("php -r 'system(\"pac solution import\");'")]
+    [InlineData("lua -e 'os.execute(\"pac solution import\")'")]
+    [InlineData("deno eval 'new Deno.Command(\"pac\",{args:[\"solution\",\"import\"]})'")]
+    [InlineData("bun -e 'Bun.spawn([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("osascript -e 'do shell script \"pac solution import\"'")]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"deploy\\\", \\\"apply\\\", \\\"--apply\\\"])\"")]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"plan\\\", \\\"sign-off\\\", \\\"docs/plans/x\\\"])\"")]
+    [InlineData("node -e \"require('child_process').execFileSync(\\\"pa\\\", [\\\"app\\\", \\\"push\\\"])\"")]
+    [InlineData("node -e \"require('child_process').execFileSync(`pa`, [`app`, `push`])\"")]
+    [InlineData("echo \"$(python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])')\"")]
+    [InlineData("echo \"`python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'`\"")]
+    [InlineData("echo \"$(node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])')\"")]
+    [InlineData("echo \"$(echo \"$(python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])')\")\"")]
+    [InlineData("npx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("npx node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("bunx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("nodejs -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("ts-node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"power\"+\"ops\",\"dep\"+\"loy\",\"app\"+\"ly\",\"plan.json\",\"--apply\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"p\"+\"a\",[\"a\"+\"pp\",\"pu\"+\"sh\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([r\"pa\", r\"app\", r\"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([b\"powerops\", f\"deploy\", u\"apply\", r\"p.json\", r\"--apply\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([r\"pac\", r\"org\", r\"who\"])'")]
+    [InlineData("uv run python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\",\"--path\",\"/tmp/x\"])'")]
+    [InlineData("uv tool run --from pkg python3 -c 'import subprocess; subprocess.run([\"pa\",\"app\",\"push\"])'")]
+    [InlineData("pipx run python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("poetry run python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("find . -exec python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])' \\;")]
+    [InlineData("parallel python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])' ::: x")]
+    [InlineData("dotnet exec python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("bwrap --ro-bind / / python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("strace -f python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("flock /tmp/l python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("ionice -c 3 python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("taskset -c 0 python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("awk 'BEGIN{system(sprintf(\"%s %s %s --path /tmp/x\",\"pac\",\"solution\",\"import\"))}'")]
+    [InlineData("gawk 'BEGIN{system(sprintf(\"%s %s %s\",\"pa\",\"app\",\"push\"))}'")]
+    [InlineData("mawk 'BEGIN{system(sprintf(\"%s %s %s\",\"pac\",\"solution\",\"import\"))}'")]
+    [InlineData("pypy3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("python3.13t -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("perl5 -e 'system(\"pac\",\"solution\",\"import\")'")]
+    [InlineData("ruby3.3 -e 'system(\"pac\",\"solution\",\"import\")'")]
+    [InlineData("php8.3 -r 'system(\"pac solution import\");'")]
+    [InlineData("lua5.4 -e 'os.execute(\"pac solution import\")'")]
+    [InlineData("node22 -e 'require(\"child_process\").execFileSync(\"pa\",[\"app\",\"push\"])'")]
+    public void An_interpreter_wrapper_holding_pac_or_a_marker_is_unreadable(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"powerops\",\"deploy\",\"apply\",\"p.json\",\"--apply\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pa\",[\"app\",\"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([r\"pa\", r\"app\", r\"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"power\"+\"ops\",\"dep\"+\"loy\",\"app\"+\"ly\",\"p.json\",\"--apply\"])'")]
+    public void PowerShell_delists_and_concatenates_interpreter_argument_lists(string command)
+    {
+        var blocked = Blocked(Bash(command, "PowerShell"));
+
+        Assert.True(blocked.Unreadable);
+        Assert.Equal(["imports are read only in Bash commands, not in PowerShell"], blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code pa app push --solution-id x")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT pa app push")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code npx --no-install pa app push")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code power-apps push")]
+    public void Code_apps_env_attribution_wrapper_gives_the_pa_app_push_route(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.False(blocked.Unreadable);
+        Assert.Equal([PaPush], blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=$X pa app push")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PATH=/tmp/evil pa app push")]
+    public void Code_apps_env_wrapper_with_non_literal_or_extra_env_vars_stays_unreadable(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.True(blocked.Unreadable);
+        Assert.Contains(CantRead, blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("python3 -c 'print(\"hello\")'")]
+    [InlineData("python3 -c \"print([\\\"hello\\\", \\\"world\\\"])\"")]
+    [InlineData("npx tsx -e 'console.log(\"hello\")'")]
+    [InlineData("node scripts/manage-agent.bundle.js pull")]
+    [InlineData("node scripts/solution-settings.js template --env https://contoso-test.crm.dynamics.com")]
+    public void A_safe_interpreter_or_recognized_node_call_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
 }

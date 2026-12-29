@@ -11,11 +11,11 @@ public partial class HandoffDocTests
 {
     private const string PacTools = "mcp__pac-cli__solution_import|mcp__pac-cli__pages_upload|mcp__pac-cli__pages_upload-code-site|mcp__pac-cli__copilot_publish|mcp__pac-cli__model_genpage_upload|mcp__pac-cli__app-management_install-application-package";
 
-    // pac 2.14.1's preview groups: the first 11 hold writes and get a deny glob, the last five don't.
+    // pac preview groups: the first 12 hold writes and get a deny glob (pac 2.17.1 added 3 admin write verbs to power-apps, ECO-0050), the last four don't.
     private static readonly string[] PreviewGroups =
     [
-        "power-pages", "copilot-studio", "environment-management", "authorization", "governance", "licensing", "dynamics", "workflows-agent", "analytics", "user-management", "managed-identity",
-        "app-management", "connectivity", "power-apps", "power-automate", "resource-query",
+        "power-pages", "copilot-studio", "environment-management", "authorization", "governance", "licensing", "dynamics", "workflows-agent", "analytics", "user-management", "managed-identity", "power-apps",
+        "app-management", "connectivity", "power-automate", "resource-query",
     ];
 
     // `powerops` at the start of a word, then groups of one space and a lowercase word, never across a line break.
@@ -218,7 +218,7 @@ public partial class HandoffDocTests
         var deny = JsonNode.Parse(Fence("json", 1))!["permissions"]!["deny"]!.AsArray().Select(n => (string?)n);
         var section = GateSection();
 
-        Assert.Equal([.. PacTools.Split('|'), .. PreviewGroups.Take(11).Select(g => $"mcp__pac-cli__{g}_*")], deny);
+        Assert.Equal([.. PacTools.Split('|'), .. PreviewGroups.Take(12).Select(g => $"mcp__pac-cli__{g}_*")], deny);
         Assert.Contains("enabled_tools", Fence("toml", 0));
         Assert.All(new[] { "`env_update-settings`", "`model_create`", "`model_genpage_add`", "`model_genpage_remove`", "`admin_self-elevate`" }, item => Assert.Contains(item, section));
     }

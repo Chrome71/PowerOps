@@ -198,8 +198,25 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var loaded = Load(path, error);
-            if (Problems(loaded, file, error) is not (var problems, _))
+            if (DeployCommand.IsSymlink(path))
+            {
+                error.WriteLine($"error: {TextReport.Clean(path)}: symbolic links are not allowed");
+                return InternalError;
+            }
+
+            if (DeployCommand.IsSymlink(file))
+            {
+                error.WriteLine($"error: {TextReport.Clean(file)}: symbolic links are not allowed");
+                return InternalError;
+            }
+
+            // Single read: the hash and the analyzed solution come from the exact same bytes (matching DeployCommand.Load).
+            var zipBytes = BoundedRead.ReadAllBytes(path, BoundedRead.MaxZipBytes);
+            var zipHash = DeployPlan.Sha256Hex(zipBytes);
+            var loadContext = new LoadContext();
+            var loaded = SolutionLoader.LoadZipBytes(zipBytes, path, loadContext);
+            TextReport.WriteNotes(loadContext.SkippedLinks, error);
+            if (Problems(loaded, file, error) is not (var problems, var settingsHash))
             {
                 return InternalError;
             }
@@ -282,6 +299,14 @@ public static class SettingsCommand
             }
 
             steps.Add(new("plan", "ok"));
+            var changed = DeployCommand.Changed(path, zipHash, BoundedRead.MaxZipBytes) ? path
+                : DeployCommand.Changed(file, settingsHash, DeployCommand.MaxSettingsBytes) ? file
+                : null;
+            if (changed is not null)
+            {
+                return Finish(InternalError, "failed", $"{TextReport.Clean(Path.GetFileName(changed))} changed after validation, so nothing was imported.");
+            }
+
             if (json)
             {
                 error.Write(SettingsApplyReport.Header(environment));

@@ -4,7 +4,7 @@
 
 Offline-first CLI and agent toolkit for Microsoft Power Platform on Windows and Linux. Works alongside `pac`—never replaces it.
 
-**Status:** preview release.
+**Status:** v1.0.0 released.
 
 ## What it does
 

@@ -418,4 +418,72 @@ public class SettingsApplyCommandTests : IDisposable
         Assert.Contains("import: ok\nflows: failed\n", r.Out);
         Assert.Contains("The import succeeded. Reading a cloud flow's state", r.Out);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_zip_or_settings_file_swapped_during_org_who_exits_3_without_importing(bool settings)
+    {
+        var zip = SeedZip();
+        var settingsCopy = Path.Combine(_dir, "seed.settings.json");
+        File.Copy(Valid, settingsCopy, overwrite: true);
+        var (swapped, name) = settings ? (settingsCopy, "seed.settings.json") : (zip, "seed.zip");
+        var inner = Pac();
+        var r = Run(call =>
+        {
+            if (call == "org who")
+            {
+                File.WriteAllBytes(swapped, [.. File.ReadAllBytes(swapped), (byte)' ']);
+            }
+
+            return inner(call);
+        }, "settings", "apply", zip, "--settings", settingsCopy, "--apply", "--target", "Contoso Dev");
+
+        Assert.Equal(3, r.Code);
+        Assert.False(Imported(r));
+        Assert.Contains("plan: ok\nimport: failed\nflows: skipped\n", r.Out);
+        Assert.Contains($"{name} changed after validation, so nothing was imported.", r.Out);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_symlink_zip_or_settings_file_is_refused_upfront_on_dry_run_and_apply(bool symlinkSettings, bool applying)
+    {
+        var zip = SeedZip();
+        var settingsCopy = Path.Combine(_dir, "seed-real.settings.json");
+        File.Copy(Valid, settingsCopy, overwrite: true);
+        var link = Path.Combine(_dir, symlinkSettings ? "link.settings.json" : "link.zip");
+        try
+        {
+            File.CreateSymbolicLink(link, symlinkSettings ? settingsCopy : zip);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return;
+        }
+        catch (IOException)
+        {
+            return;
+        }
+
+        var zipArg = symlinkSettings ? zip : link;
+        var settingsArg = symlinkSettings ? link : settingsCopy;
+        var pacCalled = false;
+        string[] args = applying
+            ? ["settings", "apply", zipArg, "--settings", settingsArg, "--apply", "--target", "Contoso Dev"]
+            : ["settings", "apply", zipArg, "--settings", settingsArg];
+        var r = Run(_ =>
+        {
+            pacCalled = true;
+            return new(true, false, 0, "");
+        }, args);
+
+        Assert.Equal(3, r.Code);
+        Assert.False(pacCalled);
+        Assert.Contains("symbolic links are not allowed", r.Err);
+        Assert.DoesNotContain("changed after validation", r.Out);
+    }
 }
