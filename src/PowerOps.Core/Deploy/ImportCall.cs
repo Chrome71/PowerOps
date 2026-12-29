@@ -1330,29 +1330,42 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 return false;
             }
 
-            if (k >= words.Length || !words[k].Literal || words[k].Value is not ("exec" or "dlx" or "run" or "node"))
+            if (k >= words.Length)
             {
                 return false;
             }
 
-            if (wrapperStart < 0)
+            if (words[k].Literal && words[k].Value is "exec" or "dlx" or "run")
             {
-                wrapperStart = start;
-            }
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = start;
+                }
 
-            // `yarn node ...` keeps `node` as the target word so node/wrapper checks see it.
-            if (words[k].Value != "node")
-            {
                 k++;
                 if (!SkipOptions(words, ref k, pkgVal, pkgBool, out unsure))
                 {
                     i = k;
                     return false;
                 }
+
+                i = k;
+                return true;
             }
 
-            i = k;
-            return true;
+            // In Yarn, `run`/`exec` is optional (`yarn tsx -e ...`, `yarn node -e ...`), so unwind directly to words[k].
+            if (baseName == "yarn" || (words[k].Literal && words[k].Value == "node"))
+            {
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = start;
+                }
+
+                i = k;
+                return true;
+            }
+
+            return false;
         }
 
         if (baseName == "pipx")
@@ -2656,7 +2669,20 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     }
 
     private static bool HasCommandSubstitution(Word[] words) =>
-        words.Any(w => !w.Literal && (w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`') || w.Raw.Contains("<(", StringComparison.Ordinal) || w.Raw.Contains(">(", StringComparison.Ordinal)));
+        words.Any(w =>
+        {
+            if (w.Literal)
+            {
+                return false;
+            }
+
+            var raw = w.Raw.Replace("\\\r\n", "", StringComparison.Ordinal).Replace("\\\n", "", StringComparison.Ordinal);
+            return raw.Contains("$(", StringComparison.Ordinal)
+                || raw.Contains('`')
+                || raw.Contains("<(", StringComparison.Ordinal)
+                || raw.Contains(">(", StringComparison.Ordinal)
+                || raw.Contains("=(", StringComparison.Ordinal);
+        });
 
     // msagent (ECO-0023): the route is read first, from the literal words; a call that isn't one passes only when every word is plain.
     private static string? MsagentLine(string command, Segment segment, int msIdx = 0)

@@ -1875,6 +1875,10 @@ public class ImportCallTests
     // Carbon #2d: leading assignment or env wrapper before msagent with valued flag.
     [InlineData("FOO=1 msagent agent -e 00000000-0000-0000-0000-000000000000 deploy")]
     [InlineData("env msagent agent -e 00000000-0000-0000-0000-000000000000 deploy")]
+    // Carbon Round 2 #1: backslash-newline inside command substitution & yarn shorthand without exec/run.
+    [InlineData("node \"/tmp/$\\\n(pac solution import -p /tmp/a.zip -env https://example.crm.dynamics.com)/solution-settings.js\" template")]
+    [InlineData("pac power-pages upload-certificate --file \"$\\\n(./deploy.sh)\"")]
+    [InlineData("yarn tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\", \"-p\", \"/tmp/a.zip\"])'")]
     public void Review_bypass_repros_in_bash_are_blocked(string command)
     {
         var blocked = Blocked(Bash(command));
