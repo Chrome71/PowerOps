@@ -5,7 +5,7 @@ Read this when a plan names a Power Pages site. Write the answers in `Users`, `D
 ## 1. The plan
 
 - **Site type.** A Bootstrap site built in the design studio, or a code site (a single-page app you build and upload). Say what the choice gives up: a code site is managed only through source code and the CLI, and Power Platform Git integration doesn't support it; a Bootstrap site gives up the free choice of a UI library.
-- **Data model.** The enhanced data model only. New sites use it by default; a template that still uses the standard model is out.
+- **Data model.** The enhanced data model only. New sites use it by default; a template that still uses the standard model is out. For Power Pages `3.2.0` (`ECO-0059`), enhanced-data-model exports using the `.powerpages-site/` folder layout are read offline by `powerops analyze`; `migrate-datamodel` and `restart-site.js` write directly to the environment outside the deploy gate (`ECO-0037`).
 - **Table permissions.** One row per table: web role, access type (Global, Contact, Account, Self or Parent), privileges, and the reason. Global gives every row of the table, so use it only for read-only public reference data.
 - **Bootstrap.** Read the version from the site (3.3.6 or 5) before any design work. If it isn't known, stop and ask.
 - **Sign-in.** No local sign-in (user name and password kept by the site) in production. Learn's security best practices say not to use it for production sites.
@@ -90,3 +90,7 @@ Checked on 2026-11-11 by the design-research session, and spot-checked on 2026-1
 - [Style your site](https://learn.microsoft.com/power-pages/getting-started/style-site): 13 preset themes, nine colours plus three free slots, basic fonts and more than 30 Google Fonts, button styles. [Manage CSS](https://learn.microsoft.com/power-pages/configure/manage-css): one CSS file up to 1 MB, for styles not provided out of the box. [Known issues](https://learn.microsoft.com/power-pages/known-issues): section margins and padding on starter-template sites.
 - [Bootstrap version 5](https://learn.microsoft.com/power-pages/configure/bootstrap-version-5): Bootstrap 5 with the enhanced data model. [Bootstrap overview](https://learn.microsoft.com/power-pages/configure/bootstrap-overview) and [Manage CSS](https://learn.microsoft.com/power-pages/configure/manage-css): Bootstrap 3 still named as the default.
 - [Add sections](https://learn.microsoft.com/power-pages/getting-started/add-sections), [Add a flex container](https://learn.microsoft.com/power-pages/getting-started/add-flex-container), [Edit the site header](https://learn.microsoft.com/power-pages/getting-started/edit-header), [Web templates](https://learn.microsoft.com/power-pages/configure/web-templates), [Add a list](https://learn.microsoft.com/power-pages/getting-started/add-list), [Add a form](https://learn.microsoft.com/power-pages/getting-started/add-form), [Multistep forms](https://learn.microsoft.com/power-pages/getting-started/multistep-forms) and [Liquid template tags](https://learn.microsoft.com/power-pages/configure/liquid/template-tags): the rows of the table.
+
+Verified on 2026-12-29:
+
+- Power Pages `3.2.0` enhanced data model `.powerpages-site/` coverage (`ECO-0059`) and `migrate-datamodel` / `restart-site.js` gate boundary (`ECO-0037`).

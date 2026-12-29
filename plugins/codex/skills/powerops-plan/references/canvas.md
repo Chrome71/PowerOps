@@ -24,7 +24,7 @@ On 2026-11-08 Learn's modern controls reference listed 30 controls, 7 marked pre
 
 Check the reference again before relying on this list: the preview list moves.
 
-Fluent UI (v8) controls in custom pages and Teams canvas apps are deprecated: plan modern controls. A page that already has v8 controls gets a step for Studio's Update action, which covers Button, Text input, Combo box, Date picker, Radio group, Rating and Slider and drops the properties it can't map.
+Fluent UI (v8) controls in custom pages and Teams canvas apps are deprecated: plan modern controls. A page that already has v8 controls gets a step for Studio's Update action, which covers Button, Text input, Combo box, Date picker, Radio group, Rating and Slider and drops the properties it can't map. Also account for the late-2026 canvas retirements (`ECO-0036`, `ECO-0057`) before relying on deprecated classic controls or retired Studio features.
 
 ## 3. The look in modern controls
 
@@ -117,3 +117,7 @@ Checked on 2026-11-12:
 - [View source code files for canvas apps](https://learn.microsoft.com/power-apps/maker/canvas-apps/power-apps-yaml): `.pa.yaml` is in active development and may be incomplete.
 - [SetFocus function](https://learn.microsoft.com/power-platform/power-fx/reference/function-setfocus): the controls it supports, and not inside a gallery, an edit form, a component or a container.
 - [Use modern themes in canvas apps](https://learn.microsoft.com/power-apps/maker/canvas-apps/controls/modern-controls/modern-theming): **Add a theme** offers **Create custom theme** or **Paste theme**, whose first step copies the YAML to the clipboard.
+
+Verified on 2026-12-29:
+
+- Late-2026 canvas control and Studio feature retirements (`ECO-0036`, `ECO-0057`).

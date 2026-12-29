@@ -63,7 +63,7 @@ Learn pages are under `learn.microsoft.com/power-bi/`. Status as Learn stated it
 | Small multiples | Bar, column, line and area charts, up to 6 by 6 | GA | `visuals/power-bi-visualization-small-multiples` |
 | Table with data bars, icons and sparklines | Table or matrix: conditional formatting (background, font colour, data bars, icons), sparklines, style presets; a pill in a cell needs an SVG image measure | GA | `create-reports/desktop-conditional-table-formatting`, `create-reports/power-bi-images-tables` |
 | Slicers as buttons | Button slicer (horizontal, vertical or grid; states) | GA (since October 2025) | `visuals/power-bi-visualization-button-slicer` |
-| List slicer | List slicer | Preview | `visuals/power-bi-visualization-list-slicer` |
+| List slicer | List slicer | GA (`ECO-0033`) | `visuals/power-bi-visualization-list-slicer` |
 | White rounded visuals on a grey canvas | Effects: background, border, radius, shadow; padding; or once in the theme's `visualStyles` | GA | `visuals/power-bi-visualization-format-pane-overview`, `create-reports/report-themes-create-custom` |
 | Exact positions | PBIR: each `visual.json` holds x, y, width, height, z and tab order | GA | `developer/projects/projects-report` |
 | Phone layout | Mobile layout view; nothing is inherited from the desktop layout | GA | `create-reports/power-bi-create-mobile-optimized-report-mobile-layout-view` |
@@ -72,7 +72,7 @@ Learn pages are under `learn.microsoft.com/power-bi/`. Status as Learn stated it
 | Notes drawn on a chart | Not in reports: a text box over the chart, or a constant line's label | Not native | none |
 | A message when a filter leaves no data | No built-in message: a measure that returns text into the title or a card | Not confirmed as native | none |
 
-Not confirmed for Power BI: the exact padding, radius and colour values of the Fluent 2 base theme (Learn doesn't publish them), the size limit of an SVG measure, and whether custom fonts can be embedded (a font missing on the viewer's machine falls back). Don't design around the Q&A visual and R or Python visuals (being retired), Bing maps (to be deprecated), or the List slicer and the Gantt visual without a recorded preview choice.
+Not confirmed for Power BI: the exact padding, radius and colour values of the Fluent 2 base theme (Learn doesn't publish them), the size limit of an SVG measure, and whether custom fonts can be embedded (a font missing on the viewer's machine falls back). Don't design around the Q&A visual and R or Python visuals (being retired), Bing maps (to be deprecated), or the Gantt visual without a recorded preview choice. List slicer reached GA (`ECO-0033`).
 
 ## 4. Microsoft's gates
 
@@ -127,3 +127,7 @@ Checked on 2026-11-12:
 - [The report folder](https://learn.microsoft.com/power-bi/developer/projects/projects-report): no base theme file or folder is named.
 - [Download Power BI Desktop](https://learn.microsoft.com/power-bi/fundamentals/desktop-get-the-desktop): Windows 10 or Windows Server 2016 or later, no other system.
 - The powerbi-authoring plugin above, read on its `main` branch: `powerbi-report-author` is the CLI that its `powerbi-report-cli` skill documents, with `powerbi-report-author validate <path>`.
+
+Verified on 2026-12-29:
+
+- List slicer and Power BI Report updates (`ECO-0033`).

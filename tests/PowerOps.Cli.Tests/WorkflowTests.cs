@@ -51,7 +51,7 @@ public sealed class WorkflowTests
         Assert.Contains("-p:IncludeSourceRevisionInInformationalVersion=false", pack);
     }
 
-    public static TheoryData<string> Workflows => ["ci.yml", "release.yml", "skills-smoke.yml", "pin-drift.yml", "ecosystem-watch.yml", "protected-paths.yml"];
+    public static TheoryData<string> Workflows => ["ci.yml", "release.yml", "skills-smoke.yml", "pin-drift.yml", "ecosystem-watch.yml", "protected-paths.yml", "scorecard.yml"];
 
     private static List<Dictionary<object, object>> AllSteps(string workflow) =>
         [.. Map(Load(".github", "workflows", workflow)["jobs"]).Values.SelectMany(job => ((List<object>)Map(job)["steps"]).Select(Map))];

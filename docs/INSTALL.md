@@ -31,7 +31,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 dotnet tool install --global --source . PowerOps --version <version>
 ```
 
-`gh attestation verify <file> --repo Chrome71/PowerOps` checks that the release workflow built a file; it works for each of the four. A release prints its plain version for `powerops --version`; a build from a clone prints the version and its commit, `<version>+<commit>`, so a plan or report names the build that made it.
+`gh attestation verify <file> --repo Chrome71/PowerOps` checks that the release workflow built a file; it works for each of the four. A release prints its plain version for `powerops --version`; a build from a clone prints the version and its commit, `<version>+<commit>`, so a plan or report names the build that made it. From a clone, `bash .github/scripts/sbom.sh` generates a deterministic offline CycloneDX 1.5 SBOM directly from the committed `packages.lock.json` files.
 
 ## Verify an offline installation
 
@@ -94,3 +94,16 @@ After an update, compare the commit that `powerops --version` prints (see above)
 ## Platforms
 
 PowerOps supports Windows and Linux. CI builds and tests both on every pull request, and the hand runbook has been run on Windows ([what is not verified](FOUNDATION.md#8-research-topics-still-open)). macOS is not supported or tested: it may work, but it is out of scope.
+
+## Side-by-side .NET 10 LTS and .NET 11 STS
+
+PowerOps targets `.NET 10.0` LTS (`global.json` pins the `.NET 10` SDK band). Both `.NET 10.0` LTS and `.NET 11.0` STS share the same `2028-11-14` end-of-support date, and Microsoft's `pac` and `msagent` CLIs target `net10.0`, so PowerOps stays on `.NET 10` LTS (`ECO-0060`).
+
+On a machine where `.NET 11` is installed as the system SDK, install a side-by-side `.NET 10` SDK (or use the self-contained release binary, which needs no SDK) and point the shell at the `.NET 10` installation before building or running the tool package:
+
+```sh
+export DOTNET_ROOT="<path-to-dotnet-10-sdk>"
+export PATH="$DOTNET_ROOT:$PATH"
+export DOTNET_MULTILEVEL_LOOKUP=0
+dotnet --version
+```

@@ -101,6 +101,25 @@ public class PluginManifestTests
         Assert.Equal(3600, (int?)server["tool_timeout_sec"]);
         // Codex passes a server only a few variables; on Linux pac needs one of these to reach its saved sign-in.
         Assert.Equal(["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"], server["env_vars"]!.AsArray().Select(v => (string?)v));
+
+        // ECO-0052: Codex 0.175.0+ supports plugin.json hook declarations; verify the deploy-gate hooks match HANDOFF.md.
+        var hooksRel = (string?)manifest["hooks"] ?? "";
+        Assert.Equal("./hooks.json", hooksRel);
+        var hooksJson = Path.Combine([dir, .. hooksRel[2..].Split('/')]);
+        Assert.True(File.Exists(hooksJson), $"{hooksRel} not found");
+        var preToolUse = Json(hooksJson)["hooks"]!["PreToolUse"]!.AsArray();
+        Assert.Equal(2, preToolUse.Count);
+        Assert.Equal(
+            "mcp__pac_cli__solution_import|mcp__pac_cli__pages_upload|mcp__pac_cli__pages_upload_code_site|mcp__pac_cli__copilot_publish|mcp__pac_cli__model_genpage_upload|mcp__pac_cli__app_management_install_application_package",
+            (string?)preToolUse[0]!["matcher"]);
+        Assert.Equal("Bash", (string?)preToolUse[1]!["matcher"]);
+        foreach (var group in preToolUse)
+        {
+            var hook = Assert.Single(group!["hooks"]!.AsArray())!.AsObject();
+            Assert.Equal("command", (string?)hook["type"]);
+            Assert.Contains("powerops deploy gate", (string?)hook["command"]);
+            Assert.Null(hook["onFailure"]);
+        }
     }
 
     [Theory]
