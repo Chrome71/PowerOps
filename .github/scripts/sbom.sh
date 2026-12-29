@@ -24,19 +24,29 @@ jq -s --arg version "$version" '
     | to_entries[]
     | select(.value.type != "Project" and (.value.resolved | type == "string"))
     | {
-        type: "library",
         name: .key,
         version: .value.resolved,
         purl: ("pkg:nuget/" + .key + "@" + .value.resolved),
-        scope: (if .value.type == "Direct" then "required" else "optional" end),
-        properties: (
-          if (.value.contentHash | type == "string") and (.value.contentHash | length > 0)
-          then [{ name: "nuget:contentHash", value: .value.contentHash }]
-          else [] end
-        )
+        depType: (.value.type // "Transitive"),
+        contentHash: (.value.contentHash // "")
       }
   ]
-  | unique_by(.purl)
+  | group_by(.purl)
+  | map(
+      (any(.[]; .depType == "Direct")) as $direct
+      | (map(.contentHash) | map(select(length > 0)) | first // "") as $hash
+      | {
+          type: "library",
+          name: .[0].name,
+          version: .[0].version,
+          purl: .[0].purl,
+          scope: "required",
+          properties: (
+            [{ name: "nuget:dependencyType", value: (if $direct then "Direct" else "Transitive" end) }]
+            + (if ($hash | length) > 0 then [{ name: "nuget:contentHash", value: $hash }] else [] end)
+          )
+        }
+    )
   | sort_by([(.name | ascii_downcase), .version])
   | {
       bomFormat: "CycloneDX",

@@ -171,8 +171,8 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     [GeneratedRegex(@"\$(?=['""])|[""'\\{}]")]
     private static partial Regex Joiners();
 
-    // What PowerShell drops when it joins strings: + between them, quotes, backticks and parentheses.
-    [GeneratedRegex(@"\s*\+\s*|[""'`()]")]
+    // What PowerShell drops when it joins strings: + between them, quotes, backticks, parentheses and brackets.
+    [GeneratedRegex(@"\s*\+\s*|[""'`()\[\]]")]
     private static partial Regex PowerShellJoiners();
 
     // NAME= or NAME+= in a word's raw text: a shell assignment, which a quoted or escaped name is not.
@@ -214,27 +214,35 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
     private static bool IsInterpreterWrapper(string name) => InterpreterWrapper().IsMatch(name);
 
     // Launchers that wrap another command without being shell eval wrappers themselves: unwind them so an inner interpreter/node/npx/pac call is still detected.
-    private static readonly string[] LauncherWrappers = ["uv", "pipx", "poetry", "find", "parallel", "dotnet", "bwrap", "strace", "flock", "ionice", "taskset"];
+    private static readonly string[] LauncherWrappers = ["uv", "uvx", "pipx", "poetry", "find", "parallel", "dotnet", "dnx", "pnpm", "pnpx", "yarn", "corepack", "bwrap", "strace", "flock", "ionice", "taskset"];
 
     [GeneratedRegex(@"(^|[^A-Za-z0-9_])(?:rb|br|rf|fr|[rbfu])(\\*['""])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex PythonStringPrefix();
 
-    [GeneratedRegex(@"\\*['""`]\s*,\s*(?:[\[(]\s*)?(?:rb|br|rf|fr|[rbfu])?\\*['""`]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\\*['""`](?:\s*[\)\]])*\s*,\s*(?:[\[\(]\s*)*(?:rb|br|rf|fr|[rbfu])?\\*['""`]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ListSeparator();
 
-    [GeneratedRegex(@"\\*['""`]\s*\+\s*(?:rb|br|rf|fr|[rbfu])?\\*['""`]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\\*['""`]\s*\]\s*\+\s*\[\s*(?:rb|br|rf|fr|[rbfu])?\\*['""`]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ListConcat();
+
+    [GeneratedRegex(@"\\*['""`](?:\s*(?:\+|\.\.?)\s*|\s+)(?:rb|br|rf|fr|[rbfu])?\\*['""`]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex StringConcat();
 
     private static string DeList(string text)
     {
         var stripped = PythonStringPrefix().Replace(text, "$1$2");
+        if (stripped.IndexOf('+') >= 0)
+        {
+            stripped = ListConcat().Replace(stripped, " ");
+        }
+
         return stripped.IndexOf(',') >= 0 ? ListSeparator().Replace(stripped, " ") : stripped;
     }
 
     private static string JoinStringConcat(string text)
     {
         var stripped = PythonStringPrefix().Replace(text, "$1$2");
-        return stripped.IndexOf('+') >= 0 ? StringConcat().Replace(stripped, "") : stripped;
+        return stripped.IndexOfAny(['\'', '"', '`']) >= 0 ? StringConcat().Replace(stripped, "") : stripped;
     }
 
     // The text as the shell would join its words, so a quote, a backslash or a brace group can't split a marker (sol""ution, p\\ac, {imp,}ort),
@@ -468,7 +476,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
         var rest = command.ToCharArray();
         var hasExpansion = command.Contains('$') || command.Contains('`');
         var maySetStartupEnv = unclosed || MaySetStartupEnvVar(segments);
-        var (candidate, wrapped, evalReadsInput) = (false, false, false);
+        var (candidate, wrapped, evalReadsInput, certHasSubst) = (false, false, false, false);
         foreach (var segment in segments)
         {
             var words = segment.Words;
@@ -593,8 +601,17 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                     case "connector create":
                         lines.Add(RouteConnectorCreate);
                         break;
-                    // A site-settings write of the preview group pac power-pages, unrouted by decision Q1 of M85; a pass must hold no marker.
-                    case "power-pages upload-certificate" when words.Length > 2 && !HasMarker(string.Join(' ', words.Skip(3).Select(w => w.Value))):
+                    // A site-settings write of the preview group pac power-pages, unrouted by decision Q1 of M85; a pass must hold no command substitution and no marker.
+                    case "power-pages upload-certificate" when words.Length > 2:
+                        if (HasMarker(string.Join(' ', words.Skip(3).Select(w => w.Value))))
+                        {
+                            lines.Add(CantRead);
+                        }
+                        else if (HasCommandSubstitution(words))
+                        {
+                            certHasSubst = true;
+                        }
+
                         break;
                     case "model genpage" when words.Length > 3 && (!words[3].Literal || words[3].Value.Equals("upload", StringComparison.OrdinalIgnoreCase)):
                         lines.Add(words[3].Literal ? RouteGenpage : CantRead);
@@ -609,31 +626,43 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                         break;
                 }
             }
-            else if (program is "msagent" or "msagent.exe")
+            else if (program is "msagent" or "msagent.exe" || (progIdx < words.Length && progRun == "msagent"))
             {
+                var directMsagent = program is "msagent" or "msagent.exe";
+                var msIdx = directMsagent ? 0 : progIdx;
                 recognized.Add(segment);
-                if (MsagentLine(command, segment) is { } line)
+                if (MsagentLine(command, segment, msIdx) is { } line)
                 {
-                    lines.Add(line);
+                    lines.Add(directMsagent ? line : CantRead);
                 }
             }
             else if (program is "node" or "node.exe" && words.Length >= 2)
             {
                 var verb = words.Length >= 3 ? words[2].Value : "";
 
-                // A recognized segment's text is not scanned for markers, so a pass must hold none: a backtick in a word runs a command.
-                var clean = !HasMarker(string.Join(' ', words.Skip(2).Select(w => w.Value)));
+                // A recognized segment's text is not scanned for markers, so a pass must hold no command substitution (in any word, including words[1]) and no marker in words[2..].
+                var clean = !HasCommandSubstitution(words) && !HasMarker(string.Join(' ', words.Skip(2).Select(w => w.Value)));
                 switch (FileName(words[1].Value).ToLowerInvariant())
                 {
                     case "solution-settings.js" when verb == "import":
                         lines.Add(RouteModelApps);
                         break;
-                    case "solution-settings.js" when verb == "template" && clean:
+                    case "solution-settings.js" when verb == "template":
+                        if (!clean)
+                        {
+                            lines.Add(CantRead);
+                        }
+
                         break;
                     case "manage-agent.bundle.js" when verb is "push" or "publish":
                         lines.Add(RouteManageAgent);
                         break;
-                    case "manage-agent.bundle.js" when clean && verb is "pull" or "clone" or "changes" or "validate" or "list-agents" or "list-envs" or "auth":
+                    case "manage-agent.bundle.js" when verb is "pull" or "clone" or "changes" or "validate" or "list-agents" or "list-envs" or "auth":
+                        if (!clean)
+                        {
+                            lines.Add(CantRead);
+                        }
+
                         break;
                     case "encode-solution-file.js":
                         lines.Add(RoutePowerPages);
@@ -745,6 +774,11 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 "uninstallsolution" => RouteSolutionDelete,
                 _ => RouteSolutionPublish,
             });
+        }
+
+        if (certHasSubst && imports.Count == 0 && applies.Count == 0)
+        {
+            lines.Add(CantRead);
         }
 
         // A call the gate lets through must be the whole command: a sibling could change the zip, the plan or the reviews around it (cp evil.zip a.zip; pac solution import ...).
@@ -931,7 +965,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
                 continue;
             }
 
-            if (baseName is "uv" or "pipx" or "poetry" or "dotnet")
+            if (baseName is "uv" or "uvx" or "pipx" or "poetry" or "dotnet" or "dnx" or "pnpm" or "pnpx" or "yarn" or "corepack")
             {
                 if (!TryUnwindSubcommandLauncher(words, baseName, ref i, ref wrapperStart, out unsure))
                 {
@@ -1200,7 +1234,7 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             return true;
         }
 
-        if (baseName == "uv")
+        if (baseName is "uv" or "uvx")
         {
             string[] uvVal = ["-C", "--directory", "--project", "-p", "--python", "--config-file", "--cache-dir", "--index-url", "-w", "--with", "--with-editable", "--with-requirements", "--from", "--env-file", "--package", "-m", "--module"];
             string[] uvBool = ["-q", "--quiet", "-v", "--verbose", "--offline", "--no-cache", "--isolated", "--no-project", "--no-dev", "--no-sync", "--frozen", "--locked", "--gui-script", "--script"];
@@ -1213,6 +1247,17 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
 
                 i = k;
                 return false;
+            }
+
+            if (baseName == "uvx")
+            {
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = start;
+                }
+
+                i = k;
+                return true;
             }
 
             if (k < words.Length && words[k].Literal && words[k].Value == "tool")
@@ -1235,6 +1280,75 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             {
                 i = k;
                 return false;
+            }
+
+            i = k;
+            return true;
+        }
+
+        if (baseName is "pnpx" or "dnx" or "corepack")
+        {
+            string[] valOpts = baseName switch
+            {
+                "dnx" => ["--version", "--source", "--add-source", "--configfile", "-v", "--verbosity", "--framework"],
+                "pnpx" => ["--package", "-p", "-C", "--dir", "--shell-mode"],
+                _ => [],
+            };
+            string[] boolOpts = baseName switch
+            {
+                "dnx" => ["-y", "--yes", "--prerelease", "--allow-roll-forward", "--interactive", "--no-cache"],
+                "pnpx" => ["-y", "--yes", "-q", "--quiet", "-s", "--silent"],
+                _ => [],
+            };
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            if (!SkipOptions(words, ref k, valOpts, boolOpts, out unsure))
+            {
+                i = k;
+                return false;
+            }
+
+            i = k;
+            return true;
+        }
+
+        if (baseName is "pnpm" or "yarn")
+        {
+            string[] pkgVal = ["-C", "--dir", "--cwd", "--filter", "--package", "-p"];
+            string[] pkgBool = ["-s", "--silent", "-q", "--quiet", "-r", "--recursive", "--workspace-root", "-w", "--shell-mode"];
+            if (!SkipOptions(words, ref k, pkgVal, pkgBool, out unsure))
+            {
+                if (wrapperStart < 0)
+                {
+                    wrapperStart = start;
+                }
+
+                i = k;
+                return false;
+            }
+
+            if (k >= words.Length || !words[k].Literal || words[k].Value is not ("exec" or "dlx" or "run" or "node"))
+            {
+                return false;
+            }
+
+            if (wrapperStart < 0)
+            {
+                wrapperStart = start;
+            }
+
+            // `yarn node ...` keeps `node` as the target word so node/wrapper checks see it.
+            if (words[k].Value != "node")
+            {
+                k++;
+                if (!SkipOptions(words, ref k, pkgVal, pkgBool, out unsure))
+                {
+                    i = k;
+                    return false;
+                }
             }
 
             i = k;
@@ -2541,14 +2655,17 @@ public sealed partial record ImportCall(string Zip, string Environment, string? 
             : RouteDeployApply;
     }
 
+    private static bool HasCommandSubstitution(Word[] words) =>
+        words.Any(w => !w.Literal && (w.Raw.Contains("$(", StringComparison.Ordinal) || w.Raw.Contains('`') || w.Raw.Contains("<(", StringComparison.Ordinal) || w.Raw.Contains(">(", StringComparison.Ordinal)));
+
     // msagent (ECO-0023): the route is read first, from the literal words; a call that isn't one passes only when every word is plain.
-    private static string? MsagentLine(string command, Segment segment)
+    private static string? MsagentLine(string command, Segment segment, int msIdx = 0)
     {
         var words = segment.Words;
-        var said = words.Skip(1).Where(w => w.Literal).Select(w => w.Value.ToLowerInvariant()).ToList();
+        var said = words.Skip(msIdx + 1).Where(w => w.Literal).Select(w => w.Value.ToLowerInvariant()).ToList();
         var agent = said.IndexOf("agent");
         var package = agent < 0 ? -1 : said.IndexOf("package", agent + 1);
-        if (words[0].Literal && agent >= 0 && (said.IndexOf("deploy", agent + 1) > 0 || (package > 0 && said.IndexOf("upload", package + 1) > 0)))
+        if (words[msIdx].Literal && agent >= 0 && (said.IndexOf("deploy", agent + 1) > 0 || (package > 0 && said.IndexOf("upload", package + 1) > 0)))
         {
             return RouteMsagent;
         }

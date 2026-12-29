@@ -1849,4 +1849,43 @@ public class ImportCallTests
     {
         Assert.IsType<ImportRead.NotImport>(Bash(command));
     }
+
+    [Theory]
+    // Carbon #1: command substitution inside recognized node pass-through or pac power-pages upload-certificate.
+    [InlineData("node \"/tmp/$(pac solution import -p /tmp/a.zip -env https://example.crm.dynamics.com)/solution-settings.js\" template")]
+    [InlineData("node \"/tmp/$(powerops settings apply --apply)/solution-settings.js\" template")]
+    [InlineData("node \"/tmp/$(powerops plan sign-off docs/plans/p)/manage-agent.bundle.js\" pull")]
+    [InlineData("pac power-pages upload-certificate --file \"$(./deploy.sh)\"")]
+    // Carbon #2a: unlisted package/script launchers.
+    [InlineData("uvx python -c 'import subprocess; subprocess.run([\"pac\", \"solution\", \"import\", \"-p\", \"/tmp/a.zip\", \"-env\", \"https://example.crm.dynamics.com\"])'")]
+    [InlineData("pnpm exec node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\", \"-p\", \"/tmp/a.zip\"])'")]
+    [InlineData("pnpx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\"])'")]
+    [InlineData("yarn exec node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\"])'")]
+    [InlineData("corepack pnpm exec node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\"])'")]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool solution import --path /tmp/a.zip --environment https://example.crm.dynamics.com")]
+    // Carbon #2b: implicit adjacent string literals and Perl/Lua dot concat.
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pa\" \"c\", \"solu\" \"tion\", \"im\" \"port\"])'")]
+    [InlineData("perl -e 'system(\"pa\".\"c\", \"solu\".\"tion\", \"im\".\"port\")'")]
+    [InlineData("lua -e 'os.execute(\"pa\"..\"c solution import\")'")]
+    // Carbon #2c: parenthesized list items and list + concat on non-pac routes.
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"powerops\", (\"settings\"), \"apply\", \"--apply\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"powerops\", \"settings\"] + [\"apply\", \"--apply\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pa\", (\"app\"), \"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"msagent\", (\"agent\"), \"deploy\"])'")]
+    // Carbon #2d: leading assignment or env wrapper before msagent with valued flag.
+    [InlineData("FOO=1 msagent agent -e 00000000-0000-0000-0000-000000000000 deploy")]
+    [InlineData("env msagent agent -e 00000000-0000-0000-0000-000000000000 deploy")]
+    public void Review_bypass_repros_in_bash_are_blocked(string command)
+    {
+        var blocked = Blocked(Bash(command));
+        Assert.NotEmpty(blocked.Lines);
+    }
+
+    [Fact]
+    public void PowerShell_parenthesized_argument_list_is_blocked()
+    {
+        var blocked = Blocked(Bash("pwsh -c \"Start-Process powerops -ArgumentList ('settings'), 'apply', '--apply'\"", "PowerShell"));
+        Assert.True(blocked.Unreadable);
+        Assert.Equal(["imports are read only in Bash commands, not in PowerShell"], blocked.Lines);
+    }
 }

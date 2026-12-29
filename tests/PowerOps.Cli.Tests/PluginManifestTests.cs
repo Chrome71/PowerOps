@@ -110,7 +110,7 @@ public class PluginManifestTests
         var preToolUse = Json(hooksJson)["hooks"]!["PreToolUse"]!.AsArray();
         Assert.Equal(2, preToolUse.Count);
         Assert.Equal(
-            "mcp__pac_cli__solution_import|mcp__pac_cli__pages_upload|mcp__pac_cli__pages_upload_code_site|mcp__pac_cli__copilot_publish|mcp__pac_cli__model_genpage_upload|mcp__pac_cli__app_management_install_application_package",
+            "mcp__pac_cli__solution_import|mcp__pac_cli__pages_upload|mcp__pac_cli__pages_upload_code_site|mcp__pac_cli__copilot_publish|mcp__pac_cli__model_genpage_upload|mcp__pac_cli__app_management_install_application_package|mcp__pac__solution_import|mcp__pac__pages_upload|mcp__pac__pages_upload_code_site|mcp__pac__copilot_publish|mcp__pac__model_genpage_upload|mcp__pac__app_management_install_application_package",
             (string?)preToolUse[0]!["matcher"]);
         Assert.Equal("Bash", (string?)preToolUse[1]!["matcher"]);
         foreach (var group in preToolUse)
@@ -118,6 +118,7 @@ public class PluginManifestTests
             var hook = Assert.Single(group!["hooks"]!.AsArray())!.AsObject();
             Assert.Equal("command", (string?)hook["type"]);
             Assert.Contains("powerops deploy gate", (string?)hook["command"]);
+            Assert.Contains("git rev-parse --show-toplevel", (string?)hook["command"]);
             Assert.Null(hook["onFailure"]);
         }
     }

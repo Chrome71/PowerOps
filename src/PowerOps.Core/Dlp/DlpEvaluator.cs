@@ -185,9 +185,13 @@ public static class DlpEvaluator
                     notes.Add($"acpEnumeration is '{TextReport.Clean(snapshot.AcpEnumeration ?? "unknown")}'");
                 }
 
-                if (acpMode == "acp-only" && applicableAcp.Count == 0 && snapshot.AcpPolicies.All(p => p.AssignmentScope != "environment-group" || snapshot.EnvironmentGroups is not null))
+                if (!snapshot.AcpPoliciesProvided)
                 {
-                    notes.Add("acpEnforcementMode is 'acp-only' with no applicable ACP policy");
+                    notes.Add($"acpEnforcementMode is '{acpMode}' without acpPolicies");
+                }
+                else if (applicableAcp.Count == 0 && (acpMode == "acp-only" || snapshot.AdvancedConnectorPolicies == "present") && snapshot.AcpPolicies.All(p => p.AssignmentScope != "environment-group" || snapshot.EnvironmentGroups is not null))
+                {
+                    notes.Add($"acpEnforcementMode is '{acpMode}' with no applicable ACP policy");
                 }
             }
         }
@@ -566,6 +570,14 @@ public static class DlpEvaluator
 
         foreach (var rawId in c.RawConnectors)
         {
+            // Custom connectors are evaluated by classic data policies rather than ACP allow-lists (ECO-0026).
+            if (c.IsCustomConnector(rawId))
+            {
+                hasIncomplete = true;
+                policyReasons.Add($"ACP policy '{cleanPolicyName}': custom connector '{DisplayRedact(rawId)}' is not governed by ACP allow-lists");
+                continue;
+            }
+
             if (!rulesByConnector.TryGetValue(rawId, out var rule))
             {
                 hasProhibited = true;

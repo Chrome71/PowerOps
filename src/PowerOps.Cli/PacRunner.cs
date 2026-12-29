@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 namespace PowerOps.Cli;
 
-public sealed record PacResult(bool Started, bool TimedOut, int ExitCode, string Stdout, string Stderr = "");
+public sealed record PacResult(bool Started, bool TimedOut, int ExitCode, string Stdout, string Stderr = "", bool Refused = false);
 
 // Runs pac as a subprocess. Arguments go through ArgumentList, never a shell string.
 public sealed class PacRunner(string executable = "pac", TimeSpan? timeout = null)
@@ -23,7 +23,7 @@ public sealed class PacRunner(string executable = "pac", TimeSpan? timeout = nul
 
         if (UnsafeBatchArgument(file, args) is { } unsafeReason)
         {
-            return new PacResult(true, false, -1, "", unsafeReason);
+            return new PacResult(false, false, -1, "", unsafeReason, Refused: true);
         }
 
         var info = new ProcessStartInfo(file)

@@ -201,6 +201,11 @@ public static class DeployCommand
             var unpacked = Path.Combine(temp, "solution");
             // The zip's own type: pac refuses a managed zip unpacked as Unmanaged.
             var result = pac(["solution", "unpack", "--zipfile", Path.GetFullPath(zip), "--folder", unpacked, "--packagetype", managed ? "Managed" : "Unmanaged"], timeout);
+            if (result.Refused)
+            {
+                return new ZipUnpack(null, result.Stderr);
+            }
+
             if (!result.Started)
             {
                 return new ZipUnpack(null, "pac was not found");
@@ -709,6 +714,11 @@ public static class DeployCommand
             if (SettingsCommand.RunImport(pac, args) is not { } result)
             {
                 return (SettingsCommand.ImportUnknown, true);
+            }
+
+            if (result.Refused)
+            {
+                return ($"{result.Stderr}. This import did not start.", false);
             }
 
             if (!result.Started)

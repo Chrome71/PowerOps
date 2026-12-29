@@ -36,11 +36,17 @@ internal static partial class PowerPagesReader
         foreach (var p in ordered.Where(p => WebsitePath().IsMatch(p)))
         {
             var doc = LoadYaml(files, p);
-            var id = SolutionParser.NormalizeId(Text(doc, "adx_websiteid") ?? Text(doc, "id"));
+            var id = NormalizeYamlId(Text(doc, "adx_websiteid") ?? Text(doc, "id"));
             if (id is not null)
             {
                 siteIds[SitePrefix(p)] = id;
             }
+        }
+
+        string ResolveSiteId(string path)
+        {
+            var prefix = SitePrefix(path);
+            return siteIds.TryGetValue(prefix, out var id) ? id : $"site:{prefix.ToLowerInvariant()}";
         }
 
         var result = new List<PowerPageComponent>();
@@ -49,8 +55,8 @@ internal static partial class PowerPagesReader
         {
             var doc = LoadYaml(files, p);
             var name = Text(doc, "adx_name") ?? Path.GetFileNameWithoutExtension(p);
-            var id = SolutionParser.NormalizeId(Text(doc, "adx_sitesettingid") ?? Text(doc, "id")) ?? p;
-            var siteId = siteIds.GetValueOrDefault(SitePrefix(p));
+            var id = NormalizeYamlId(Text(doc, "adx_sitesettingid") ?? Text(doc, "id")) ?? p;
+            var siteId = ResolveSiteId(p);
             var active = IsActive(doc);
             var props = new Dictionary<string, object?> { ["value"] = Text(doc, "adx_value") ?? Text(doc, "value") };
             result.Add(new PowerPageComponent(id, SiteSettingType, name, siteId, active, ToElement(props), p));
@@ -60,8 +66,8 @@ internal static partial class PowerPagesReader
         {
             var doc = LoadYaml(files, p);
             var name = Text(doc, "adx_name") ?? Path.GetFileNameWithoutExtension(p);
-            var id = SolutionParser.NormalizeId(Text(doc, "adx_webroleid") ?? Text(doc, "id")) ?? p;
-            var siteId = siteIds.GetValueOrDefault(SitePrefix(p));
+            var id = NormalizeYamlId(Text(doc, "adx_webroleid") ?? Text(doc, "id")) ?? p;
+            var siteId = ResolveSiteId(p);
             var active = IsActive(doc);
             var props = new Dictionary<string, object?>
             {
@@ -75,8 +81,8 @@ internal static partial class PowerPagesReader
         {
             var doc = LoadYaml(files, p);
             var name = Text(doc, "adx_entityname") ?? Text(doc, "adx_name") ?? Path.GetFileNameWithoutExtension(p);
-            var id = SolutionParser.NormalizeId(Text(doc, "adx_entitypermissionid") ?? Text(doc, "id")) ?? p;
-            var siteId = siteIds.GetValueOrDefault(SitePrefix(p));
+            var id = NormalizeYamlId(Text(doc, "adx_entitypermissionid") ?? Text(doc, "id")) ?? p;
+            var siteId = ResolveSiteId(p);
             var active = IsActive(doc);
             var roles = ReadRoleIds(doc);
             var props = new Dictionary<string, object?>
@@ -89,7 +95,7 @@ internal static partial class PowerPagesReader
                 ["delete"] = Bool(doc, "adx_delete") ?? Bool(doc, "delete") ?? false,
                 ["append"] = Bool(doc, "adx_append") ?? Bool(doc, "append") ?? false,
                 ["appendto"] = Bool(doc, "adx_appendto") ?? Bool(doc, "appendto") ?? false,
-                ["parententitypermission"] = SolutionParser.NormalizeId(Text(doc, "adx_parententitypermission") ?? Text(doc, "parententitypermission")),
+                ["parententitypermission"] = NormalizeYamlId(Text(doc, "adx_parententitypermission") ?? Text(doc, "parententitypermission")),
                 ["adx_entitypermission_webrole"] = roles,
             };
             result.Add(new PowerPageComponent(id, TablePermissionType, name, siteId, active, ToElement(props), p));
@@ -121,6 +127,22 @@ internal static partial class PowerPagesReader
     private static bool IsActive(XElement doc) =>
         Int(doc, "statecode") is not 1;
 
+    private static string? NormalizeYamlId(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.Equals("null", StringComparison.OrdinalIgnoreCase) || trimmed == "~")
+        {
+            return null;
+        }
+
+        return SolutionParser.NormalizeId(trimmed);
+    }
+
     private static List<string> ReadRoleIds(XElement doc)
     {
         var list = new List<string>();
@@ -128,7 +150,7 @@ internal static partial class PowerPagesReader
         {
             if (!container.HasElements)
             {
-                if (SolutionParser.NormalizeId(container.Value) is { } id)
+                if (NormalizeYamlId(container.Value) is { } id)
                 {
                     list.Add(id);
                 }
@@ -137,7 +159,7 @@ internal static partial class PowerPagesReader
             {
                 foreach (var child in container.Elements())
                 {
-                    if (SolutionParser.NormalizeId(child.Value) is { } id)
+                    if (NormalizeYamlId(child.Value) is { } id)
                     {
                         list.Add(id);
                     }

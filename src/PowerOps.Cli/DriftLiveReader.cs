@@ -37,7 +37,12 @@ internal sealed class DriftLiveReader(
     }
 
     /// <summary>Reads a deploy target: one <c>pac org who</c> and one token, then every solution in full, A03 managed table identity maps, and each dependency by its <c>solution</c> row only (version, or null when not installed).</summary>
-    public DeployTarget ReadTarget(string target, IReadOnlyList<string> solutions, IReadOnlyList<string> dependencies)
+    public DeployTarget ReadTarget(string target, IReadOnlyList<string> solutions, IReadOnlyList<string> dependencies) =>
+        ReadTarget(target, solutions, dependencies, enableTableMapping: false);
+
+    // Production mapping stays disabled until independently labelled full and segmented captures
+    // qualify the live join (maintainers/plans/a03-managed-table-deletions/plan.md).
+    internal DeployTarget ReadTarget(string target, IReadOnlyList<string> solutions, IReadOnlyList<string> dependencies, bool enableTableMapping)
     {
         var (name, url, idText) = Who(target);
         if (!Guid.TryParse(idText, out var id))
@@ -55,33 +60,47 @@ internal sealed class DriftLiveReader(
             versions[d] = Read(url, token, "solution", "solutions", DriftQueries.Solution(d), DriftParsers.Solution)?.Version;
         }
 
-        // A03 live table-membership-to-metadata join: request bounded membership and EntityDefinitions reads
-        // for installed managed solutions holding type-1 components; any failed/paged/ambiguous read fails closed
-        // by omitting the map so DeployTables.Compare blocks the upgrade as unknown.
         var tableMaps = new List<DeployTableMap>();
-        WebResult? entityMetadata = null;
-        foreach (var (snap, solId) in readSolutions)
+        if (enableTableMapping)
         {
-            if (solId is not { } sid || snap.Managed != true || !snap.Installed || !snap.Components.Any(c => c.Type == 1))
+            foreach (var (snap, solId) in readSolutions)
             {
-                continue;
-            }
+                if (solId is not { } sid || snap.Managed != true || !snap.Installed)
+                {
+                    continue;
+                }
 
-            var membership = web(new Uri($"{url}/api/data/v9.2/solutioncomponents?fetchXml={Uri.EscapeDataString(DriftQueries.TableMemberships(sid))}"), token, Timeout);
-            entityMetadata ??= web(new Uri($"{url}/api/data/v9.2/EntityDefinitions?$select=MetadataId,LogicalName,SchemaName"), token, Timeout);
-            if (ProjectTables(id, sid, snap, membership, entityMetadata) is { } map)
-            {
-                tableMaps.Add(map);
+                var tableIds = snap.Components.Where(c => c.Type == 1).Select(c => c.Id).Distinct().ToList();
+                if (tableIds.Count == 0)
+                {
+                    continue;
+                }
+
+                var membership = web(new Uri($"{url}/api/data/v9.2/solutioncomponents?fetchXml={Uri.EscapeDataString(DriftQueries.TableMemberships(sid))}"), token, Timeout);
+                var metadataBatches = new List<WebResult>();
+                foreach (var batch in tableIds.Chunk(25))
+                {
+                    var filter = string.Join(" or ", batch.Select(tid => $"MetadataId eq {tid:D}"));
+                    metadataBatches.Add(web(new Uri($"{url}/api/data/v9.2/EntityDefinitions?$select=MetadataId,LogicalName,SchemaName&$filter={Uri.EscapeDataString(filter)}"), token, Timeout));
+                }
+
+                if (ProjectTables(id, sid, snap, membership, metadataBatches) is { } map)
+                {
+                    tableMaps.Add(map);
+                }
             }
         }
 
         return new DeployTarget(name, id, snapshots, versions) { TableMaps = tableMaps };
     }
 
-    // Project two bounded responses from the same target read. The join is exercised with
+    // Project bounded responses from the same target read. The join is exercised with
     // labelled offline responses only until full and segmented membership captures qualify it.
     // Never retry, follow a continuation, or copy service messages into a deployment plan.
-    internal static DeployTableMap? ProjectTables(Guid target, Guid solutionId, Snapshot snap, WebResult membership, WebResult metadata)
+    internal static DeployTableMap? ProjectTables(Guid target, Guid solutionId, Snapshot snap, WebResult membership, WebResult metadata) =>
+        ProjectTables(target, solutionId, snap, membership, [metadata]);
+
+    internal static DeployTableMap? ProjectTables(Guid target, Guid solutionId, Snapshot snap, WebResult membership, IReadOnlyList<WebResult> metadataBatches)
     {
         static JsonElement.ArrayEnumerator Rows(WebResult read)
         {
@@ -101,28 +120,51 @@ internal sealed class DriftLiveReader(
             return root.GetProperty("value").Clone().EnumerateArray();
         }
 
+        static Guid ReadSolutionId(JsonElement row)
+        {
+            // Dataverse Web API returns _solutionid_value for lookup columns; reject contradictory pairs.
+            var hasLookup = row.TryGetProperty("_solutionid_value", out var lookup);
+            var hasAlias = row.TryGetProperty("solutionid", out var alias);
+            if (hasLookup && hasAlias)
+            {
+                var a = lookup.GetGuid();
+                var b = alias.GetGuid();
+                return a == b ? a : throw new InvalidDataException();
+            }
+
+            return hasLookup ? lookup.GetGuid() : row.GetProperty("solutionid").GetGuid();
+        }
+
         try
         {
-            if (target == Guid.Empty || solutionId == Guid.Empty || snap.Managed != true || !snap.Installed)
+            if (target == Guid.Empty || solutionId == Guid.Empty || snap.Managed != true || !snap.Installed || metadataBatches.Count == 0)
             {
                 return null;
             }
 
             var ids = snap.Components.Where(c => c.Type == 1).Select(c => c.Id).ToHashSet();
             var names = new Dictionary<Guid, (string Logical, string Schema)>();
-            foreach (var row in Rows(metadata))
+            foreach (var metadata in metadataBatches)
             {
-                var id = row.GetProperty("MetadataId").GetGuid();
-                if (ids.Contains(id) && !names.TryAdd(id, (row.GetProperty("LogicalName").GetString()!, row.GetProperty("SchemaName").GetString()!)))
+                foreach (var row in Rows(metadata))
                 {
-                    return null;
+                    var id = row.GetProperty("MetadataId").GetGuid();
+                    var logical = row.GetProperty("LogicalName").GetString();
+                    var schema = row.GetProperty("SchemaName").GetString();
+                    if (ids.Contains(id))
+                    {
+                        if (string.IsNullOrWhiteSpace(logical) || string.IsNullOrWhiteSpace(schema) || !names.TryAdd(id, (logical, schema)))
+                        {
+                            return null;
+                        }
+                    }
                 }
             }
 
             var tables = new List<DeployTable>();
             foreach (var row in Rows(membership))
             {
-                if (row.GetProperty("solutionid").GetGuid() != solutionId || row.GetProperty("componenttype").GetInt32() != 1)
+                if (ReadSolutionId(row) != solutionId || row.GetProperty("componenttype").GetInt32() != 1)
                 {
                     return null;
                 }
@@ -133,9 +175,15 @@ internal sealed class DriftLiveReader(
                     return null;
                 }
 
-                var parent = row.GetProperty("rootsolutioncomponentid");
+                // FetchXML omits null-valued properties; treat both omitted and explicit JSON null as root (no parent).
+                Guid? parentId = null;
+                if (row.TryGetProperty("rootsolutioncomponentid", out var parent) && parent.ValueKind != JsonValueKind.Null)
+                {
+                    parentId = parent.GetGuid();
+                }
+
                 tables.Add(new DeployTable(id, row.GetProperty("solutioncomponentid").GetGuid(),
-                    parent.ValueKind == JsonValueKind.Null ? null : parent.GetGuid(), row.GetProperty("rootcomponentbehavior").GetInt32(),
+                    parentId, row.GetProperty("rootcomponentbehavior").GetInt32(),
                     name.Logical, name.Schema));
             }
 

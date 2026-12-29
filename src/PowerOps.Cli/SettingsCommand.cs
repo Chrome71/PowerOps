@@ -325,6 +325,11 @@ public static class SettingsCommand
                 return Finish(InternalError, "failed", ImportUnknown);
             }
 
+            if (import.Refused)
+            {
+                return Finish(InternalError, "failed", $"{import.Stderr}; nothing was imported.");
+            }
+
             if (!import.Started)
             {
                 return Finish(InternalError, "failed", "pac was not found on PATH; nothing was imported.");

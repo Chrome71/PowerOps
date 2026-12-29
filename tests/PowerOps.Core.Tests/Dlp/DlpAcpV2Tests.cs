@@ -244,4 +244,99 @@ public class DlpAcpV2Tests
             """;
         Assert.Throws<InvalidDataException>(() => DlpSnapshot.Parse(v1WithV2Field, "bad-v1.json"));
     }
+
+    [Fact]
+    public void V2_mixed_mode_omitting_or_emptying_acpPolicies_fails_closed_as_incomplete()
+    {
+        const string omitted = $$"""
+            {
+              "schemaVersion": 2,
+              "capturedAt": "2026-12-29T12:00:00Z",
+              "source": "offline-test",
+              "environment": { "id": "{{TargetEnv}}", "name": "Test" },
+              "enumeration": "complete",
+              "advancedConnectorPolicies": "present",
+              "policies": [],
+              "acpEnforcementMode": "mixed",
+              "acpEnumeration": "complete"
+            }
+            """;
+        var resOmitted = DlpEvaluator.Evaluate(DlpSnapshot.Parse(omitted, "omitted.json"), [FlowSolution("shared_sharepointonline", "GetItems")]);
+        Assert.Equal("incomplete", resOmitted.Result);
+        Assert.Contains(resOmitted.OverallNotes, n => n.Contains("without acpPolicies", StringComparison.Ordinal));
+
+        const string emptyPresent = $$"""
+            {
+              "schemaVersion": 2,
+              "capturedAt": "2026-12-29T12:00:00Z",
+              "source": "offline-test",
+              "environment": { "id": "{{TargetEnv}}", "name": "Test" },
+              "enumeration": "complete",
+              "advancedConnectorPolicies": "present",
+              "policies": [],
+              "acpEnforcementMode": "mixed",
+              "acpEnumeration": "complete",
+              "acpPolicies": []
+            }
+            """;
+        var resEmpty = DlpEvaluator.Evaluate(DlpSnapshot.Parse(emptyPresent, "empty.json"), [FlowSolution("shared_sharepointonline", "GetItems")]);
+        Assert.Equal("incomplete", resEmpty.Result);
+        Assert.Contains(resEmpty.OverallNotes, n => n.Contains("no applicable ACP policy", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void V2_acp_does_not_prohibit_recognized_custom_connectors_and_rejects_null_mcpServerBlocked()
+    {
+        const string mixedWithCustom = $$"""
+            {
+              "schemaVersion": 2,
+              "capturedAt": "2026-12-29T12:00:00Z",
+              "source": "offline-test",
+              "environment": { "id": "{{TargetEnv}}", "name": "Test" },
+              "enumeration": "complete",
+              "advancedConnectorPolicies": "present",
+              "policies": [],
+              "acpEnforcementMode": "mixed",
+              "acpEnumeration": "complete",
+              "acpPolicies": [
+                {
+                  "name": "Certified Only ACP",
+                  "assignmentScope": "environment",
+                  "environments": ["{{TargetEnv}}"],
+                  "environmentGroups": [],
+                  "allowedConnectors": [{ "connector": "shared_sharepointonline", "allowedActionsMode": "all" }],
+                  "unsupported": []
+                }
+              ]
+            }
+            """;
+        var eval = DlpEvaluator.Evaluate(DlpSnapshot.Parse(mixedWithCustom, "custom.json"), [FlowSolution("shared_new-api-5fabc", "CallApi")]);
+        Assert.Equal("incomplete", eval.Result);
+        Assert.Contains(eval.Resources[0].Policies, p => p.Name == "Certified Only ACP" && p.Result == "incomplete");
+
+        const string nullBool = $$"""
+            {
+              "schemaVersion": 2,
+              "capturedAt": "2026-12-29T12:00:00Z",
+              "source": "offline-test",
+              "environment": { "id": "{{TargetEnv}}", "name": "Test" },
+              "enumeration": "complete",
+              "advancedConnectorPolicies": "present",
+              "policies": [],
+              "acpEnforcementMode": "acp-only",
+              "acpEnumeration": "complete",
+              "acpPolicies": [
+                {
+                  "name": "Null Bool ACP",
+                  "assignmentScope": "environment",
+                  "environments": ["{{TargetEnv}}"],
+                  "environmentGroups": [],
+                  "allowedConnectors": [{ "connector": "shared_sharepointonline", "mcpServerBlocked": null }],
+                  "unsupported": []
+                }
+              ]
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => DlpSnapshot.Parse(nullBool, "null-bool.json"));
+    }
 }

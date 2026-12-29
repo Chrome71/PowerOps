@@ -69,6 +69,9 @@ public sealed partial record DlpSnapshot(
     /// <summary>ConnectorManagement v1.0 Advanced Connector Policies captured in a schemaVersion 2 snapshot.</summary>
     public IReadOnlyList<DlpAcpPolicy> AcpPolicies { get; init; } = [];
 
+    /// <summary>True when a schemaVersion 2 snapshot explicitly included an <c>acpPolicies</c> array.</summary>
+    public bool AcpPoliciesProvided { get; init; }
+
     private static readonly HashSet<string> RootKeysV1 = new(StringComparer.Ordinal)
     {
         "$schema", "schemaVersion", "capturedAt", "source", "environment", "enumeration", "advancedConnectorPolicies", "policies",
@@ -158,7 +161,8 @@ public sealed partial record DlpSnapshot(
         var envGroups = ReadOptionalEnvironmentGroups(root, path);
         var acpMode = root.TryGetPropertyValue("acpEnforcementMode", out _) ? ReadEnum(root, "acpEnforcementMode", AcpModes, "root", path) : null;
         var acpEnum = root.TryGetPropertyValue("acpEnumeration", out _) ? ReadEnum(root, "acpEnumeration", Enumerations, "root", path) : null;
-        var acpPolicies = root.TryGetPropertyValue("acpPolicies", out _) ? ReadAcpPolicies(RequireArray(root, "acpPolicies", "root", path), path) : [];
+        var acpPoliciesPresent = root.TryGetPropertyValue("acpPolicies", out _);
+        var acpPolicies = acpPoliciesPresent ? ReadAcpPolicies(RequireArray(root, "acpPolicies", "root", path), path) : [];
 
         return new DlpSnapshot(schemaVersion, capturedAt, source, environment, enumeration, acp, policies)
         {
@@ -166,6 +170,7 @@ public sealed partial record DlpSnapshot(
             AcpEnforcementMode = acpMode,
             AcpEnumeration = acpEnum,
             AcpPolicies = acpPolicies,
+            AcpPoliciesProvided = acpPoliciesPresent,
         };
     }
 
@@ -308,7 +313,7 @@ public sealed partial record DlpSnapshot(
                 }
 
                 var mcpBlocked = false;
-                if (cObj.TryGetPropertyValue("mcpServerBlocked", out var mcpNode) && mcpNode is not null)
+                if (cObj.TryGetPropertyValue("mcpServerBlocked", out var mcpNode))
                 {
                     if (mcpNode is not JsonValue mv || !mv.TryGetValue<JsonElement>(out var me) || me.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     {

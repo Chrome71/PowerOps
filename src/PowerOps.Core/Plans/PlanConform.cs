@@ -121,8 +121,12 @@ public sealed partial class PlanConform
             foreach (var match in matches) Flow(flow, match, s);
         }
         if (c.Solution?.AllowExtraFlows == false)
+        {
+            foreach (var gap in ComponentCoverage.Gaps(s).Where(g => g.Component == "workflow" && g.Part is "metadata" or "category"))
+                Unknown(gap.Key, gap.Source, $"Workflow {gap.Part} unavailable; cannot confirm no extra cloud flows.");
             foreach (var extra in flows.Where(f => !(c.Flows ?? []).Any(e => Names.Equals(e.Name, f.Name))))
                 Add("C041", "extra-flow", extra.Name, "only contracted flows", extra.Name, extra.File);
+        }
         if (c.CanvasApps is { Length: > 0 })
         {
             var packageNames = CanvasPackageNames(s);
@@ -378,7 +382,9 @@ public sealed partial class PlanConform
         var formulas = s.CanvasFormulas.Where(f => Matches(f.App, f.File)).ToList();
         if (hosts.Count == 0)
         {
-            var present = s.CanvasApps.Any(a => Names.Equals(a.Name, spec.Name)) || formulas.Count > 0;
+            var present = s.CanvasApps.Any(a => Names.Equals(a.Name, spec.Name))
+                || s.YamlCanvasAppNames.Any(n => Names.Equals(n, spec.Name))
+                || formulas.Count > 0;
             if (!present && !s.ManifestFile.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
                 Add("C050", "missing-canvas-app", spec.Name, "present", "missing", s.ManifestFile);
             else if (!present || spec.AllowUnknownPackageHosts != true)
@@ -387,6 +393,8 @@ public sealed partial class PlanConform
         foreach (var host in hosts)
             CheckHost(host.Host, $"{host.PackageFile}!{host.Entry}/{host.Property}");
         if (spec.AllowedHosts == null && spec.ForbiddenHosts == null) return;
+        foreach (var gap in s.CanvasSourceGaps.Where(g => Matches(g.Name, g.File ?? "") || (g.Key is not null && Names.Equals(g.Key, spec.Name))))
+            Unknown(spec.Name, gap.File ?? s.ManifestFile, "Formula source unavailable for canvas app.");
         foreach (var f in formulas)
             foreach (Match token in FormulaTokens().Matches(f.Formula))
                 if (token.ValueSpan[0] == '"')
@@ -449,15 +457,18 @@ public sealed partial class PlanConform
         var files = FlowTestFiles.Find(folder).Select(f => (Path: Path.GetRelativePath(folder, f).Replace('\\', '/'), Flow: FlowTestFile.Load(f).Flow)).ToList();
         foreach (var t in contracts)
         {
-            static bool Matches(Workflow flow, string selector) => Names.Equals(flow.Name, selector) ||
-                (Guid.TryParse(flow.Id, out var own) && Guid.TryParse(selector, out var id) && own == id);
-            var selected = flows.Where(f => Matches(f, t.Flow)).ToList();
+            static bool MatchesContract(Workflow flow, string selector) => Names.Equals(flow.Name, selector)
+                || (Guid.TryParse(flow.Id, out var own) && ((Guid.TryParse(selector, out var id) && own == id)
+                    || Names.Equals(PlanAuthoring.GuidToken(own.ToString("D")), selector)));
+            static bool MatchesRunner(Workflow flow, string reference) => flow.Name == reference
+                || (Guid.TryParse(flow.Id, out var own) && Guid.TryParse(reference, out var id) && own == id);
+            var selected = flows.Where(f => MatchesContract(f, t.Flow)).ToList();
             if (selected.Count != 1)
             {
                 Add("C070", "flow-test-target", t.Flow, "one cloud flow", $"{selected.Count} matching flows", "flowtests");
                 continue;
             }
-            var matches = files.Where(f => Matches(selected[0], f.Flow) && (t.File == null || Names.Equals(t.File, f.Path))).ToList();
+            var matches = files.Where(f => MatchesRunner(selected[0], f.Flow) && (t.File == null || Names.Equals(t.File, f.Path))).ToList();
             if (matches.Count == 0) Add("C070", "missing-flow-test", t.Flow, t.File ?? "flow test", "missing", "flowtests", "Medium");
             foreach (var name in t.RequiredCases ?? [])
                 if (!matches.Any(f => Names.Equals(f.Path, name) || Names.Equals(f.Path[..^".flowtest.json".Length], name)))

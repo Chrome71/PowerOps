@@ -1,7 +1,6 @@
 using PowerOps.Core.Deploy;
 using PowerOps.Core.Drift;
 using PowerOps.Core.Model;
-using PowerOps.Tests.Shared;
 
 namespace PowerOps.Cli.Tests;
 
@@ -36,7 +35,8 @@ public class A03LiveJoinAndBatchShimTests
         {
             if (query.Contains("rootcomponentbehavior", StringComparison.Ordinal))
             {
-                return membership ?? new(200, $$"""{"value":[{"solutioncomponentid":"{{CompRowId:D}}","solutionid":"{{SolId:D}}","componenttype":1,"objectid":"{{OldTableId:D}}","rootsolutioncomponentid":null,"rootcomponentbehavior":0}]}""", false);
+                // Documented Dataverse FetchXML shape: _solutionid_value lookup and omitted null rootsolutioncomponentid.
+                return membership ?? new(200, $$"""{"value":[{"solutioncomponentid":"{{CompRowId:D}}","_solutionid_value":"{{SolId:D}}","componenttype":1,"objectid":"{{OldTableId:D}}","rootcomponentbehavior":0}]}""", false);
             }
 
             return new(200, $$"""{"value":[{"componenttype":1,"objectid":"{{OldTableId:D}}","rootsolutioncomponentid":null}]}""", false);
@@ -56,16 +56,46 @@ public class A03LiveJoinAndBatchShimTests
     }
 
     [Fact]
-    public void ReadTarget_joins_live_table_membership_and_metadata_to_detect_same_count_replacement()
+    public void ReadTarget_production_default_withholds_unqualified_table_mapping()
     {
-        var reader = Reader(uri => BaseReads(uri));
+        var calls = new List<Uri>();
+        var reader = Reader(uri =>
+        {
+            calls.Add(uri);
+            return BaseReads(uri);
+        });
+
         var target = reader.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], []);
+
+        Assert.Empty(target.TableMaps);
+        Assert.DoesNotContain(calls, u => u.AbsolutePath.EndsWith("/EntityDefinitions", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ReadTarget_opt_in_batches_entity_metadata_and_accepts_documented_fetchxml_shape()
+    {
+        var entityQueries = new List<string>();
+        var reader = Reader(uri =>
+        {
+            if (uri.AbsolutePath.EndsWith("/EntityDefinitions", StringComparison.Ordinal))
+            {
+                entityQueries.Add(Uri.UnescapeDataString(uri.Query));
+            }
+
+            return BaseReads(uri);
+        });
+
+        var target = reader.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], [], enableTableMapping: true);
+
+        var query = Assert.Single(entityQueries);
+        Assert.Contains($"$filter=MetadataId eq {OldTableId:D}", query);
 
         var map = Assert.Single(target.TableMaps);
         Assert.Equal(EnvId, map.EnvironmentId);
         Assert.Equal("ContosoApp", map.Solution);
         var table = Assert.Single(map.Tables);
         Assert.Equal(OldTableId, table.ObjectId);
+        Assert.Null(table.ParentId);
         Assert.Equal("demo_OldTable", table.SchemaName);
 
         var incoming = new Solution(
@@ -86,15 +116,19 @@ public class A03LiveJoinAndBatchShimTests
     }
 
     [Fact]
-    public void ReadTarget_fails_closed_when_metadata_is_paged_or_errors()
+    public void ReadTarget_fails_closed_when_metadata_is_paged_null_named_or_errors()
     {
         var paged = Reader(uri => BaseReads(uri, metadata: new(200, """{"@odata.nextLink":"https://next","value":[]}""", false)));
-        var targetPaged = paged.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], []);
-        Assert.Empty(targetPaged.TableMaps);
+        Assert.Empty(paged.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], [], enableTableMapping: true).TableMaps);
+
+        var nullName = Reader(uri => BaseReads(uri, metadata: new(200, $$"""{"value":[{"MetadataId":"{{OldTableId:D}}","LogicalName":null,"SchemaName":"demo_OldTable"}]}""", false)));
+        Assert.Empty(nullName.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], [], enableTableMapping: true).TableMaps);
+
+        var blankName = Reader(uri => BaseReads(uri, metadata: new(200, $$"""{"value":[{"MetadataId":"{{OldTableId:D}}","LogicalName":"demo_oldtable","SchemaName":"   "}]}""", false)));
+        Assert.Empty(blankName.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], [], enableTableMapping: true).TableMaps);
 
         var failed = Reader(uri => BaseReads(uri, metadata: new(500, "err", false)));
-        var targetFailed = failed.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], []);
-        Assert.Empty(targetFailed.TableMaps);
+        Assert.Empty(failed.ReadTarget(EnvId.ToString("D"), ["ContosoApp"], [], enableTableMapping: true).TableMaps);
     }
 
     [Theory]
@@ -107,6 +141,25 @@ public class A03LiveJoinAndBatchShimTests
     {
         Assert.True(PacRunner.IsBatchShim(shim));
         Assert.NotNull(PacRunner.UnsafeBatchArgument(shim, ["org", "who", "--environment", badArg]));
+    }
+
+    [Fact]
+    public void PacRunner_batch_shim_refusal_reports_not_started_and_refused()
+    {
+        var dir = Directory.CreateTempSubdirectory("powerops-shim-").FullName;
+        try
+        {
+            var shim = Path.Combine(dir, "pac.cmd");
+            File.WriteAllText(shim, "@echo off\r\n");
+            var res = new PacRunner(shim).Run(["solution", "import", "--path", "C:\\R&D\\a.zip"]);
+            Assert.False(res.Started);
+            Assert.True(res.Refused);
+            Assert.Contains("metacharacter", res.Stderr);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Theory]
