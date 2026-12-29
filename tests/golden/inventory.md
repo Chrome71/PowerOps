@@ -275,7 +275,10 @@ None.
 
 ### notRead
 
-None.
+| Not read |
+|---|
+| canvas app 'cat\_powerappsgithubalm\_742d6' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported |
+| canvas app 'cat\_poweropsadmin\_3c171' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported |
 
 ## tests/fixtures/alm-sample (ALMAcceleratorSampleSolution)
 

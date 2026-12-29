@@ -119,7 +119,6 @@ public static class DriftCommand
             catch (DriftReadException ex)
             {
                 error.WriteLine($"error: --env {i + 1}: {TextReport.Clean(ex.Message)}");
-                DeployCommand.Forward(error, ex.Forwarded);
                 return ex.ExitCode;
             }
         }

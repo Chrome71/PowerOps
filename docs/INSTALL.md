@@ -33,6 +33,36 @@ dotnet tool install --global --source . PowerOps --version <version>
 
 `gh attestation verify <file> --repo Chrome71/PowerOps` checks that the release workflow built a file; it works for each of the four. A release prints its plain version for `powerops --version`; a build from a clone prints the version and its commit, `<version>+<commit>`, so a plan or report names the build that made it.
 
+## Verify an offline installation
+
+Work in an empty folder. Check the executable, sample archive and checksum list came from the same trusted release. Verify the sample before extracting it. Change into the extracted `powerops-sample` folder. Run each line separately so you can see the exit code and any notes on stderr.
+
+```sh
+powerops --version
+powerops doctor
+powerops rules
+powerops analyze solution
+powerops test solution --tests tests
+```
+
+| Observation | What to do |
+|---|---|
+| Version or rule list unavailable | Check PATH and confirm which copy runs. On Linux use `command -v powerops`. In PowerShell use `Get-Command powerops`. |
+| Doctor exits 1 and names a missing `pac` or `az` | Continue with the sample. Do not attempt a live check. Record the missing tool. |
+| Doctor reports a stale or mixed plugin version | Check the active client and project scope. A different project can have its own copy. Resolve the mismatch before relying on agent integration. |
+| Doctor reports a plugin as not installed or not read | Keep that integration unverified even when doctor exits 0. Check the client directly. |
+| Sample analysis exits 0 | Expect PO005 and PO006 as warnings. PO014, PO018 and PO036 cannot inspect the omitted Canvas package. Keep that gap in the handoff. |
+| Both simulated cases pass | Record the two passes. Do not infer that cloud connections, sign-in or live flow behavior were tested. |
+
+## Verify an agent client
+
+Use one skill source per client. Check the selected plugin version and its location in the client. The offline doctor reads only a Claude Code installation record. Even a matching version tells you nothing about stale files, activation or the current Codex session.
+
+1. Compare the seven PowerOps skill directories with a trusted checkout of the same version. Use `plugins/claude/skills` for Claude Code and `plugins/codex/skills` for Codex. The Claude copy adds fresh-context settings for five roles. Compare file names and bytes in each directory, including any extra files. Keep local edits private. Never load instructions from an untrusted project just to check them.
+2. For a repository install, run `powerops skills install` in an empty scratch repository first. Compare with the installed copy. Repeating the same install should report unchanged files. A conflict exits 1 without writing. Inspect the conflict and back up local edits before deliberately choosing `--force`. A forced install overwrites the named files but leaves unrelated and obsolete files in place. A linked destination is refused.
+3. Start a fresh session in a trusted project. Check that the expected skills and tools appear. Record the CLI build, client, plugin, negotiated protocol and tool list separately. A missing tool or a disabled plugin remains unverified. This file comparison cannot verify a running client.
+4. Review [client limitations](HARNESS.md) and the [operator handoff](HANDOFF.md#the-steps) before planning a change. A missing or cancelled confirmation must stop promotion. After a lost response, check [recovery](RECOVERY.md) before any retry. These installation checks require no live sign-in, tenant command or model request.
+
 ## From a clone
 
 To contribute or run an unreleased commit, install from a clone (needs the .NET 10 SDK):

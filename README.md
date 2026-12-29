@@ -4,7 +4,7 @@
 
 Offline-first CLI and agent toolkit for Microsoft Power Platform on Windows and Linux. Works alongside `pac`—never replaces it.
 
-**Status:** v1.0.0 released.
+**Status:** v1.0.0 released. This checkout also contains unreleased commands and schema changes. Verify the executable and its help before using the examples.
 
 ## What it does
 
@@ -35,7 +35,10 @@ Power Platform. If a step fails, read https://github.com/Chrome71/PowerOps/blob/
    `claude plugin marketplace add Chrome71/PowerOps`, then `claude plugin install powerops@powerops`.
    Codex: `codex plugin marketplace add Chrome71/PowerOps`, then `codex plugin add powerops@powerops`.
    Any other agent: `powerops skills install` in my repo. Use the plugin or the repo copy, not both.
-3. Run `powerops --version`, `powerops doctor`, and `powerops rules`; all must exit 0.
+3. Run `powerops --version` and `powerops rules`. Both should exit 0. Report the exact version.
+4. Run `powerops doctor` offline and read each result. Exit 1 can mean pac or az is missing.
+   In that case continue with offline checks and tell me which operations remain unavailable.
+   Report any plugin version mismatch. Do not treat installation records as proof a plugin loaded.
 Never ask me for, or handle, passwords, keys or tokens: I sign in to pac and az myself. Write
 nothing to a Power Platform environment. Ask me before changing anything outside this install,
 such as my PATH or shell profile. Last, report what you installed and what is left for me to do,
@@ -47,7 +50,8 @@ such as starting a new agent session so the plugin loads.
 ## Quick start
 
 ```sh
-powerops doctor                      # check local CLI, pac, az, and plugins (offline)
+powerops --version                   # identify the executable on PATH
+powerops doctor                      # offline. Read the individual results, including any missing tools
 powerops analyze path/to/solution.zip
 ```
 
@@ -58,17 +62,21 @@ powerops analyze solution
 powerops test solution --tests tests
 ```
 
-Expected output: `analyze` ends with `1 solution, 0 errors, 2 warnings` (PO005 and PO006); `test` ends with `2 tests: 2 passed, 0 failed, 0 unmocked, 0 unsupported`.
+Both sample commands exit 0. Analysis reports `1 solution, 0 errors, 2 warnings` (PO005 and PO006). Read stderr too. The sample omits the Canvas package, so PO014, PO018 and PO036 could not inspect it. The test summary should read `2 tests: 2 passed, 0 failed, 0 unmocked, 0 unsupported`. These simulations establish only the cases in the sample.
 
-For CI/CD, use the [GitHub Action](docs/GITHUB-ACTION.md) (job summary, annotations, SARIF upload, and PR comments).
+If `doctor` exits 1, check the [installation guide](docs/INSTALL.md#verify-an-offline-installation). Missing `pac` or `az` leaves these offline commands available.
+
+The [GitHub Action](docs/GITHUB-ACTION.md) provides summaries, annotations, SARIF and PR comments. A [read-only CI example](docs/examples/read-only-ci.md) runs on a Linux worker outside GitHub.
 
 <details>
-<summary>Build and run from a clone in any CI system</summary>
+<summary>Historical clone example for read-only CI</summary>
+
+The example uses the same pre-release commit as the workflow samples. It lacks the current release checks. For new builds, prefer the [read-only CI example](docs/examples/read-only-ci.md) with a verified tool. If reproducing this older example, use a disposable runner and keep any results private.
 
 ```sh
 po="$(mktemp -d)"
 git clone https://github.com/Chrome71/PowerOps.git "$po/PowerOps"
-git -C "$po/PowerOps" checkout cbc31e7a059d83da172d30128c98f5152afcb6e8 # main on 2026-11-10; pin the newest commit of main
+git -C "$po/PowerOps" checkout cbc31e7a059d83da172d30128c98f5152afcb6e8 # historical source example only
 dotnet pack "$po/PowerOps/src/PowerOps.Cli" -c Release -o "$po/PowerOps/artifacts"
 dotnet tool install --global --source "$po/PowerOps/artifacts" PowerOps
 powerops analyze solutions --format sarif --out powerops.sarif # solutions: the folder that holds your solutions
@@ -90,7 +98,7 @@ Read-only and offline by default. Only `deploy apply --apply` and `settings appl
 | [`deploy apply`](docs/COMMANDS.md#deploy-apply) | Imports a reviewed plan; refuses if the target or files changed |
 
 <details>
-<summary>More commands (15): planning, settings, drift, inventory, and agent plumbing</summary>
+<summary>More commands (18): planning, settings, drift, inventory, and agent plumbing</summary>
 
 | Command | What it does |
 |---|---|
@@ -98,6 +106,9 @@ Read-only and offline by default. Only `deploy apply --apply` and `settings appl
 | [`inventory`](docs/COMMANDS.md#inventory) | Lists connectors and premium licence drivers |
 | [`dlp`](docs/COMMANDS.md#dlp) | Evaluates solution connectors against a dated DLP policy snapshot |
 | [`drift`](docs/COMMANDS.md#drift) | Compares one solution across environments or saved snapshots |
+| [`conform`](docs/COMMANDS.md#conform) | Compares a plan contract with an exported solution and lists missing evidence |
+| [`plan init`](docs/COMMANDS.md#plan-and-skills) | Creates a draft plan and decision journal |
+| [`plan log`](docs/COMMANDS.md#plan-and-skills) | Records a decision or updates a draft contract |
 | [`plan status`](docs/COMMANDS.md#plan-and-skills) | Checks every plan under `docs/plans/` |
 | [`plan sign-off`](docs/COMMANDS.md#plan-and-skills) | Writes status, date, and body hash into a plan header |
 | [`plan facts`](docs/COMMANDS.md#plan-and-skills) | Prints environment and solution names as JSON |

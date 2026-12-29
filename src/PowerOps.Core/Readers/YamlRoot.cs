@@ -1,5 +1,7 @@
 using System.Xml.Linq;
 
+using PowerOps.Core.Model;
+
 namespace PowerOps.Core.Readers;
 
 /// <summary>
@@ -37,6 +39,26 @@ internal sealed class YamlRoot
 
     public ReadBudget Budget { get; }
 
+    /// <summary>The facts of each cloud flow definition, by path, read once for every solution of the root (see <see cref="SolutionFiles.Flows"/>).</summary>
+    public Dictionary<string, FlowFacts> Flows { get; } = new(StringComparer.Ordinal);
+
+    private readonly Dictionary<(string File, string App), IReadOnlyList<CanvasPackageHost>> _hosts = [];
+
+    /// <summary>
+    /// The hosts of one unpacked package entry (`Properties.json` or `References/DataSources.json` below <paramref name="package"/>), parsed and charged to the budget once
+    /// however many solutions of the root list the app; callers must not change the list.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The message starts with <paramref name="file"/>.</exception>
+    public IReadOnlyList<CanvasPackageHost> PackageHosts(string file, string app, string package)
+    {
+        if (!_hosts.TryGetValue((file, app), out var hosts))
+        {
+            _hosts[(file, app)] = hosts = CanvasSource.Hosts(ReadText(file), app, package, file[(package.Length + 1)..], file, Budget).AsReadOnly();
+        }
+
+        return hosts;
+    }
+
     /// <summary>Adds the full path (forward slashes) of each link found under the root that <paramref name="belongs"/> accepts (given as a root-relative path) to <paramref name="sink"/>, once per link even when several solutions of the root claim it.</summary>
     public void ReportLinks(Func<string, bool> belongs, ICollection<string> sink)
     {
@@ -47,6 +69,33 @@ internal sealed class YamlRoot
     }
 
     public string Folder { get; }
+
+    /// <summary>
+    /// True when the folder of the listed <paramref name="file"/> holds a folder named <paramref name="name"/> (no wildcards; matched without case, as <see cref="Paths"/> is)
+    /// that is a real folder, not a link, and has no link below it. The file's own folder is real, as files are listed without following links.
+    /// </summary>
+    public bool HasFolderNextTo(string file, string name)
+    {
+        var slash = file.LastIndexOf('/');
+        if (!Paths.ContainsKey(file) || name.Length == 0 || name.IndexOfAny(['*', '?', '/', '\\']) >= 0 || SolutionDiscovery.Skipped.Contains(name))
+        {
+            return false;
+        }
+
+        // The discovery options skip links (reparse points) and match without case.
+        var parent = slash < 0 ? Folder : System.IO.Path.Combine(Folder, file[..slash]);
+        foreach (var dir in Directory.EnumerateDirectories(parent, name, SolutionDiscovery.Options))
+        {
+            var spelled = System.IO.Path.GetFileName(dir);
+            var below = (slash < 0 ? "" : file[..(slash + 1)]) + spelled + "/";
+            if (spelled.Equals(name, StringComparison.OrdinalIgnoreCase) && !_links.Any(l => l.StartsWith(below, StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>All files as relative forward-slash paths, keyed case-insensitively, in ordinal order.</summary>
     public Dictionary<string, string> Paths { get; } = new(StringComparer.OrdinalIgnoreCase);

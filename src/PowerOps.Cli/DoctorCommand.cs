@@ -73,7 +73,7 @@ public static class DoctorCommand
             azFound ? new("az", "az", "ok", "found on PATH")
                 : new("az", "az", "missing", "needed by drift, deploy and the licence read. Install the Azure CLI and sign in with az login."),
         };
-        checks.AddRange(Plugins(host.PluginRecord));
+        checks.AddRange(Plugins(host.PluginRecord, host.Version));
         if (!live)
         {
             return checks;
@@ -132,7 +132,7 @@ public static class DoctorCommand
             .Select(l => l.Split('|'))
             .Select(cells => (cells[1].Trim().Trim('`'), cells[2].Trim()))];
 
-    private static IEnumerable<DoctorCheck> Plugins(string record)
+    private static IEnumerable<DoctorCheck> Plugins(string record, string toolVersion)
     {
         if (!File.Exists(record))
         {
@@ -144,15 +144,38 @@ public static class DoctorCommand
             return [new("powerops-plugin", "powerops plugin", "not-read", PluginShape), new("microsoft-plugins", "Microsoft plugins", "not-read", PluginShape)];
         }
 
-        var ours = installs.Where(i => i.Id == "powerops@powerops").Select(i => $"{i.Version} ({i.Scope})").Distinct().ToList();
+        var ours = installs.Where(i => i.Id == "powerops@powerops").Select(i => (i.Version, i.Scope)).Distinct().ToList();
         var microsoft = installs.Where(i => MicrosoftMarketplaces.Contains(i.Id[(i.Id.LastIndexOf('@') + 1)..]))
             .GroupBy(i => i.Id, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => $"{g.Key} {string.Join("/", g.Select(i => i.Version).Distinct())}").ToList();
         return
         [
-            ours.Count > 0 ? new("powerops-plugin", "powerops plugin", "ok", TextReport.Clean(string.Join(", ", ours) + " installed in Claude Code")) : OursMissing,
+            PowerOpsPlugin(ours, toolVersion),
             microsoft.Count > 0 ? new("microsoft-plugins", "Microsoft plugins", "ok", TextReport.Clean(string.Join(", ", microsoft))) : MicrosoftMissing,
         ];
+    }
+
+    // A record can cover several projects. Never open the paths it names or infer which copy is active.
+    private static DoctorCheck PowerOpsPlugin(IReadOnlyList<(string Version, string Scope)> records, string toolVersion)
+    {
+        if (records.Count == 0)
+        {
+            return OursMissing;
+        }
+
+        static bool Unusable(string value) => value.Length == 0 || value.Any(char.IsWhiteSpace) || TextReport.CleanRedacted(value) != value;
+        if (records.Any(r => Unusable(r.Version) || Unusable(r.Scope)))
+        {
+            return new("powerops-plugin", "powerops plugin", "not-read", "The PowerOps plugin record has an unreadable version or scope.");
+        }
+
+        // A clone appends the build commit to the CLI version. The shipped plugins carry the release version.
+        var release = toolVersion.Split('+', 2)[0];
+        var labels = string.Join(", ", records.Select(r => $"{r.Version} ({r.Scope})"));
+        const string Limit = "Plugin files and activation were not checked.";
+        return records.All(r => r.Version == release)
+            ? new("powerops-plugin", "powerops plugin", "ok", $"{labels} recorded in Claude Code. {Limit}")
+            : new("powerops-plugin", "powerops plugin", "failed", $"{labels} recorded in Claude Code. Expected {release} in every recorded scope. Check which copy this project uses. {Limit}");
     }
 
     private static readonly DoctorCheck OursMissing = new("powerops-plugin", "powerops plugin", "not-installed",

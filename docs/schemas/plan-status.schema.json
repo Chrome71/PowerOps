@@ -16,7 +16,7 @@
         "properties": {
           "path": { "type": "string", "description": "Plan folder, relative to the working folder." },
           "status": { "type": ["string", "null"], "description": "draft, approved, signed-off, implementing or done; null when the header is malformed." },
-          "review": { "type": ["string", "null"], "description": "pending, done or skipped; null when the header is malformed." },
+          "review": { "type": ["string", "null"], "description": "none, pending, done or skipped; null when the header is malformed." },
           "signedOff": { "type": ["string", "null"], "description": "Sign-off date from the header (yyyy-MM-dd), or null. Says nothing about validity: see signOff." },
           "signOff": { "enum": ["valid", "none", "changed", "without-tool", "unread"], "description": "Whether the plan has a valid sign-off: valid when signed-off, implementing or done matches its recorded body hash; none when draft or approved; changed when the body changed since sign-off; without-tool when signed-off, implementing or done lacks signed-off or signed-off-hash; unread when plan.md could not be read or its header is malformed." },
           "environment": { "type": ["string", "null"], "description": "The header's environment: its role (Dev, Test or Prod), or a name in a plan written before M77; null when not set." },
@@ -25,6 +25,16 @@
           "openQuestions": { "type": "integer", "description": "Number of items under Open questions." },
           "adminQuestions": { "type": "integer", "description": "Number of items under Questions for your admin." },
           "bodyHash": { "type": ["string", "null"], "description": "SHA-256 hash of the plan body, or null when the header is malformed." },
+          "next": {
+            "type": "object",
+            "required": ["action", "command", "reason", "blockedBy"],
+            "properties": {
+              "action": { "type": "string" },
+              "command": { "type": ["string", "null"] },
+              "reason": { "type": "string" },
+              "blockedBy": { "type": "array", "items": { "type": "string" } }
+            }
+          },
           "reports": {
             "type": "array",
             "description": "The agent reports found in the plan folder, in this order when present: review.md, security-solution.md, verify.md. Empty when there is none. A report's state or staleness is never a violation: a stale plan (stale) or a stale solution (solutionStale) only warns.",
@@ -37,7 +47,8 @@
                 "stale": { "type": ["boolean", "null"], "description": "True when the plan body changed since the report was written, that is, the report's 'plan-hash:' differs from bodyHash. It says nothing about the solution: see solutionStale for that. Null when the report or the plan has no hash, or the file was not read." },
                 "input": { "type": ["string", "null"], "description": "For security-solution.md and verify.md: the value of the 'input:' line in the report's first six lines when it is a relative path (1 to 260 characters after one trailing '/' is dropped, no control character, no ':' or '\\', not starting with '/', and no empty, '.' or '..' segment between '/'), else null. A present line that is not such a path also adds a warning. Always null for review.md." },
                 "solutionHash": { "type": ["string", "null"], "description": "For security-solution.md and verify.md: the value of the 'solution-hash:' line in the report's first six lines when it is 64 lowercase hex characters, else 'unknown' (no line, a malformed value, a report from before the line existed, or a file that was not read). Always null for review.md." },
-                "solutionStale": { "type": ["boolean", "null"], "description": "For security-solution.md and verify.md: true when the solution the report's input names now has another digest than its solution-hash, false when it has the same, null when nothing was compared: a report without a valid input and solution-hash, or a solution that is not there or could not be read (a warning says why, except for a path that is not there). Always null for review.md." }
+                "solutionStale": { "type": ["boolean", "null"], "description": "For security-solution.md and verify.md: true when the solution the report's input names now has another digest than its solution-hash, false when it has the same, null when nothing was compared: a report without a valid input and solution-hash, or a solution that is not there or could not be read (a warning says why, except for a path that is not there). Always null for review.md." },
+                "openHigh": { "type": ["integer", "null"], "minimum": 0, "description": "Number of findings under a '### High' heading (outside fenced code blocks) whose first '- Resolution:' line does not start with a closing word; null when the report file was not read." }
               }
             }
           },

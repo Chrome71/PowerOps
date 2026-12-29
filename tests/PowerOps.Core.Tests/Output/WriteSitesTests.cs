@@ -23,6 +23,8 @@ public class WriteSitesTests
         ["src/PowerOps.Cli/McpCommand.cs: FileAccess.Write"] = 1,
 
         // Folders only: `skills install` and `drift --save` make the folder, then write the files in it through SafeWrite.
+        // plan init creates the requested folder after both file targets pass SafeWrite.Refusal.
+        ["src/PowerOps.Core/Plans/PlanAuthoring.cs: Directory.CreateDirectory"] = 1,
         ["src/PowerOps.Cli/SkillsCommand.cs: Directory.CreateDirectory"] = 1,
         ["src/PowerOps.Cli/DriftCommand.cs: Directory.CreateDirectory"] = 1,
 

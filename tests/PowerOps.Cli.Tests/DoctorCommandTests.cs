@@ -15,7 +15,7 @@ public sealed class DoctorCommandTests : IDisposable
 
     private const string Record = """
         {"version": 2, "plugins": {
-          "powerops@powerops": [{"scope": "user", "version": "0.1.0", "installPath": "/x/powerops"}],
+          "powerops@powerops": [{"scope": "user", "version": "0.0.0-test", "installPath": "/x/powerops"}],
           "model-apps@power-platform-skills": [{"scope": "user", "version": "2.19.0", "installPath": "/x/model-apps"}],
           "dataverse@dataverse-skills": [{"scope": "project", "version": "1.16.1", "installPath": "/x/dv", "projectPath": "/p"}, {"scope": "project", "version": "1.16.1", "installPath": "/x/dv", "projectPath": "/q"}],
           "ponytail@ponytail": [{"scope": "user", "version": "5.3.3", "installPath": "/x/ponytail"}]
@@ -111,15 +111,62 @@ public sealed class DoctorCommandTests : IDisposable
         Assert.Empty(_pacCalls);
         Assert.Empty(_azCalls);
         Assert.Contains("pac: ok - found on PATH\naz: ok - found on PATH\n", output);
-        Assert.Contains("powerops plugin: ok - 0.1.0 (user) installed in Claude Code\nMicrosoft plugins: ok - dataverse@dataverse-skills 1.16.1, model-apps@power-platform-skills 2.19.0\n", output);
+        Assert.Contains("powerops plugin: ok - 0.0.0-test (user) recorded in Claude Code. Plugin files and activation were not checked.\nMicrosoft plugins: ok - dataverse@dataverse-skills 1.16.1, model-apps@power-platform-skills 2.19.0\n", output);
         Assert.DoesNotContain("ponytail", output);
         Assert.DoesNotContain("/x/", output);
+    }
+
+    [Theory]
+    [InlineData("1.0.0", "1.0.0", "ok", 0)]
+    [InlineData("1.0.0+27fe499", "1.0.0", "ok", 0)]
+    [InlineData("1.0.0", "0.1.0", "failed", 1)]
+    [InlineData("1.0.0+27fe499", "1.0.1", "failed", 1)]
+    [InlineData("1.0.0", "", "not-read", 0)]
+    [InlineData("1.0.0", " ", "not-read", 0)]
+    [InlineData("1.0.0", "1.0.0 ", "not-read", 0)]
+    public void A_record_is_checked_against_the_CLI_release_without_loading_plugins(string cli, string plugin, string status, int exit)
+    {
+        var record = JsonSerializer.Serialize(new
+        {
+            version = 2,
+            plugins = new Dictionary<string, object>
+            {
+                ["powerops@powerops"] = new[] { new { scope = "user", version = plugin, installPath = "private-installation" } },
+            },
+        });
+        var (code, output, _) = Run(Host(Plugins(record), FakeTools()) with { Version = cli }, args: ["--format", "json"]);
+        using var json = JsonDocument.Parse(output);
+        var check = json.RootElement.GetProperty("checks").EnumerateArray().Single(r => r.GetProperty("id").GetString() == "powerops-plugin");
+        Assert.Equal(exit, code);
+        Assert.Equal(status, check.GetProperty("status").GetString());
+        Assert.DoesNotContain("private-installation", output);
+        if (status == "ok")
+        {
+            Assert.Contains("files and activation were not checked", check.GetProperty("detail").GetString());
+        }
+
+        Assert.Empty(_pacCalls);
+        Assert.Empty(_azCalls);
+    }
+
+    [Fact]
+    public void A_matching_scope_cannot_hide_a_different_version_elsewhere()
+    {
+        const string Mixed = """{"version":2,"plugins":{"powerops@powerops":[{"version":"1.0.0","scope":"user"},{"version":"0.1.0","scope":"project","projectPath":"private-project"}]}}""";
+        var (code, output, _) = Run(Host(Plugins(Mixed), FakeTools()) with { Version = "1.0.0" });
+        Assert.Equal(1, code);
+        Assert.Contains("powerops plugin: failed", output);
+        Assert.Contains("0.1.0 (project)", output);
+        Assert.Contains("1.0.0 (user)", output);
+        Assert.DoesNotContain("private-project", output);
+        Assert.Empty(_pacCalls);
+        Assert.Empty(_azCalls);
     }
 
     [Fact]
     public void Plain_doctor_matches_the_goldens()
     {
-        // pac and az not found and no Microsoft plugin, so the goldens hold missing and not-installed lines with their next steps.
+        // Include a stale PowerOps version, missing tools and an absent Microsoft plugin.
         const string NoMicrosoft = """{"version": 2, "plugins": {"powerops@powerops": [{"scope": "user", "version": "0.1.0"}]}}""";
         var text = Run(Host(Plugins(NoMicrosoft)));
         var json = Run(Host(Plugins(NoMicrosoft)), args: ["--format", "json"]);
@@ -283,12 +330,12 @@ public sealed class DoctorCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_control_character_in_a_plugin_version_is_cleaned()
+    public void A_control_character_in_a_plugin_version_cannot_supply_a_match()
     {
         var (_, output, _) = Run(Host(Plugins("""{"version": 2, "plugins": {"powerops@powerops": [{"scope": "user", "version": "1.0\u001b[2J"}]}}"""), FakeTools()));
 
         Assert.DoesNotContain('\u001b', output); // a char: a culture compare would ignore it
-        Assert.Contains("powerops plugin: ok - 1.0", output);
+        Assert.Contains("powerops plugin: not read", output);
     }
 
     [Fact]

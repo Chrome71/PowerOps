@@ -46,6 +46,7 @@ public class PlanStatusReportTests
 
         Assert.Equal(
             "docs/plans/demo: draft, review pending, 0 open questions, 0 admin questions\n"
+            + "  next approve: Obtain plan approval.\n"
             + "  report review.md: stale (plan) null\n"
             + "  report security-solution.md: state 'ok ::error::forged', stale (plan) null, input null, solution-hash unknown, stale (solution) unknown\n"
             + "  report verify.md: state 'ready', stale (plan) false, input 'a/b', solution-hash unknown, stale (solution) unknown\n"
@@ -88,13 +89,16 @@ public class PlanStatusReportTests
 
         Assert.Equal(
             "docs/plans/a: draft, review pending, 0 open questions, 0 admin questions\n"
+            + "  next approve: Obtain plan approval.\n"
             + "  report review.md: stale (plan) null\n"
             + "  writes writes.md: 1 entry, 1 open cleanup\n"
             + "  warning: review.md has no plan-hash line\n"
             + "docs/plans/b: draft, review pending, 0 open questions, 0 admin questions\n"
+            + "  next approve: Obtain plan approval.\n"
             + "  writes writes.md: not read\n"
             + "  warning: docs/plans/b/writes.md: a binary file, not read\n"
             + "docs/plans/c: draft, review pending, 0 open questions, 0 admin questions\n"
+            + "  next approve: Obtain plan approval.\n"
             + "  writes writes.md: 2 entries, 0 open cleanups\n"
             + "3 plans, 0 violations, 2 warnings\n",
             w.ToString().Replace("\r\n", "\n"));
@@ -128,5 +132,27 @@ public class PlanStatusReportTests
         Assert.Contains("\"signedOff\": \"2026-10-19\",\n      \"signOff\": \"changed\"", json.Replace("\r\n", "\n"));
         Assert.Contains("\"signOff\": \"without-tool\"", json);
         Assert.Contains("\"signOff\": \"unread\"", json);
+    }
+
+    [Fact]
+    public void Json_reports_openHigh_counts_and_null_for_unread_reports()
+    {
+        using var t = new TempFolder();
+        t.Write("docs/plans/open-high/plan.md", Plan("draft", "pending", "# Plan\n"));
+        t.Write("docs/plans/open-high/review.md", "## Findings\n\n### High\n\n#### R1. Clean\n- Resolution: fixed\n");
+        t.Write(
+            "docs/plans/open-high/verify.md",
+            "state: ready\n\n## Findings\n\n### High\n\n#### V1. Open one\n- Resolution: open\n\n#### V2. Closed\n- Resolution: resolved\n\n#### V3. No line\n");
+        t.Write("docs/plans/open-high/security-solution.md", "\0");
+
+        var plans = PlanChecker.Discover(t.Path).Select(f => PlanChecker.Check(f, t.Path)).ToList();
+        var w = new StringWriter();
+        PlanStatusReport.WriteJson(plans, w);
+        using var doc = System.Text.Json.JsonDocument.Parse(w.ToString());
+        var reports = doc.RootElement.GetProperty("plans")[0].GetProperty("reports");
+
+        Assert.Equal(0, reports[0].GetProperty("openHigh").GetInt32());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, reports[1].GetProperty("openHigh").ValueKind);
+        Assert.Equal(2, reports[2].GetProperty("openHigh").GetInt32());
     }
 }

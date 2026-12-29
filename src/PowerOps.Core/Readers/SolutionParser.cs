@@ -9,7 +9,10 @@ using PowerOps.Core.Model;
 
 namespace PowerOps.Core.Readers;
 
-/// <summary>The file-access seam: relative forward-slash paths plus a way to read one as text, and, for the layouts that hold `.msapp` files, a way to open one as raw bytes.</summary>
+/// <summary>
+/// The file-access seam: relative forward-slash paths plus a way to read one as text, and, for the layouts that hold `.msapp` files, a way to open one as raw bytes.
+/// <paramref name="Flows"/> holds the facts read from each cloud flow definition, by path, so workflows naming one file share one parse (a YAML root shares it between its solutions).
+/// </summary>
 internal sealed record SolutionFiles(
     IReadOnlyCollection<string> Paths,
     Func<string, string> ReadText,
@@ -19,7 +22,14 @@ internal sealed record SolutionFiles(
     Func<string, Stream>? OpenRead = null,
     bool IncludeStructure = false,
     ReadBudget? DiffBudget = null,
-    Func<string, string>? ReadDiffText = null);
+    Func<string, string>? ReadDiffText = null,
+    Dictionary<string, FlowFacts>? Flows = null);
+
+/// <summary>The triggers and connection bindings of one cloud flow definition, read once and shared by every workflow that names the file; neither list can be changed.</summary>
+internal sealed record FlowFacts(IReadOnlyList<FlowTriggerInfo> Triggers, IReadOnlyList<FlowConnectionBinding> ConnectionBindings)
+{
+    public static readonly FlowFacts None = new(Array.AsReadOnly(Array.Empty<FlowTriggerInfo>()), Array.AsReadOnly(Array.Empty<FlowConnectionBinding>()));
+}
 
 /// <summary>Parses the files of an unpacked or exported solution; folder and zip differ only in <see cref="SolutionFiles"/>.</summary>
 internal static partial class SolutionParser
@@ -59,7 +69,7 @@ internal static partial class SolutionParser
         // Many references can point at one entry (zip-bomb amplification), so each file is read once.
         var cache = new Dictionary<string, string>(StringComparer.Ordinal);
         var read = files.ReadText;
-        files = files with { ReadText = p => cache.TryGetValue(p, out var text) ? text : cache[p] = read(p) };
+        files = files with { ReadText = p => cache.TryGetValue(p, out var text) ? text : cache[p] = read(p), Flows = files.Flows ?? new(StringComparer.Ordinal) };
 
         var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in files.Paths.OrderBy(p => p, StringComparer.Ordinal))
@@ -154,7 +164,7 @@ internal static partial class SolutionParser
             .Concat((customizations?.Element("CanvasApps")?.Elements("CanvasApp") ?? []).Select(e => (Text: e.ToString(SaveOptions.DisableFormatting), Element: (XElement?)e, File: customizationsPath!)))
             .ToList();
         var canvasSourceDigests = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var (canvasFormulas, canvasWithoutSource, canvasWithoutPackage) = ReadMsapps(
+        var (canvasFormulas, canvasWithoutSource, canvasWithoutPackage, canvasSourceGaps, canvasHosts) = ReadMsapps(
             files, paths, canvasMeta.Select(m => m.Element), files.IncludeStructure ? canvasSourceDigests : null);
 
         var agentConnectionReferences = paths.TryGetValue("Assets/botcomponent_connectionreferenceset.xml", out var agentPath)
@@ -195,7 +205,7 @@ internal static partial class SolutionParser
             .Select(p => { comparedPaths.Add(p); return ReadRole(LoadRoot(files, p, "Role"), p); })
             .Concat((customizations?.Element("Roles")?.Elements("Role") ?? []).Select(e => ReadRole(e, customizationsPath!)))
             .ToList();
-        var roles = allRoles.DistinctBy(r => r.Id).ToList(); // a role once, from the first file that holds it (`X.xml` before `X_managed.xml`, then customizations.xml)
+        var (roles, duplicateRoles) = SelectRoles(allRoles);
         var siteMaps = SiteMaps(false);
 
         var powerPageComponents = paths.Values
@@ -204,8 +214,33 @@ internal static partial class SolutionParser
             .ToList();
 
         var entityXmlCache = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
-        // Table files are read only when an agent tool names a literal entity set (M74), a relationship has a role (M79) or the solution holds a security role (PO034), and then once.
-        var entitySets = new Lazy<Dictionary<string, string>>(() => ReadEntitySets(files, paths, customizations, entityXmlCache));
+        List<TableInfo> tableDetails;
+        List<FieldSecurityProfile> fieldSecurityProfiles;
+        Lazy<Dictionary<string, string>> entitySets;
+        if (files.IncludeStructure)
+        {
+            // Preserve lazy entity reads so diff-budget isolation tests keep charging diff-only Entity.xml reads to DiffBudget.
+            tableDetails = [];
+            fieldSecurityProfiles = [];
+            entitySets = new Lazy<Dictionary<string, string>>(() => ReadEntitySets(files, paths, customizations, entityXmlCache));
+        }
+        else
+        {
+            // Each table file is parsed once, here (C1): the table details, the entity sets of agent tools (M74) and of relationship roles (M79) all come from that one parse.
+            var tableElements = paths.Values.Where(p => EntityPath().IsMatch(p)).Order(StringComparer.Ordinal).Select(p => (Element: LoadXml(files, p), File: p))
+                .Concat((customizations?.Element("Entities")?.Elements("Entity") ?? []).Select(e => (Element: e, File: customizationsPath!)))
+                .ToList();
+            tableDetails = tableElements.SelectMany(t => ReadTables(t.Element, t.File)).ToList();
+            fieldSecurityProfiles = paths.Values
+                .Where(p => FieldSecurityProfilePath().IsMatch(p))
+                .Order(StringComparer.Ordinal)
+                .SelectMany(p => ProfileElements(LoadXml(files, p), p).Select(e => (Element: e, File: p)))
+                .Concat((customizations?.Element("FieldSecurityProfiles")?.Elements("FieldSecurityProfile") ?? []).Select(e => (Element: e, File: customizationsPath!)))
+                .Select(x => ReadFieldSecurityProfile(x.Element, x.File))
+                .DistinctBy(f => f.Id) // a profile once, from the first file that holds it, as for roles
+                .ToList();
+            entitySets = new Lazy<Dictionary<string, string>>(() => EntitySets(tableElements.Select(t => t.Element)));
+        }
         var entitySet = EntitySetOfTable(entitySets);
         var relationships = new List<SolutionRelationship>();
         var navigationProperties = new List<NavigationProperty>();
@@ -331,11 +366,13 @@ internal static partial class SolutionParser
             CanvasAppsWithoutSource = canvasWithoutSource,
             CanvasAppsWithoutPackage = [.. canvasWithoutPackage.Select(a => (a.Name, a.Path))],
             CanvasAppsWithoutPackageKeys = [.. canvasWithoutPackage.Select(a => a.Key)],
+            CanvasSourceGaps = canvasSourceGaps,
             AppModules = appModules,
             SiteMaps = siteMaps,
             CanvasApps = canvasApps,
             Agents = agents,
             Roles = roles,
+            DuplicateRoles = duplicateRoles,
             NavigationProperties = navigationProperties,
             EntitySets = roles.Count > 0 ? entitySets.Value : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
             StructureLoaded = files.IncludeStructure,
@@ -348,7 +385,36 @@ internal static partial class SolutionParser
             CanvasSourceDigests = canvasSourceDigests,
             Both = managedText == "2",
             ManagedVariant = managedVariant,
+            TableDetails = tableDetails,
+            FieldSecurityProfiles = fieldSecurityProfiles,
+            CanvasPackageHosts = CanvasSource.Sorted(canvasHosts),
         };
+    }
+
+    // Keep the first source per ID as before. Only a matching managed sibling is an alternate
+    // version. Two inline entries from the same customizations file are distinct definitions.
+    internal static (List<Role> Selected, List<Role> Duplicates) SelectRoles(IEnumerable<Role> source)
+    {
+        var first = new Dictionary<string, string>();
+        var selected = new List<Role>();
+        var duplicates = new List<Role>();
+        foreach (var role in source)
+        {
+            if (first.TryAdd(role.Id, role.File))
+            {
+                selected.Add(role);
+                continue;
+            }
+
+            var original = first[role.Id];
+            if (original.EndsWith("_managed.xml", StringComparison.OrdinalIgnoreCase) == role.File.EndsWith("_managed.xml", StringComparison.OrdinalIgnoreCase)
+                || !WithoutManaged(original).Equals(WithoutManaged(role.File), StringComparison.OrdinalIgnoreCase))
+            {
+                duplicates.Add(role);
+            }
+        }
+
+        return (selected, duplicates);
     }
 
     private static string WithoutManaged(string path) =>
@@ -749,7 +815,8 @@ internal static partial class SolutionParser
             .Where(c => ((string?)c.Attribute("type"))?.Trim() == "1")
             .Select(c => (string?)c.Attribute("schemaName")));
         var pages = Trimmed(e.Element("appelements")?.Elements("appelement").Select(a => a.Element("canvasappid")?.Element("name")?.Value));
-        var roles = (e.Element("AppModuleRoleMaps")?.Elements("Role") ?? []).Select(r => NormalizeId((string?)r.Attribute("id"))).OfType<string>().ToList();
+        var roleIds = e.Elements("AppModuleRoleMaps").Elements("Role").Select(r => NormalizeId((string?)r.Attribute("id"))).ToList();
+        var roles = roleIds.OfType<string>().ToList();
         var (settingsDigest, digest) = CanonicalXml.AppModuleDigests(e, siteMaps, pages, roles);
         return new(
             Text(e, "UniqueName") ?? throw new InvalidDataException($"{file}: missing UniqueName element."),
@@ -758,26 +825,129 @@ internal static partial class SolutionParser
             file)
         {
             Roles = roles,
+            MissingRoleId = roleIds.Count != roles.Count,
             Tables = tables,
             SettingsDigest = settingsDigest,
             Digest = digest,
         };
     }
 
-    private static Role ReadRole(XElement e, string file)
+    /// <summary>A `Role` element of any layout: <see cref="Role.Privileges"/> and <see cref="Role.PrivilegeDetails"/> come from one pass, so they hold the same names in the same order.</summary>
+    internal static Role ReadRole(XElement e, string file)
     {
         var (settingsDigest, bodyDigest) = CanonicalXml.RoleDigests(e);
-        return new(
-            NormalizeId((string?)e.Attribute("id")) ?? throw new InvalidDataException($"{file}: missing id attribute."),
-            Opt(((string?)e.Attribute("name"))?.Trim()) ?? throw new InvalidDataException($"{file}: missing name attribute."),
-            e.Element("RolePrivileges") is { } privileges ? Trimmed(privileges.Elements("RolePrivilege").Select(p => (string?)p.Attribute("name"))) : null,
-            file)
+        var id = NormalizeId((string?)e.Attribute("id")) ?? throw new InvalidDataException($"{file}: missing id attribute.");
+        var name = Opt(((string?)e.Attribute("name"))?.Trim()) ?? throw new InvalidDataException($"{file}: missing name attribute.");
+        // `RolePrivileges: []` in the YAML layout is an empty list, as `<RolePrivileges />` is; no key at all is unknown.
+        var items = e.Element("RolePrivileges") is { } privileges ? privileges.Elements("RolePrivilege")
+            : YamlXml.HasEmptyList(e, "RolePrivileges") ? []
+            : null;
+        var details = items?
+            .Select(p => (Name: ((string?)p.Attribute("name"))?.Trim(), Level: Opt(((string?)p.Attribute("level"))?.Trim())))
+            .Where(p => !string.IsNullOrEmpty(p.Name))
+            .Select(p => new RolePrivilege(p.Name!, p.Level))
+            .ToList();
+        return new Role(id, name, details?.Select(d => d.Name).ToList(), file)
         {
             PrivilegeLevels = StructuralReader.ReadRolePrivilegeLevels(e),
+            PrivilegeDetails = details,
             SettingsDigest = settingsDigest,
             BodyDigest = bodyDigest,
         };
     }
+
+    /// <summary>
+    /// The tables of `Entity` elements (each `EntityInfo/entity` gives one; none gives none), with the columns of their `attributes/attribute` elements and then <paramref name="moreColumns"/>
+    /// (the YAML layout's `attributes/*.yml`; null when it has no `attributes/` folder). An entity with no name is skipped.
+    /// The columns are null when there is no `attributes` element (nor `attributes: []`) and no <paramref name="moreColumns"/>: a partial export omits them, which is not a table without columns.
+    /// </summary>
+    internal static IEnumerable<TableInfo> ReadTables(XElement entity, string file, IReadOnlyList<XElement>? moreColumns = null)
+    {
+        var infos = entity.Element("EntityInfo")?.Elements("entity").ToList() ?? [];
+        foreach (var info in infos)
+        {
+            if ((Opt(((string?)info.Attribute("Name"))?.Trim()) ?? Text(entity, "Name")) is not { } name)
+            {
+                continue;
+            }
+
+            var own = info.Element("attributes");
+            var more = infos.Count == 1 ? moreColumns : null;
+            var listed = own is not null || more is not null || YamlXml.HasEmptyList(info, "attributes");
+            var columns = listed
+                ? (own?.Elements("attribute") ?? []).Concat(more ?? []).Select(ReadColumn).OfType<ColumnInfo>().ToList()
+                : null;
+            yield return new TableInfo(name, Text(info, "EntitySetName"), Flag(Text(info, "IsAuditEnabled")), columns, file);
+        }
+    }
+
+    private static ColumnInfo? ReadColumn(XElement attribute)
+    {
+        var physical = Opt(((string?)attribute.Attribute("PhysicalName"))?.Trim());
+        // Field security profiles name a column by its logical name, which is the schema name lowercased.
+        return (Text(attribute, "LogicalName") ?? Text(attribute, "Name") ?? physical?.ToLowerInvariant()) is { } name
+            ? new ColumnInfo(name, Flag(Text(attribute, "IsSecured")), Flag(Text(attribute, "IsAuditEnabled"))) { PhysicalName = physical }
+            : null;
+    }
+
+    /// <summary>`1` or `true` is true, `0` or `false` is false (ignoring case); anything else, or no value, is unknown.</summary>
+    internal static bool? Flag(string? value) =>
+        value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ? true
+        : value is "0" || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase) ? false
+        : null;
+
+    /// <summary>The `FieldSecurityProfile` elements of a profile file: its root when that is one profile, or the children of a `FieldSecurityProfiles` root.</summary>
+    /// <exception cref="InvalidDataException">The root is neither; the message starts with <paramref name="file"/>.</exception>
+    internal static IEnumerable<XElement> ProfileElements(XElement root, string file) => root.Name.LocalName switch
+    {
+        "FieldSecurityProfile" => [root],
+        "FieldSecurityProfiles" => root.Elements("FieldSecurityProfile"),
+        _ => throw new InvalidDataException($"{file}: the root element is '{root.Name.LocalName}', not 'FieldSecurityProfile'."),
+    };
+
+    /// <summary>A `FieldSecurityProfile` element: its permissions are the `FieldPermissions/FieldPermission` (child elements) and `Permissions/Permission` (attributes) items, in file order.</summary>
+    internal static FieldSecurityProfile ReadFieldSecurityProfile(XElement e, string file)
+    {
+        var id = NormalizeId((string?)e.Attribute("fieldsecurityprofileid")) ?? throw new InvalidDataException($"{file}: missing fieldsecurityprofileid attribute.");
+        var name = Opt(((string?)e.Attribute("name"))?.Trim()) ?? throw new InvalidDataException($"{file}: missing name attribute.");
+        var permissions = e.Elements()
+            .Where(l => l.Name.LocalName is "FieldPermissions" or "Permissions")
+            .SelectMany(l => l.Elements().Where(p => p.Name.LocalName is "FieldPermission" or "Permission"))
+            .Select(p => new FieldPermission(
+                Value(p, "EntityName") ?? "",
+                Value(p, "AttributeName", "AttributeLogicalName") ?? "",
+                Permission(Value(p, "CanRead")),
+                Permission(Value(p, "CanCreate")),
+                Permission(Value(p, "CanUpdate")))
+            {
+                CanReadUnmasked = Permission(Value(p, "CanReadUnmasked")),
+            })
+            .ToList();
+        return new FieldSecurityProfile(id, name, permissions, file);
+
+        // A child element first (exports), then an attribute (ignoring case for both).
+        static string? Value(XElement p, params string[] names)
+        {
+            foreach (var n in names)
+            {
+                var value = p.Elements().FirstOrDefault(c => c.Name.LocalName.Equals(n, StringComparison.OrdinalIgnoreCase))?.Value
+                    ?? p.Attributes().FirstOrDefault(a => a.Name.LocalName.Equals(n, StringComparison.OrdinalIgnoreCase))?.Value;
+                if (Opt(value?.Trim()) is { } v)
+                {
+                    return v;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    // 4 is allowed and 0 not allowed; exports write the number, and some tools the option's name.
+    private static int? Permission(string? value) =>
+        int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n
+        : string.Equals(value, "Allowed", StringComparison.OrdinalIgnoreCase) ? 4
+        : string.Equals(value, "NotAllowed", StringComparison.OrdinalIgnoreCase) ? 0
+        : null;
 
     // The platform types a SubArea as GenPageId, then Entity, then Page (decisions Q4); names are exact, as XML is case-sensitive.
     private static SiteMap ReadSiteMap(XElement e, string file)
@@ -1116,15 +1286,143 @@ internal static partial class SolutionParser
             throw new InvalidDataException($"{definedIn}: cloud flow '{workflowLabel}' declares {jsonName}, which is missing.");
         }
 
+        var clientData = jsonPath is null ? null : files.ReadText(jsonPath);
+        var facts = category == 5 && clientData is not null ? CachedFlowFacts(files, jsonPath!, clientData) : FlowFacts.None;
         return new Workflow(
             Opt((string?)e.Attribute("WorkflowId")) is { } rawWorkflowId ? Flows.FlowDefinition.NormalizeChildId(rawWorkflowId) : "",
             workflowLabel ?? "",
             category,
             int.TryParse(Text(e, "StateCode"), out var state) ? state : null,
             jsonPath ?? jsonName ?? definedIn,
-            jsonPath is null ? null : files.ReadText(jsonPath),
+            clientData,
             Text(e, "PrimaryEntity") is { } entity && !entity.Equals("none", StringComparison.OrdinalIgnoreCase) ? entity : null,
-            modern);
+            modern)
+        {
+            Triggers = facts.Triggers,
+            ConnectionBindings = facts.ConnectionBindings,
+        };
+    }
+
+    // One parse per definition file, however many workflows name it (H1): the facts are immutable, so every such workflow holds the same lists.
+    private static FlowFacts CachedFlowFacts(SolutionFiles files, string path, string clientData)
+    {
+        if (files.Flows is not { } cache)
+        {
+            return ReadFlowFacts(clientData, path, files.Budget);
+        }
+
+        if (!cache.TryGetValue(path, out var facts))
+        {
+            cache[path] = facts = ReadFlowFacts(clientData, path, files.Budget);
+        }
+
+        return facts;
+    }
+
+    private const int MaxFlowJsonDepth = 256;
+
+    /// <summary>
+    /// The triggers and connection bindings of a cloud flow's `ClientData`. The text stays on the workflow for the rules, which judge it themselves,
+    /// so text that is not a JSON object, not valid JSON, or holding a key that is not valid UTF-16 text gives two empty lists and no refusal; a key of another shape gives nulls.
+    /// Each JSON value counts as one node against <paramref name="budget"/>, in a forward-only pass before the document is built.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The node budget is spent; the message starts with <paramref name="path"/>.</exception>
+    internal static FlowFacts ReadFlowFacts(string clientData, string path, ReadBudget budget)
+    {
+        // Parse takes raw strings, so a BOM that a stream reader would have removed can still be present.
+        var utf8 = Encoding.UTF8.GetBytes(clientData.TrimStart('﻿'));
+        if (!ScanJson(utf8, path, budget))
+        {
+            return FlowFacts.None;
+        }
+
+        var triggers = new List<FlowTriggerInfo>();
+        var bindings = new List<FlowConnectionBinding>();
+        try
+        {
+            using var doc = JsonDocument.Parse(utf8, new JsonDocumentOptions { MaxDepth = MaxFlowJsonDepth });
+            var properties = Prop(doc.RootElement, "properties");
+            if (Prop(properties, "connectionReferences") is { ValueKind: JsonValueKind.Object } references)
+            {
+                foreach (var r in references.EnumerateObject())
+                {
+                    var connection = Prop(r.Value, "connection");
+                    var reference = Str(Prop(connection, "connectionReferenceLogicalName"));
+                    bindings.Add(new FlowConnectionBinding(
+                        r.Name, // a key that is not valid UTF-16 text throws InvalidOperationException
+                        Str(Prop(Prop(r.Value, "api"), "name")),
+                        reference,
+                        // An entry that names a connection reference is bound through it, whatever connection name it also carries.
+                        reference is not null ? null : Str(Prop(connection, "connectionName")) ?? Str(Prop(connection, "name")) ?? Str(Prop(r.Value, "connectionName")),
+                        Str(Prop(r.Value, "runtimeSource"))));
+                }
+            }
+
+            if (Prop(Prop(properties, "definition"), "triggers") is { ValueKind: JsonValueKind.Object } definitions)
+            {
+                foreach (var t in definitions.EnumerateObject())
+                {
+                    var inputs = Prop(t.Value, "inputs");
+                    var parameters = Prop(inputs, "parameters");
+                    triggers.Add(new FlowTriggerInfo(
+                        t.Name,
+                        Str(Prop(t.Value, "type")),
+                        Str(Prop(t.Value, "kind")),
+                        Str(Prop(Prop(inputs, "host"), "operationId")),
+                        Str(Prop(parameters, "subscriptionRequest/entityname")),
+                        Int(Prop(parameters, "subscriptionRequest/message")),
+                        Int(Prop(parameters, "subscriptionRequest/scope"))));
+                }
+            }
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            return FlowFacts.None;
+        }
+
+        return new FlowFacts(triggers.AsReadOnly(), bindings.AsReadOnly());
+
+        static JsonElement? Prop(JsonElement? e, string name) => e is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty(name, out var v) ? v : null;
+
+        static string? Str(JsonElement? e) => e is { } v ? Opt(JsonString(v)?.Trim()) : null;
+
+        static int? Int(JsonElement? e) => e switch
+        {
+            { ValueKind: JsonValueKind.Number } n when n.TryGetInt32(out var i) => i,
+            { ValueKind: JsonValueKind.String } s when int.TryParse(JsonString(s)?.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var i) => i,
+            _ => null,
+        };
+    }
+
+    // As ScanXml: a cheap forward-only pass charges each JSON value to the budget before JsonDocument holds them all. False when the text is not valid JSON
+    // or holds a key, anywhere, that is not valid UTF-16 text (M4); a spent budget is not caught.
+    private static bool ScanJson(byte[] utf8, string path, ReadBudget budget)
+    {
+        var reader = new Utf8JsonReader(utf8, new JsonReaderOptions { MaxDepth = MaxFlowJsonDepth });
+        try
+        {
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    // The reader has checked an unescaped key's UTF-8 already; only an escape can make a lone surrogate, which GetString refuses.
+                    if (reader.ValueIsEscaped)
+                    {
+                        reader.GetString();
+                    }
+                }
+                else if (reader.TokenType is not (JsonTokenType.EndObject or JsonTokenType.EndArray))
+                {
+                    budget.CountNode(path);
+                }
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static EnvironmentVariable ReadEnvironmentVariable(SolutionFiles files, Dictionary<string, string> paths, string path)
@@ -1251,7 +1549,8 @@ internal static partial class SolutionParser
     /// With structure, receives each app's canonical source digest keyed by its metadata `Name`, computed as the YAML layout computes it (the non-`_EditorState` `Src/*.pa.yaml` in ordinal order).
     /// The package itself stays uncompared: its other files (data sources, hosts, properties) are not read.
     /// </param>
-    private static (List<CanvasFormula> Formulas, List<string> WithoutSource, List<(string Name, string Path, string Key)> WithoutPackage) ReadMsapps(
+    private static (List<CanvasFormula> Formulas, List<string> WithoutSource, List<(string Name, string Path, string Key)> WithoutPackage,
+        List<(string? Key, string Name, string? File)> Gaps, List<CanvasPackageHost> Hosts) ReadMsapps(
         SolutionFiles files, Dictionary<string, string> paths, IEnumerable<XElement?> metadata, Dictionary<string, string>? digests = null)
     {
         var apps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1270,24 +1569,26 @@ internal static partial class SolutionParser
         var formulas = new List<CanvasFormula>();
         var withoutSource = new List<string>();
         var withoutPackage = new List<(string Name, string Path, string Key)>();
+        var gaps = new List<(string? Key, string Name, string? File)>();
+        var hosts = new List<CanvasPackageHost>();
         if (files.OpenRead is { } open)
         {
             withoutPackage.AddRange(apps.Where(a => MsappPath().IsMatch(a.Key) && !paths.ContainsKey(a.Key)).OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => (a.Value, a.Key, keys[a.Key])));
             foreach (var msapp in paths.Values.Where(p => MsappPath().IsMatch(p)).Order(StringComparer.Ordinal))
             {
                 var name = apps.GetValueOrDefault(msapp) ?? FileName(msapp);
+                var key = keys.GetValueOrDefault(msapp);
+                var unread = new List<string>();
                 var sources = new List<string>();
-                Action<string, XElement>? collect = digests is null ? null : (entry, doc) =>
+                Action<string, XElement>? collect = digests is null ? null : (_, doc) => sources.Add(CanonicalXml.CanonicalText(doc));
+                var read = CanvasSource.ReadMsapp(ReadCappedBytes(open(msapp), msapp, files.Budget, files.Budget.MaxZipBytes), msapp, name, files.Budget, unread, collect);
+                hosts.AddRange(read.Hosts);
+                // Without source is about `Src/*.pa.yaml` only: the JSON entries read for hosts don't change it.
+                if (read.Formulas is { } found)
                 {
-                    if (!entry.EndsWith("_EditorState.pa.yaml", StringComparison.OrdinalIgnoreCase))
-                    {
-                        sources.Add(CanonicalXml.CanonicalText(doc));
-                    }
-                };
-                if (CanvasSource.ReadMsapp(ReadCappedBytes(open(msapp), msapp, files.Budget, files.Budget.MaxZipBytes), msapp, name, files.Budget, collect) is { } read)
-                {
-                    formulas.AddRange(read);
-                    if (sources.Count > 0 && keys.TryGetValue(msapp, out var key))
+                    formulas.AddRange(found);
+                    gaps.AddRange(unread.Select(member => (key, name, (string?)$"{msapp}: {member}")));
+                    if (sources.Count > 0 && unread.Count == 0 && key is not null)
                     {
                         digests!.TryAdd(key, CanonicalXml.Sha256(string.Join("\n", sources)));
                     }
@@ -1295,11 +1596,12 @@ internal static partial class SolutionParser
                 else
                 {
                     withoutSource.Add(msapp);
+                    gaps.Add((key, name, null));
                 }
             }
         }
 
-        return (formulas, withoutSource, withoutPackage);
+        return (formulas, withoutSource, withoutPackage, gaps, hosts);
 
         // The app's name from its package's file name, for an app whose metadata gives none.
         static string FileName(string path)
@@ -1401,6 +1703,10 @@ internal static partial class SolutionParser
 
     [GeneratedRegex(@"^Roles/[^/]+\.xml$", RegexOptions.IgnoreCase)]
     private static partial Regex RolePath();
+
+    // One profile per file (`FieldSecurityProfiles/<name>.xml`), or all of them in `Other/FieldSecurityProfiles.xml` (pac unpack).
+    [GeneratedRegex(@"^(FieldSecurityProfiles/[^/]+|Other/FieldSecurityProfiles)\.xml$", RegexOptions.IgnoreCase)]
+    private static partial Regex FieldSecurityProfilePath();
 
     [GeneratedRegex(@"^AppModuleSiteMaps/([^/]+)/AppModuleSiteMap(_managed)?\.xml$", RegexOptions.IgnoreCase)]
     private static partial Regex SiteMapPath();

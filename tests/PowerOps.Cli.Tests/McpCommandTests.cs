@@ -27,7 +27,7 @@ public sealed class McpCommandTests : IAsyncLifetime
     private static readonly string DevFile = Path.Combine(Fixtures, "drift", "seed-dev.json");
     private static readonly string TestFile = Path.Combine(Fixtures, "drift", "seed-test.json");
     private static readonly string OrgWho = Path.Combine(Fixtures, "pac", "org-who.txt");
-    private static readonly string[] ToolNames = ["analyze", "rules", "baseline", "diff", "inventory", "dlp", "manifest", "test", "settings_generate", "settings_validate", "plan_status", "plan_facts", "drift", "deploy_plan", "deploy_apply"];
+    private static readonly string[] ToolNames = ["analyze", "rules", "baseline", "diff", "inventory", "dlp", "manifest", "test", "settings_generate", "settings_validate", "conform", "plan_status", "plan_facts", "drift", "deploy_plan", "deploy_apply"];
 
     private const string SolutionTable = """
         Unique Name           Friendly Name                         Version Managed
@@ -137,7 +137,7 @@ public sealed class McpCommandTests : IAsyncLifetime
     private static Fakes DriftFakes() => new() { LiveBehavior = (_, _) => SnapshotFile.Load(TestFile) };
 
     private static DeployTarget ReadTarget(string target, IReadOnlyList<string> solutions, IReadOnlyList<string> dependencies) =>
-        new("Contoso Test", Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001"), [.. solutions.Select(_ => SnapshotFile.Load(TestFile))], dependencies.ToDictionary(d => d, _ => (string?)null));
+        DeployFixtures.SeedTables(new("Contoso Test", Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001"), [.. solutions.Select(_ => SnapshotFile.Load(TestFile))], dependencies.ToDictionary(d => d, _ => (string?)null)));
 
     private static Fakes TargetFakes() => new() { TargetBehavior = ReadTarget };
 
@@ -155,6 +155,7 @@ public sealed class McpCommandTests : IAsyncLifetime
 
         var xml = Path.Combine(dir, "Other", "Solution.xml");
         File.WriteAllText(xml, File.ReadAllText(xml).Replace("<Managed>0</Managed>", managed ? "<Managed>1</Managed>" : "<Managed>0</Managed>").Replace("<Version>1.0.0.0</Version>", $"<Version>{version}</Version>"));
+        DeployTestBase.AddCanvasSource(dir);
         SolutionZip.Create(dir, Path.Combine(folder, "PowerOpsSeed.zip"));
         File.Copy(Valid, Path.Combine(folder, "PowerOpsSeed.settings.json"));
         return folder;
@@ -248,6 +249,7 @@ public sealed class McpCommandTests : IAsyncLifetime
     [InlineData("diff", "diff.schema.json")]
     [InlineData("test", "test.schema.json")]
     [InlineData("settings_validate", "settings-validate.schema.json")]
+    [InlineData("conform", "conform.schema.json")]
     [InlineData("plan_status", "plan-status.schema.json")]
     [InlineData("drift", "drift.schema.json")]
     [InlineData("dlp", "dlp.schema.json")]
@@ -256,11 +258,13 @@ public sealed class McpCommandTests : IAsyncLifetime
     {
         var plans = PlanFolder("status: draft\nreview: pending");
         var policies = Path.Combine(Fixtures, "dlp", "complete-permitted.json");
+        var plan = Path.Combine(plans, "docs", "plans", "x");
         var (arguments, cli) = tool switch
         {
             "dlp" => (new Dictionary<string, object?> { ["paths"] = new[] { V1 }, ["policies"] = policies }, new[] { "dlp", "--format", "json", "--policies", policies, "--", V1 }),
             "manifest" => (new Dictionary<string, object?> { ["path"] = V1, ["new"] = V2 }, ["manifest", "--format", "json", "--", V1, V2]),
             "analyze" => (new Dictionary<string, object?> { ["paths"] = new[] { Fixtures } }, new[] { "analyze", "--format", "json", "--", Fixtures }),
+            "conform" => (new Dictionary<string, object?> { ["plan"] = plan, ["solution"] = V1 }, ["conform", "--format", "json", "--", plan, V1]),
             "rules" => ([], ["rules", "--json"]),
             "diff" => (new Dictionary<string, object?> { ["old"] = V1, ["new"] = V2 }, ["diff", "--format", "json", "--", V1, V2]),
             "test" => (new Dictionary<string, object?> { ["path"] = Alm, ["tests"] = AlmTests }, ["test", "--format", "json", "--tests", AlmTests, "--", Alm]),
@@ -453,7 +457,7 @@ public sealed class McpCommandTests : IAsyncLifetime
         Assert.Equal(expected.Out, Text(result));
         var plan = JsonNode.Parse(Text(result))!;
         Assert.Equal("", OutputSchemaTests.Errors(OutputSchemaTests.Load("deploy-plan.schema.json"), plan));
-        Assert.Equal(3, (int)plan["schemaVersion"]!);
+        Assert.Equal(5, (int)plan["schemaVersion"]!);
         Assert.False((bool)plan["blocked"]!);
         var item = Assert.Single(plan["items"]!.AsArray())!;
         Assert.Equal(("stays", "info", "pops_sharedoffice365_6a2f1"), ((string?)item["kind"], (string?)item["severity"], (string?)item["subject"]));
@@ -477,6 +481,60 @@ public sealed class McpCommandTests : IAsyncLifetime
         Assert.StartsWith("error: no solutions found", Text(analyze));
         Assert.True(diff.IsError);
         Assert.StartsWith("error:", Text(diff));
+    }
+
+    [Fact]
+    public async Task A_successful_plan_status_response_can_still_report_a_missing_review_or_body_change()
+    {
+        var repo = PlanFolder("status: approved\nreview: done");
+        var folder = Path.Combine(repo, "docs", "plans", "x");
+        var path = Path.Combine(folder, "plan.md");
+        var review = Path.Combine(folder, "review.md");
+        var hash = PowerOps.Core.Plans.PlanChecker.Check(path, repo).BodyHash;
+        File.WriteAllText(review, $"plan-hash: {hash}\nmodel: test-fixture\nfresh-context: yes\n");
+        Assert.Equal(0, Cli("plan", "sign-off", path).Code);
+        Assert.Equal(0, Cli("plan", "status", path, "--json").Code);
+
+        async Task CheckReport(string expectedSignature)
+        {
+            var cli = Cli("plan", "status", "--json", "--", path);
+            Assert.Equal(1, cli.Code);
+            var result = await Call("plan_status", new() { ["path"] = path });
+            Assert.False(result.IsError);
+            Assert.Equal(cli.Out, Text(result));
+            var row = JsonNode.Parse(Text(result))!["plans"]![0]!;
+            Assert.Equal("signed-off", (string?)row["status"]);
+            Assert.Equal(expectedSignature, (string?)row["signOff"]);
+            Assert.NotEmpty(row["violations"]!.AsArray());
+        }
+
+        var held = Path.Combine(repo, "withdrawn.md");
+        File.Move(review, held);
+        await CheckReport("valid");
+        File.Move(held, review);
+        File.AppendAllText(path, "Edited after review.\n");
+        await CheckReport("changed");
+        var tools = await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var help = tools.Single(t => t.Name == "plan_status").Description;
+        foreach (var field in new[] { "isError", "violations", "signOff", "review", "approval" })
+        {
+            Assert.Contains(field, help);
+        }
+    }
+
+    [Fact]
+    public async Task A_successful_conform_call_can_return_an_incomplete_draft()
+    {
+        var folder = Path.Combine(_temp, "empty-contract");
+        Assert.Equal(0, Cli("plan", "init", folder).Code);
+        var expected = Cli("conform", "--format", "json", "--", folder, V1);
+        var result = await Call("conform", new() { ["plan"] = folder, ["solution"] = V1 });
+        Assert.False(result.IsError);
+        Assert.Equal(expected.Out, Text(result));
+        Assert.Equal(1, expected.Code);
+        using var report = JsonDocument.Parse(Text(result));
+        Assert.Equal("incomplete", report.RootElement.GetProperty("status").GetString());
+        Assert.Single(report.RootElement.GetProperty("notChecked").EnumerateArray());
     }
 
     [Fact]
@@ -1346,31 +1404,17 @@ public sealed class McpCommandTests : IAsyncLifetime
     {
         var folder = DeployFolder();
         var planFile = Path.Combine(folder, "plan.json");
-        Assert.Equal(0, CliWith(TargetFakes(), "deploy", "plan", "--target", Secret, "--save", planFile, "--", folder).Code);
         if (reviewed)
         {
             Reviewed(Path.Combine(folder, "PowerOpsSeed.zip"));
         }
 
+        Assert.Equal(0, CliWith(TargetFakes(), "deploy", "plan", "--target", Secret, "--save", planFile, "--", folder).Code);
         return (folder, planFile);
     }
 
-    // A valid sign-off (M114), the same text as DeployTestBase.ReviewedPlanText.
-    private static readonly string ReviewedPlanText = $"---\nstatus: signed-off\nreview: skipped\nsigned-off: 2026-01-01\nsigned-off-hash: {PlanDocument.Parse("---\n---\n# Plan\n").BodyHash}\nenvironment: null\n---\n# Plan\n";
-
-    // Writes docs/plans/<new>/plan.md and both reports for a zip under the test's folder, the walk up from the deploy folder reaches them (the equivalent of DeployTestBase.Reviewed).
-    // With deployZip, the input is that zip's unpacked folder and the reports record the zip's SHA-256 as their deploy-hash (M83).
-    // The reports record the SHA-256 of the settings file beside the deployed zip, if any, as their settings-hash (M96).
-    private string Reviewed(string zip, string? deployZip = null)
-    {
-        var folder = Directory.CreateDirectory(Path.Combine(_temp, "docs", "plans", "m-" + Guid.NewGuid().ToString("N"))).FullName;
-        File.WriteAllText(Path.Combine(folder, "plan.md"), ReviewedPlanText);
-        var deploy = deployZip is null ? "" : $"deploy-hash: {PowerOps.Core.Readers.Manifest.Read(deployZip).Digest}\n";
-        var head = $"state: ready\nplan-hash: {PlanDocument.Parse(ReviewedPlanText).BodyHash}\ninput: {Path.GetRelativePath(_temp, zip).Replace('\\', '/')}\nsolution-hash: {PowerOps.Core.Readers.Manifest.Read(zip).Digest}\n{deploy}{DeployTestBase.SettingsLine(deployZip ?? zip)}\n# Report\n";
-        File.WriteAllText(Path.Combine(folder, "verify.md"), head);
-        File.WriteAllText(Path.Combine(folder, "security-solution.md"), head);
-        return folder;
-    }
+    private string Reviewed(string zip, string? deployZip = null) =>
+        DeployTestBase.WriteReviews(_temp, zip, "m-" + Guid.NewGuid().ToString("N"), deployZip);
 
     private static void EditPlan(string planFile, Action<JsonObject> edit)
     {
@@ -1663,8 +1707,8 @@ public sealed class McpCommandTests : IAsyncLifetime
             Path.Combine(folder, "PowerOpsAgentTools.settings.json"),
             """{"ConnectionReferences":[{"LogicalName":"demo_Helper.shared_commondataserviceforapps.shared-commondataser-0000001","ConnectionId":"fake-connection-id","ConnectorId":"/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"}]}""");
         var planFile = Path.Combine(folder, "plan.json");
-        Assert.Equal(0, CliWith(new Fakes { TargetBehavior = EmptyTarget }, "deploy", "plan", "--target", Secret, "--save", planFile, "--", folder).Code);
         Reviewed(Path.Combine(folder, "PowerOpsAgentTools.zip"));
+        Assert.Equal(0, CliWith(new Fakes { TargetBehavior = EmptyTarget }, "deploy", "plan", "--target", Secret, "--save", planFile, "--", folder).Code);
         ImportFakes();
         _fakes.TargetBehavior = EmptyTarget;
         return planFile;
@@ -1698,6 +1742,7 @@ public sealed class McpCommandTests : IAsyncLifetime
         var planFile = SavedAgentPlan(unpacked =>
         {
             var bot = Path.Combine(unpacked, "bots", "demo_Helper", "bot.xml");
+            DeployTestBase.AgentInstructions(unpacked, crafted);
             File.WriteAllText(bot, File.ReadAllText(bot).Replace("schemaname=\"demo_Helper\"", $"schemaname=\"{crafted}\""));
         });
         var forms = new Forms(_ => new ElicitResult { Action = "decline" });
@@ -1719,6 +1764,8 @@ public sealed class McpCommandTests : IAsyncLifetime
             for (var i = 1; i <= 11; i++)
             {
                 var folder = Directory.CreateDirectory(Path.Combine(bots, $"demo_Extra{i:D2}")).FullName;
+                DeployTestBase.AgentInstructions(unpacked, $"demo_Extra{i:D2}");
+                File.Copy(Path.Combine(bots, "demo_Helper", "configuration.json"), Path.Combine(folder, "configuration.json"));
                 File.WriteAllText(Path.Combine(folder, "bot.xml"), File.ReadAllText(Path.Combine(bots, "demo_Helper", "bot.xml")).Replace("schemaname=\"demo_Helper\"", $"schemaname=\"demo_Extra{i:D2}\""));
             }
         });
@@ -1751,7 +1798,7 @@ public sealed class McpCommandTests : IAsyncLifetime
     // 6
 
     private static Func<string, IReadOnlyList<string>, IReadOnlyList<string>, DeployTarget> ChangedTarget(string kind) => (_, solutions, dependencies) =>
-        new(kind == "name" ? OtherName : TargetName, Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001"), [.. solutions.Select(_ => SnapshotFile.Load(kind == "snapshot" ? DevFile : TestFile))], dependencies.ToDictionary(d => d, _ => (string?)null));
+        DeployFixtures.SeedTables(new(kind == "name" ? OtherName : TargetName, Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001"), [.. solutions.Select(_ => SnapshotFile.Load(kind == "snapshot" ? DevFile : TestFile))], dependencies.ToDictionary(d => d, _ => (string?)null)));
 
     [Theory]
     [InlineData("snapshot")]
@@ -1919,9 +1966,9 @@ public sealed class McpCommandTests : IAsyncLifetime
         AssertNoApply(pair);
     }
 
-    // M114 Done 3: reports with every check not verified and only an open Medium still cover.
+    // All-unverified reports must stop before a form or any import.
     [Fact]
-    public async Task Reports_with_checks_not_verified_and_an_open_medium_still_import_after_the_form()
+    public async Task Reports_with_checks_not_verified_stop_before_the_form()
     {
         var (folder, planFile) = SavedPlan(reviewed: false);
         Assert.Null(DeployTestBase.Unsign(Reviewed(Path.Combine(folder, "PowerOpsSeed.zip")), "not-verified"));
@@ -1931,9 +1978,10 @@ public sealed class McpCommandTests : IAsyncLifetime
 
         var result = await Apply(pair, ApplyArgs(planFile));
 
-        Assert.False(result.IsError);
-        Assert.Single(forms.Seen);
-        Assert.Equal(["solution", "import"], Assert.Single(_imports).Take(2));
+        Assert.True(result.IsError);
+        Assert.Equal("refused", Status(result));
+        Assert.Empty(forms.Seen);
+        Assert.Empty(_imports);
     }
 
     [Fact]
@@ -2160,10 +2208,39 @@ public sealed class McpCommandTests : IAsyncLifetime
         Assert.Equal(2, _imports.Count);
     }
 
+    [Theory]
+    [InlineData("verify.md")]
+    [InlineData("review.md")]
+    [InlineData("security-solution.md")]
+    public async Task A_valid_report_edited_while_the_form_is_open_invalidates_the_confirmation(string name)
+    {
+        var (_, planFile) = SavedPlan();
+        ImportFakes();
+        var forms = new Forms(_ =>
+        {
+            var folder = Assert.Single(Directory.GetDirectories(Path.Combine(_temp, "docs", "plans")));
+            File.AppendAllText(Path.Combine(folder, name), "\n");
+            return Accepted(TargetName);
+        });
+        await using var pair = await Connect(_fakes, "2026-07-28", forms);
+
+        var result = await Apply(pair, ApplyArgs(planFile));
+
+        // Like a changed target after confirmation, a structured CLI refusal is a result with exit 1.
+        Assert.Empty(_imports);
+        Assert.False(result.IsError);
+        Assert.Equal("refused", Status(result));
+        Assert.Contains("review evidence", Text(result));
+        Assert.Null(JsonNode.Parse(Text(result))!["approval"]);
+        Assert.Single(forms.Seen);
+    }
+
     // 9
 
     [Theory]
     [InlineData("hash")]
+    [InlineData("action")]
+    [InlineData("whitespace")]
     [InlineData("target")]
     public async Task A_plan_file_rewritten_while_the_form_is_open_is_refused_and_nothing_runs(string field)
     {
@@ -2171,7 +2248,18 @@ public sealed class McpCommandTests : IAsyncLifetime
         ImportFakes();
         await using var pair = await Connect(_fakes, "2026-07-28", new Forms(_ =>
         {
-            EditPlan(planFile, plan => plan[field] = field == "hash" ? new string('a', 64) : OtherName);
+            if (field == "action")
+            {
+                EditPlan(planFile, plan => plan["solutions"]![0]!["action"] = "skip");
+            }
+            else if (field == "whitespace")
+            {
+                File.AppendAllText(planFile, " ");
+            }
+            else
+            {
+                EditPlan(planFile, plan => plan[field] = field == "hash" ? new string('a', 64) : OtherName);
+            }
             return Accepted(TargetName);
         }));
 

@@ -195,12 +195,12 @@ public class SettingsApplyCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_failed_import_exits_3_and_sends_pac_output_to_stderr_only()
+    public void A_failed_import_exits_3_with_the_code_and_no_tool_response_text()
     {
         var r = Run(Pac(import: () => new PacResult(true, false, 1, "pac out text\n", "pac err text\n")), "settings", "apply", SeedZip(), "--settings", Valid, "--apply", "--target", "Contoso Dev", "--format", "json");
 
         Assert.Equal(3, r.Code);
-        Assert.Equal("environment: Contoso Dev\n  | pac out text\n  | pac err text\n", r.Err.ReplaceLineEndings("\n"));
+        Assert.Equal("environment: Contoso Dev\n", r.Err.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("pac out text", r.Out);
         Assert.DoesNotContain("pac err text", r.Out);
         var root = JsonDocument.Parse(r.Out).RootElement;
@@ -211,16 +211,28 @@ public class SettingsApplyCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_failed_imports_pac_text_is_prefixed_so_no_line_is_a_workflow_command()
+    public void A_failed_import_cannot_print_workflow_commands()
     {
         var r = Run(Pac(import: () => new PacResult(true, false, 1, "::error::from pac\n", "::set-output name=x::y\r\nerror: fake\n")), "settings", "apply", SeedZip(), "--settings", Valid, "--apply", "--target", "Contoso Dev");
 
         Assert.Equal(3, r.Code);
-        var lines = r.Err.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).Where(l => l != "environment: Contoso Dev").ToList();
-        Assert.Contains("  | ::error::from pac", lines);
-        Assert.Contains("  | ::set-output name=x::y", lines);
-        Assert.Contains("  | error: fake", lines);
-        Assert.All(lines, l => Assert.StartsWith("  | ", l));
+        Assert.Empty(r.Err);
+        Assert.DoesNotContain("::", r.Out);
+        Assert.DoesNotContain("error: fake", r.Out);
+    }
+
+    [Fact]
+    public void Losing_the_import_result_keeps_the_failed_step_without_disclosing_the_exception_or_retrying()
+    {
+        var r = Run(Pac(import: () => throw new IOException("synthetic-private")), "settings", "apply", SeedZip(), "--settings", Valid, "--apply", "--target", "Contoso Dev", "--format", "json");
+        Assert.Equal(3, r.Code);
+        Assert.Equal(3, r.Calls.Count);
+        Assert.DoesNotContain("synthetic-private", r.Out + r.Err);
+        var report = JsonDocument.Parse(r.Out).RootElement;
+        Assert.Equal("failed", report.GetProperty("steps")[3].GetProperty("status").GetString());
+        Assert.Equal("skipped", report.GetProperty("steps")[4].GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, report.GetProperty("pacExitCode").ValueKind);
+        Assert.Contains("unknown", report.GetProperty("message").GetString());
     }
 
     [Fact]

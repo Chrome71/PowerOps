@@ -11,13 +11,20 @@ public sealed record SignOffResult(int ExitCode, IReadOnlyList<string> Out, IRea
 public static class PlanSignOff
 {
     /// <summary>Writes status, date and body hash into the plan header, or refuses and writes nothing.</summary>
-    public static SignOffResult Run(string planPath, string baseDir, DateOnly today)
+    public static SignOffResult Run(string planPath, string baseDir, DateOnly today, bool preview = false)
     {
+        var target = Directory.Exists(planPath) ? Path.Combine(planPath, "plan.md") : planPath;
+        if (!preview && SafeWrite.Refusal(target, []) is { } refusal) return Fail(2, refusal.Text);
         if (PlanChecker.ResolvePlanFile(planPath) is not { } file)
         {
             return Fail(2, $"plan not found: {planPath}");
         }
 
+        return preview ? CheckAndSign(file, baseDir, today, true) : PlanAuthoring.Locked(file, () => CheckAndSign(file, baseDir, today, false));
+    }
+
+    private static SignOffResult CheckAndSign(string file, string baseDir, DateOnly today, bool preview)
+    {
         var text = PlanChecker.ReadPlan(file);
         var doc = PlanDocument.Parse(text);
         if (doc.Header is not { } h)
@@ -27,6 +34,7 @@ public static class PlanSignOff
 
         var folder = Path.GetDirectoryName(Path.GetFullPath(file))!;
         var errors = new List<string>();
+        if (doc.ContractError != null) errors.Add(doc.ContractError);
         if (h.Status != "approved")
         {
             errors.Add($"status is {h.Status}; sign-off needs status: approved");
@@ -63,6 +71,28 @@ public static class PlanSignOff
             warnings.Add(PlanChecker.SelfJudgedWarning);
         }
 
+        if (preview)
+        {
+            var lines = new List<string> { $"Plan: {PlanChecker.Display(file, baseDir)}", $"Status: {h.Status}", $"Body SHA-256: {doc.BodyHash}",
+                $"Readiness: {(errors.Count == 0 ? "ready" : "blocked")}", "Contract:" };
+            lines.AddRange((doc.ContractJson ?? (doc.ContractError ?? "No contract.")).Trim().Split('\n').Select(PlanChecker.Redact));
+            bool steps = false, settings = false;
+            foreach (var raw in doc.Lines.Skip(doc.Close + 1))
+            {
+                var line = raw.TrimEnd();
+                if (line.StartsWith("# ") || line.StartsWith("## "))
+                {
+                    steps = line.Equals("## Steps", StringComparison.OrdinalIgnoreCase);
+                    settings = line.Equals("## Settings", StringComparison.OrdinalIgnoreCase);
+                }
+                if (line.StartsWith("### ")) settings = line.Equals("### Settings", StringComparison.OrdinalIgnoreCase);
+                if ((steps || settings) && line.Length > 0) lines.Add(PlanChecker.Redact(line));
+            }
+            var writes = PlanChecker.ReadWrites(folder, baseDir, warnings);
+            lines.Add(writes == null ? "writes.md: absent" : $"writes.md: entries {writes.Entries?.ToString() ?? "unknown"}, open cleanup {writes.OpenCleanup?.ToString() ?? "unknown"}");
+            return new(doc.ContractError != null ? 2 : errors.Count == 0 ? 0 : 1, lines, [.. errors.Select(e => $"error: {TextReport.Clean(e)}"),
+                .. warnings.Select(w => $"warning: {TextReport.Clean(w)}")]);
+        }
         if (errors.Count > 0)
         {
             return new SignOffResult(1, [], errors.Select(e => $"error: {TextReport.Clean(e)}").ToList());

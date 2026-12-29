@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs `powerops deploy plan` for the action. Inputs come only from the environment:
-# PO_DLL, PO_FOLDER, PO_TARGET, PO_COMMENT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and, optionally, RUNNER_DEBUG and RUNNER_TEMP.
+# PO_DLL, PO_FOLDER, PO_TARGET, PO_COMMENT, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY and, optionally, RUNNER_TEMP.
 # When it has written the plan to the job summary it leaves $RUNNER_TEMP/powerops-plan-in-summary, so comment.sh does not write it again.
 # It records the exit code in the step output and always exits 0; the last step of the action fails the job.
 set -euo pipefail
@@ -20,13 +20,8 @@ else
   stderr="$(mktemp)"
   trap 'rm -f "$stderr"' EXIT
   dotnet "$PO_DLL" deploy plan "$PO_FOLDER" --target "$PO_TARGET" --save "$PO_FOLDER/powerops-plan.json" --format markdown --out "$PO_COMMENT" --planned-by action 2>"$stderr" || code=$?
-  # Text forwarded from pac, az and the Web API can name tenant ids and the environment URL, and the log may be public.
-  # PowerOps' own error:, warning: and note: lines are shown too; forwarded text carries a '  | ' prefix and stays hidden.
-  if [ "${RUNNER_DEBUG:-}" = "1" ]; then
-    cat "$stderr"
-  else
-    grep -E '^(error|warning|note):' "$stderr" || true
-  fi
+  # A pinned older CLI can still forward private tool diagnostics. Keep the filter even in debug mode.
+  grep -E '^(error|warning|note):' "$stderr" || true
 fi
 
 echo "exit-code=$code" >> "$GITHUB_OUTPUT"

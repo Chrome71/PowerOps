@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 
 using PowerOps.Core.Flows;
 using PowerOps.Core.Model;
+using PowerOps.Core.Readers;
 using PowerOps.Core.Rules;
 
 namespace PowerOps.Core.Output;
@@ -256,19 +257,14 @@ public static partial class InventoryReport
             }
         }
 
-        var parsedWorkflowIds = s.Workflows
-            .Select(w => FlowDefinition.NormalizeChildId(w.Id))
-            .Where(id => !string.IsNullOrEmpty(id))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var x in s.RootComponents
-            .Where(c => c.Type == "29" && (string.IsNullOrEmpty(c.Id) || !parsedWorkflowIds.Contains(FlowDefinition.NormalizeChildId(c.Id))))
-            .Select(c => (Root: c, CanonicalId: string.IsNullOrEmpty(c.Id) ? "" : FlowDefinition.NormalizeChildId(c.Id)))
-            .DistinctBy(x => $"{x.CanonicalId}\0{x.Root.SchemaName ?? ""}", StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x.CanonicalId, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(x => x.Root.SchemaName ?? "", StringComparer.OrdinalIgnoreCase))
+        foreach (var key in ComponentCoverage.MissingWorkflows(s))
         {
-            var label = !string.IsNullOrEmpty(x.CanonicalId) ? N(x.CanonicalId) : (!string.IsNullOrEmpty(x.Root.SchemaName) ? N(x.Root.SchemaName) : "(no id)");
-            notRead.Add($"workflow '{label}' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported");
+            notRead.Add($"workflow '{N(key)}' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported");
+        }
+
+        foreach (var name in ComponentCoverage.MissingCanvasApps(s))
+        {
+            notRead.Add($"canvas app '{N(name)}' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported");
         }
 
         var cloudFlowsById = RuleHelpers.LocalCloudFlowsById(s);

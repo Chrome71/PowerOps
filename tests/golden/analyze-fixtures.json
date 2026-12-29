@@ -374,7 +374,10 @@
           "helpUri": "https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md"
         }
       ],
-      "notChecked": []
+      "notChecked": [
+        "PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat_powerappsgithubalm_742d6': its manifest entry has no matching app metadata.",
+        "PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat_poweropsadmin_3c171': its manifest entry has no matching app metadata."
+      ]
     },
     {
       "path": "tests/fixtures/alm-sample",

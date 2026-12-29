@@ -491,7 +491,7 @@ public class DeployPlanTests
         var r = Plan(zip, snap);
 
         Assert.Empty(Of(r, PlanKind.Deletes));
-        Assert.Equal(["1 canvas app(s)", "1 table(s)"], Of(r, PlanKind.ComponentsNotChecked).Select(i => i.Subject));
+        Assert.Equal(["1 canvas app(s)"], Of(r, PlanKind.ComponentsNotChecked).Select(i => i.Subject));
     }
 
     // ---- components-not-checked --------------------------------------------------------------------------------
@@ -519,7 +519,7 @@ public class DeployPlanTests
         var other = Installed(new SnapshotComponent(61, G1, null));
         var zip = Sol("App", "2.0.0.0") with { RootComponents = [new("1", "a", null), new("300", "b", null)] };
 
-        Assert.Equal(["1 canvas app(s)", "1 table(s)"], Of(Plan(zip, checkedOnly), PlanKind.ComponentsNotChecked).Select(i => i.Subject));
+        Assert.Equal(["1 canvas app(s)"], Of(Plan(zip, checkedOnly), PlanKind.ComponentsNotChecked).Select(i => i.Subject));
         Assert.Empty(Of(Plan(zip with { Managed = false }, other with { Managed = false }), PlanKind.ComponentsNotChecked));
         Assert.Empty(Of(Plan(zip with { Version = "1.0.0.0" }, other), PlanKind.ComponentsNotChecked));
         Assert.Empty(Of(Plan(zip), PlanKind.ComponentsNotChecked));
@@ -528,7 +528,7 @@ public class DeployPlanTests
     private static string[] NotChecked(DeployPlanResult r) => Of(r, PlanKind.ComponentsNotChecked).Select(i => i.Subject).ToArray();
 
     [Fact]
-    public void A_same_count_replacement_names_the_tables_it_cannot_check_and_gives_no_deletes()
+    public void A_same_count_replacement_without_a_map_blocks_without_guessing_a_name()
     {
         var snap = Installed(new SnapshotComponent(1, G1, null), new(1, G2, null));
         var zip = Sol("App", "2.0.0.0") with { RootComponents = [new("1", "demo_new1", null), new("1", "demo_new2", null)] };
@@ -536,13 +536,14 @@ public class DeployPlanTests
         var r = Plan(zip, snap);
 
         Assert.Empty(Of(r, PlanKind.Deletes));
-        var item = One(r, PlanKind.ComponentsNotChecked);
-        Assert.Equal((PlanSeverity.Info, "App", "2 table(s)"), (item.Severity, item.Solution, item.Subject));
-        Assert.Equal("The target solution holds 2 table(s); the zip names them by schema name and the target by id, so their deletion is checked by count only and one replaced under another name is not seen.", item.Message);
+        var item = One(r, PlanKind.TableIdentityUnknown);
+        Assert.Equal((PlanSeverity.Block, "App", "2 table(s)"), (item.Severity, item.Solution, item.Subject));
+        Assert.Contains("Table deletion risk is unknown", item.Message);
+        Assert.True(r.Blocked);
     }
 
     [Fact]
-    public void A_lower_count_gives_both_the_deletes_lower_bound_and_the_information_item()
+    public void A_lower_count_reports_the_count_gap_and_blocks_when_identity_is_missing()
     {
         var snap = Installed(new SnapshotComponent(1, G1, null), new(1, G2, null), new(1, G3, null));
         var zip = Sol("App", "2.0.0.0") with { RootComponents = [new("1", "demo_a", null)] };
@@ -550,7 +551,8 @@ public class DeployPlanTests
         var r = Plan(zip, snap);
 
         Assert.Equal(["2 table(s)"], Of(r, PlanKind.Deletes).Select(i => i.Subject));
-        Assert.Equal(["3 table(s)"], NotChecked(r));
+        Assert.Equal("3 table(s)", One(r, PlanKind.TableIdentityUnknown).Subject);
+        Assert.True(r.Blocked);
     }
 
     [Fact]
@@ -582,7 +584,7 @@ public class DeployPlanTests
     }
 
     [Fact]
-    public void The_table_and_canvas_app_items_are_information_and_do_not_block()
+    public void The_unresolved_table_blocks_while_canvas_coverage_remains_informational()
     {
         var snap = Installed(new SnapshotComponent(1, G1, null), new(300, G2, null));
         DeployZip[] zips = [Zip(Sol("App", "2.0.0.0"))];
@@ -591,8 +593,9 @@ public class DeployPlanTests
         var r = DeployPlan.Build(zips, target);
 
         Assert.All(Of(r, PlanKind.ComponentsNotChecked), i => Assert.Equal(PlanSeverity.Info, i.Severity));
-        Assert.Equal(2, NotChecked(r).Length);
-        Assert.False(r.Blocked);
+        Assert.Equal(["1 canvas app(s)"], NotChecked(r));
+        Assert.Equal("1 table(s)", One(r, PlanKind.TableIdentityUnknown).Subject);
+        Assert.True(r.Blocked);
     }
 
     // ---- layers ------------------------------------------------------------------------------------------------
@@ -619,17 +622,17 @@ public class DeployPlanTests
     }
 
     [Fact]
-    public void Layers_not_read_is_information_for_a_managed_target_upgrade_only()
+    public void Layers_not_read_blocks_a_managed_target_upgrade_only()
     {
         var snap = Snap("App", layersRead: false);
 
         var item = One(Plan(Sol("App", "2.0.0.0"), snap), PlanKind.LayersNotRead);
-        Assert.Equal((PlanSeverity.Info, "App"), (item.Severity, item.Subject));
+        Assert.Equal((PlanSeverity.Block, "App"), (item.Severity, item.Subject));
         Assert.Empty(Of(Plan(Sol("App", "2.0.0.0"), Snap("App")), PlanKind.LayersNotRead));
         Assert.Empty(Of(Plan(Sol("App", "1.0.0.0"), snap), PlanKind.LayersNotRead));
         Assert.Empty(Of(Plan(Sol("App", "2.0.0.0", managed: false), snap with { Managed = false }), PlanKind.LayersNotRead));
         Assert.Empty(Of(Plan(Sol("App", "2.0.0.0")), PlanKind.LayersNotRead));
-        Assert.False(Plan(Sol("App", "2.0.0.0"), snap).Blocked);
+        Assert.True(Plan(Sol("App", "2.0.0.0"), snap).Blocked);
     }
 
     // ---- settings ----------------------------------------------------------------------------------------------
@@ -865,7 +868,7 @@ public class DeployPlanTests
     public void Kinds_are_in_the_documented_order()
     {
         Assert.Equal(
-            ["cycle", "missing-dependency", "dependency-not-checked", "managed-conflict", "settings", "deletes", "unmanaged-layer", "layers-not-read", "components-not-checked", "same-version-differs", "agent", "stays"],
+            ["cycle", "missing-dependency", "dependency-not-checked", "managed-conflict", "settings", "deletes", "unmanaged-layer", "layers-not-read", "table-identity-unknown", "tables-checked", "components-not-checked", "same-version-differs", "agent", "stays"],
             PlanKind.Order);
         Assert.Equal(["install", "upgrade", "skip"], new[] { PlanAction.Install, PlanAction.Upgrade, PlanAction.Skip });
         Assert.Equal(["block", "warning", "info"], new[] { PlanSeverity.Block, PlanSeverity.Warning, PlanSeverity.Info });
@@ -931,14 +934,18 @@ public class DeployPlanTests
         var text = DeployPlan.HashText(zips, SmallTarget(zips));
 
         Assert.Equal(
-            "powerops deploy plan 1\n"
+            "powerops deploy plan 3\n"
             + "target aaaaaaaa-0000-0000-0000-000000000001\n"
             + $"zip A.zip {H1}\n"
             + "settings none\n"
             + $"snapshot {snapA}\n"
+            + "tables not-required none\n"
+            + "review none\n"
             + $"zip B.zip {H2}\n"
             + $"settings B.settings.json {H3}\n"
             + $"snapshot {snapB}\n"
+            + "tables not-required none\n"
+            + "review none\n"
             + "dependency other 1.2.3.4\n"
             + "dependency zed none\n",
             text);
@@ -1089,9 +1096,9 @@ public class DeployPlanTests
         Assert.Equal((PlanAction.Upgrade, new InstalledState("1.0.0.0", true, true)), (s.Action, s.Installed));
         Assert.Equal(["Notify on new work item"], Of(r, PlanKind.UnmanagedLayer).Select(i => i.Subject));
         Assert.Equal(["1 table(s)"], Of(r, PlanKind.Deletes).Select(i => i.Subject));
-        Assert.Equal(["1 table(s)"], Of(r, PlanKind.ComponentsNotChecked).Select(i => i.Subject));
+        Assert.Equal("1 table(s)", One(r, PlanKind.TableIdentityUnknown).Subject);
         Assert.Equal([new PlannedFlow("Notify on new work item", "on", true, "on", "on")], s.Flows);
         Assert.Empty(Of(r, PlanKind.Settings));
-        Assert.False(r.Blocked);
+        Assert.True(r.Blocked);
     }
 }

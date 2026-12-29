@@ -22,18 +22,60 @@
         },
         {
           "index": 2,
+          "description": "inputs of List_records at [\"parameters\",\"entityName\"]",
+          "passed": true,
+          "expected": "cat_buildrequests"
+        },
+        {
+          "index": 3,
+          "description": "inputs of List_records at [\"parameters\",\"$orderby\"]",
+          "passed": true,
+          "expected": "createdon desc"
+        },
+        {
+          "index": 4,
+          "description": "inputs of List_records at [\"parameters\",\"$top\"]",
+          "passed": true,
+          "expected": 1
+        },
+        {
+          "index": 5,
+          "description": "status of Update_Build_Request_to_Cancelled call 0",
+          "passed": true,
+          "expected": "Succeeded"
+        },
+        {
+          "index": 6,
           "description": "inputs of Update_Build_Request_to_Cancelled call 0 at [\"parameters\",\"recordId\"]",
           "passed": true,
           "expected": "00000000-0000-0000-0000-000000000002"
         },
         {
-          "index": 3,
+          "index": 7,
+          "description": "inputs of Update_Build_Request_to_Cancelled call 0 at [\"parameters\",\"entityName\"]",
+          "passed": true,
+          "expected": "cat_buildrequests"
+        },
+        {
+          "index": 8,
+          "description": "inputs of Update_Build_Request_to_Cancelled call 0 at [\"parameters\",\"item/cat_buildstatus\"]",
+          "passed": true,
+          "expected": 809060006
+        },
+        {
+          "index": 9,
           "description": "status of Delete_Environment call 0",
           "passed": true,
           "expected": "Succeeded"
         },
         {
-          "index": 4,
+          "index": 10,
+          "description": "inputs of Delete_Environment call 0 at [\"parameters\",\"api-version\"]",
+          "passed": true,
+          "expected": "2018-10-01"
+        },
+        {
+          "index": 11,
           "description": "inputs of Delete_Environment call 0 at [\"parameters\",\"environment\"]",
           "passed": true,
           "expected": "00000000-0000-0000-0000-000000000003"
@@ -62,6 +104,81 @@
         {
           "index": 2,
           "description": "status of List_records",
+          "passed": true,
+          "expected": "Skipped"
+        },
+        {
+          "index": 3,
+          "description": "status of Apply_to_each",
+          "passed": true,
+          "expected": "Skipped"
+        }
+      ]
+    },
+    {
+      "file": "build-request-cancellation-without-environment.flowtest.json",
+      "flow": "BuildRequestCancellation",
+      "solution": "ALMAcceleratorforMakers",
+      "result": "passed",
+      "runStatus": "Succeeded",
+      "assertions": [
+        {
+          "index": 0,
+          "description": "run status",
+          "passed": true,
+          "expected": "Succeeded"
+        },
+        {
+          "index": 1,
+          "description": "inputs of List_records at [\"parameters\",\"$filter\"]",
+          "passed": true,
+          "expected": "_cat_project_value eq '00000000-0000-0000-0000-000000000001'"
+        },
+        {
+          "index": 2,
+          "description": "inputs of List_records at [\"parameters\",\"entityName\"]",
+          "passed": true,
+          "expected": "cat_buildrequests"
+        },
+        {
+          "index": 3,
+          "description": "inputs of List_records at [\"parameters\",\"$orderby\"]",
+          "passed": true,
+          "expected": "createdon desc"
+        },
+        {
+          "index": 4,
+          "description": "inputs of List_records at [\"parameters\",\"$top\"]",
+          "passed": true,
+          "expected": 1
+        },
+        {
+          "index": 5,
+          "description": "status of Update_Build_Request_to_Cancelled call 0",
+          "passed": true,
+          "expected": "Succeeded"
+        },
+        {
+          "index": 6,
+          "description": "inputs of Update_Build_Request_to_Cancelled call 0 at [\"parameters\",\"recordId\"]",
+          "passed": true,
+          "expected": "00000000-0000-0000-0000-000000000004"
+        },
+        {
+          "index": 7,
+          "description": "inputs of Update_Build_Request_to_Cancelled call 0 at [\"parameters\",\"entityName\"]",
+          "passed": true,
+          "expected": "cat_buildrequests"
+        },
+        {
+          "index": 8,
+          "description": "inputs of Update_Build_Request_to_Cancelled call 0 at [\"parameters\",\"item/cat_buildstatus\"]",
+          "passed": true,
+          "expected": 809060006
+        },
+        {
+          "index": 9,
+          "description": "status of Delete_Environment call 0",
           "passed": true,
           "expected": "Skipped"
         }
@@ -192,7 +309,7 @@
     }
   ],
   "summary": {
-    "passed": 5,
+    "passed": 6,
     "failed": 0,
     "unmocked": 0,
     "unsupported": 0

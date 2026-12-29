@@ -13,6 +13,12 @@
       "openQuestions": 0,
       "adminQuestions": 0,
       "bodyHash": "c3964bb3b70a957ec9b233c7dd3653f6ba17701ab00facf88ae1393dc6155577",
+      "next": {
+        "action": "approve",
+        "command": null,
+        "reason": "Obtain plan approval.",
+        "blockedBy": []
+      },
       "reports": [],
       "writes": null,
       "violations": [],
@@ -30,6 +36,14 @@
       "openQuestions": 1,
       "adminQuestions": 0,
       "bodyHash": "21165810c73c3bcfb7f13fd03398c12df2cada3633a1258940beb93339487829",
+      "next": {
+        "action": "answer-questions",
+        "command": null,
+        "reason": "Record answers before approval.",
+        "blockedBy": [
+          "open questions"
+        ]
+      },
       "reports": [],
       "writes": {
         "entries": 2,
@@ -50,6 +64,14 @@
       "openQuestions": 0,
       "adminQuestions": 0,
       "bodyHash": "b5c76b528b1ed408c24dcb01a3919c0ad0533e560bff686b3306de8eb02d41ec",
+      "next": {
+        "action": "resolve-violations",
+        "command": null,
+        "reason": "Resolve the plan checks.",
+        "blockedBy": [
+          "docs/plans/trouble/plan.md:10: looks like a URL; remove it, or add <!-- plan-status: allow --> to the line"
+        ]
+      },
       "reports": [
         {
           "file": "review.md",
@@ -57,7 +79,8 @@
           "stale": true,
           "input": null,
           "solutionHash": null,
-          "solutionStale": null
+          "solutionStale": null,
+          "openHigh": 0
         },
         {
           "file": "verify.md",
@@ -65,7 +88,8 @@
           "stale": null,
           "input": "solutions/demo",
           "solutionHash": "80ba4af1b5246c76749057dd2d751b8f98ac193d5d7e423e16e0330610a80a7f",
-          "solutionStale": false
+          "solutionStale": false,
+          "openHigh": 0
         }
       ],
       "writes": null,

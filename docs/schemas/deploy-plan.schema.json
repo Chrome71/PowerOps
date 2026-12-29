@@ -6,11 +6,11 @@
   "type": "object",
   "required": ["schemaVersion", "tool", "plannedBy", "target", "hash", "blocked", "inputs", "solutions", "items"],
   "properties": {
-    "schemaVersion": { "const": 3, "description": "Version of this output format." },
+    "schemaVersion": { "const": 5, "description": "Version of this output format." },
     "tool": { "type": "string", "description": "The version 'powerops --version' prints. Plan and apply must run the same version." },
     "plannedBy": { "enum": ["agent", "person", "action", null], "description": "Who made the plan, as the caller reports it with --planned-by (the MCP tool deploy_plan says agent, the Action says action); null when not given. Not a hash input, and nothing reads it to decide anything." },
     "target": { "type": "string", "description": "The target environment's friendly name. Never its id or URL." },
-    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 (lowercase hex) over the plan's inputs: the target id, every zip, settings file and target snapshot, and the dependency versions. It covers the inputs, not the findings." },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 (lowercase hex) over the plan's inputs: the target id, every zip, settings file, target snapshot, table identity check, review evidence digest or absence, and the dependency versions. It covers the inputs, not the findings." },
     "blocked": { "type": "boolean", "description": "True when any item has severity 'block' (exit code 1)." },
     "inputs": {
       "type": "object",
@@ -22,13 +22,19 @@
           "description": "One per zip, in ordinal order of the zip's file name.",
           "items": {
             "type": "object",
-            "required": ["zip", "zipSha256", "settings", "settingsSha256", "snapshotSha256"],
+            "required": ["zip", "zipSha256", "settings", "settingsSha256", "snapshotSha256", "tableCoverage", "tableIdentitySha256", "reviewSha256"],
+            "if": { "properties": { "tableCoverage": { "const": "complete" } } },
+            "then": { "properties": { "tableIdentitySha256": { "type": "string" } } },
+            "else": { "properties": { "tableIdentitySha256": { "type": "null" } } },
             "properties": {
               "zip": { "type": "string", "description": "The zip's file name, without a folder." },
               "zipSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the zip's bytes." },
               "settings": { "type": ["string", "null"], "description": "The settings file's name, or null when the zip has none." },
               "settingsSha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the settings file's bytes; null when there is none. Never its content." },
-              "snapshotSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the target's snapshot of this solution, as 'powerops drift --save' would write it." }
+              "snapshotSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the target's snapshot of this solution, as 'powerops drift --save' would write it." },
+              "reviewSha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "Signed release policy and report digest for this ZIP. Null for a skip or missing proof. A guarded import requires a fresh match." },
+              "tableCoverage": { "enum": ["not-required", "complete", "unknown"], "description": "Managed table comparison. Unknown blocks the upgrade." },
+              "tableIdentitySha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "Digest of the target, solution, snapshot and verified table identities. Present only for complete coverage." }
             }
           }
         },
@@ -98,7 +104,7 @@
         "properties": {
           "solution": { "type": "string", "description": "The unique name of the solution the item belongs to." },
           "kind": {
-            "enum": ["cycle", "missing-dependency", "dependency-not-checked", "managed-conflict", "settings", "deletes", "unmanaged-layer", "layers-not-read", "components-not-checked", "same-version-differs", "agent", "stays"],
+            "enum": ["cycle", "missing-dependency", "dependency-not-checked", "managed-conflict", "settings", "deletes", "unmanaged-layer", "layers-not-read", "table-identity-unknown", "tables-checked", "components-not-checked", "same-version-differs", "agent", "stays"],
             "description": "stays (info): a flow, environment variable or connection reference of the target's unmanaged solution that the unmanaged zip does not have; the import does not delete it."
           },
           "severity": { "enum": ["block", "warning", "info"], "description": "Any 'block' item blocks the plan." },

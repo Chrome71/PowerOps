@@ -59,7 +59,7 @@ public class DeployReviewWarningTests : DeployTestBase
     [InlineData("indented-fence-high", "docs/plans/m: verify.md is ready but lists 1 open High finding")]
     [InlineData("indented-resolution", "docs/plans/m: verify.md is ready but lists 1 open High finding")]
     [InlineData("another-hash", NoneRecords)]
-    public void A_report_that_does_not_cover_the_zip_gives_one_warning_and_the_same_plan(string kind, string sentence)
+    public void A_report_that_does_not_cover_the_zip_changes_the_hash_but_not_the_actions(string kind, string sentence)
     {
         var (coveredRepo, coveredFolder, coveredZip) = Solo("covered");
         Reviewed(coveredZip, coveredRepo);
@@ -92,7 +92,10 @@ public class DeployReviewWarningTests : DeployTestBase
 
         var count = kind == "another-hash" ? "note: Solo.zip: 2 ready reports under docs/plans reviewed this solution, each in an input that changed since the review; none was compared with the zip\n" : "";
         Assert.Equal($"warning: Solo.zip: {sentence}\n{count}", r.Err);
-        Assert.Equal(covered.Out.Replace(coveredFolder, "F"), r.Out.Replace(folder, "F"));
+        var expected = covered.Out.Replace(coveredFolder, "F").Split('\n');
+        var actual = r.Out.Replace(folder, "F").Split('\n');
+        Assert.NotEqual(expected.Single(l => l.StartsWith("Plan hash: ")), actual.Single(l => l.StartsWith("Plan hash: ")));
+        Assert.Equal(expected.Where(l => !l.StartsWith("Plan hash: ")), actual.Where(l => !l.StartsWith("Plan hash: ")));
         Assert.Equal(covered.Code, r.Code);
         Assert.Equal(0, r.Code);
     }
@@ -294,9 +297,9 @@ public class DeployReviewWarningTests : DeployTestBase
         var (repo, folder, zip) = Solo("mixed");
         var review = ReviewedUnpack(zip, repo);
         // security-solution.md reviewed the zip itself, so it links directly.
-        File.WriteAllText(
-            Path.Combine(repo, "docs", "plans", "m", "security-solution.md"),
-            $"state: ready\nplan-hash: {Core.Plans.PlanDocument.Parse(ReviewedPlanText).BodyHash}\ninput: deploy/Solo.zip\nsolution-hash: {Core.Readers.Manifest.Read(zip).Digest}\n\n# Report\n");
+        var security = Path.Combine(repo, "docs", "plans", "m", "security-solution.md");
+        Edit(security, "review/Solo", "deploy/Solo.zip");
+        Edit(security, Core.Readers.Manifest.Read(review).Digest, Core.Readers.Manifest.Read(zip).Digest);
         var pac = new FakePac { UnpackFrom = review };
 
         var r = Plan(folder, pac: pac);

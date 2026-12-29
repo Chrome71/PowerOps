@@ -116,7 +116,9 @@ public static partial class YamlReader
             environmentVariables.Add(env);
         }
 
-        var files = new SolutionFiles(root.Paths.Values.ToList(), root.ReadText, manifestFile, "", root.Budget);
+        var files = new SolutionFiles(root.Paths.Values.ToList(), root.ReadText, manifestFile, "", root.Budget, Flows: root.Flows);
+        // The solution's files by folder, built once, for the attribute files of each table and the package of each canvas app (M2).
+        var folders = new FolderIndex(solutionFiles);
         var workflows = new List<Workflow>();
         var seenWorkflowIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in Matching(solutionFiles, WorkflowPath()))
@@ -137,10 +139,13 @@ public static partial class YamlReader
             workflows.Add(wf);
         }
 
-        // Eagerly compute both CanvasFormulas and CanvasSourceDigests before returning.
+        // Eagerly compute CanvasFormulas, CanvasPackageHosts and CanvasSourceDigests before returning.
         var canvasAppTexts = new List<string>();
+        var canvasAppNames = new List<string>();
         var canvasFormulas = new List<CanvasFormula>();
+        var canvasPackageHosts = new List<CanvasPackageHost>();
         var canvasSourceDigests = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var missingSources = new List<(string? Key, string Name, string? File)>();
         foreach (var canvasApp in Matching(solutionFiles, CanvasAppPath()))
         {
             comparedPaths.Add(canvasApp);
@@ -152,29 +157,65 @@ public static partial class YamlReader
             var formulaAppName = SolutionParser.Text(app, "DisplayName") ?? SolutionParser.Text(app, "Name") ?? folderName;
             var digestKey = app.Element("Name")?.Value.Trim() is { Length: > 0 } n ? n : "(unnamed)";
 
-            var src = $"{folder}/{folderName}_DocumentUri/Src/";
+            canvasAppNames.Add(digestKey);
+            canvasPackageHosts.AddRange(ReadPackageHosts(root, folders, canvasApp, formulaAppName));
+
+            var src = $"{folder}/{folderName}_DocumentUri/Src";
             var appSources = new List<string>();
-            foreach (var file in solutionFiles.Where(p => p.StartsWith(src, StringComparison.OrdinalIgnoreCase)
-                && p.EndsWith(".pa.yaml", StringComparison.OrdinalIgnoreCase)))
+            var hasSource = false;
+            var initialGaps = missingSources.Count;
+            foreach (var file in folders.Below(src).Where(p => p.EndsWith(".pa.yaml", StringComparison.OrdinalIgnoreCase)))
             {
                 comparedPaths.Add(file);
                 var doc = root.LoadYaml(file);
+                var kind = CanvasSource.Classify(file, doc);
+                if (kind == CanvasSource.SourceKind.EditorState)
+                {
+                    continue;
+                }
+
+                hasSource = true;
                 canvasFormulas.AddRange(CanvasSource.Formulas(doc, formulaAppName, file));
-                if (includeStructure && !file.EndsWith("_EditorState.pa.yaml", StringComparison.OrdinalIgnoreCase))
+                if (kind == CanvasSource.SourceKind.Unrecognized)
+                {
+                    missingSources.Add((digestKey, formulaAppName, file));
+                }
+                else if (includeStructure)
                 {
                     appSources.Add(CanonicalXml.CanonicalText(doc));
                 }
             }
 
-            if (includeStructure && appSources.Count > 0)
+            if (!hasSource && SolutionParser.Text(app, "DocumentUri") is not null)
+            {
+                missingSources.Add((digestKey, formulaAppName, src + "/*.pa.yaml"));
+            }
+
+            if (includeStructure && appSources.Count > 0 && missingSources.Count == initialGaps)
             {
                 canvasSourceDigests.TryAdd(digestKey, CanonicalXml.Sha256(string.Join("\n", appSources)));
             }
         }
 
-        // Table files are read only when a relationship has a role; a file without its key is skipped, as an `Entity.xml` without `EntityInfo` is.
-        var entitySet = SolutionParser.EntitySetOfTable(new(() => SolutionParser.EntitySets(
-            Matching(solutionFiles, EntityPath()).Select(p => root.LoadYaml(p).Element("Entity")).OfType<XElement>())));
+        List<TableInfo> tableDetails;
+        Func<string, string?> entitySet;
+        if (includeStructure)
+        {
+            // Preserve lazy entity reads so diff-only malformed entity.yml files remain recorded as UnreadItem in ReadStructureAndUncompared.
+            tableDetails = [];
+            entitySet = SolutionParser.EntitySetOfTable(new(() => SolutionParser.EntitySets(
+                Matching(solutionFiles, EntityPath()).Select(p => root.LoadYaml(p).Element("Entity")).OfType<XElement>())));
+        }
+        else
+        {
+            // Each table file is parsed once (the root caches it), for the table details and the entity sets of relationship roles; a file without its key is skipped, as an `Entity.xml` without `EntityInfo` is.
+            var tableElements = Matching(solutionFiles, EntityPath())
+                .Select(p => (Element: root.LoadYaml(p).Element("Entity"), File: p))
+                .Where(t => t.Element is not null)
+                .ToList();
+            tableDetails = tableElements.SelectMany(t => SolutionParser.ReadTables(t.Element!, t.File, ColumnFiles(root, folders, entries, t.File))).ToList();
+            entitySet = SolutionParser.EntitySetOfTable(new(() => SolutionParser.EntitySets(tableElements.Select(t => t.Element!))));
+        }
         var relationships = new List<SolutionRelationship>();
         var navigationProperties = new List<NavigationProperty>();
         foreach (var p in Matching(solutionFiles, RelationshipPath()))
@@ -211,7 +252,9 @@ public static partial class YamlReader
                 unread,
                 uncompared);
         }
-
+        var (roles, duplicateRoles) = SolutionParser.SelectRoles(includeStructure
+            ? []
+            : Matching(solutionFiles, RolePath()).Select(p => SolutionParser.ReadRole(Required(root, p, "Role"), p)));
         return new Solution(
             UniqueName: uniqueName,
             Version: version,
@@ -236,21 +279,140 @@ public static partial class YamlReader
                 .ToList())
         {
             NavigationProperties = navigationProperties,
+            Roles = roles,
+            DuplicateRoles = duplicateRoles,
             StructureLoaded = includeStructure,
             Tables = tables,
             Relationships = relationships,
             Forms = forms,
             Views = views,
             CanvasSourceDigests = canvasSourceDigests,
+            CanvasSourceGaps = missingSources,
+            YamlCanvasAppNames = canvasAppNames,
             Unread = unread,
             Uncompared = uncompared,
             Both = managed == "2",
             UnreadFamilies = UnreadFamilies,
+            TableDetails = tableDetails,
+            // A file without either key is skipped, as a table file without its key is; a list of profiles under the one key gives each of them.
+            FieldSecurityProfiles = includeStructure
+                ? []
+                : Matching(solutionFiles, FieldSecurityProfilePath())
+                    .SelectMany(p => root.LoadYaml(p).Elements()
+                        .Where(e => e.Name.LocalName is "FieldSecurityProfile" or "FieldSecurityProfiles")
+                        .SelectMany(e => SolutionParser.ProfileElements(e, p))
+                        .Select(e => SolutionParser.ReadFieldSecurityProfile(e, p)))
+                    .DistinctBy(f => f.Id)
+                    .ToList(),
+            CanvasPackageHosts = CanvasSource.Sorted(canvasPackageHosts),
         };
     }
 
     /// <summary>The diffed component kinds this reader does not read, so a diff against another layout claims none of them added or removed.</summary>
     internal static readonly IReadOnlyList<string> UnreadFamilies = ["agent", "appModule", "role"];
+
+    /// <summary>
+    /// The `attribute` elements of the `attributes/*.yml` files next to <paramref name="entityFile"/>, in ordinal path order; a file without the key is skipped.
+    /// Empty for an `attributes/` folder of the solution with no file in it (a real folder, not a link, with no link below it); null when there is no such folder,
+    /// so a table whose export omits its columns keeps them unknown.
+    /// </summary>
+    private static List<XElement>? ColumnFiles(YamlRoot root, FolderIndex folders, HashSet<string> entries, string entityFile)
+    {
+        var folder = entityFile[..(entityFile.LastIndexOf('/') + 1)] + "attributes";
+        return folders.Exists(folder)
+            ? folders.Files(folder)
+                .Where(p => p.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
+                .Select(p => root.LoadYaml(p).Element("attribute"))
+                .OfType<XElement>()
+                .ToList()
+            // M1: the file index holds files only, so an empty folder is looked for on disk.
+            : Under(entries, folder) && root.HasFolderNextTo(entityFile, "attributes") ? [] : null;
+    }
+
+    /// <summary>One solution's files by folder (ignoring case), so each lookup reads only that folder's files instead of scanning them all.</summary>
+    private sealed class FolderIndex
+    {
+        private readonly Dictionary<string, List<string>> _files = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>> _folders = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <param name="sorted">The files in ordinal order, which each folder's list keeps.</param>
+        public FolderIndex(IEnumerable<string> sorted)
+        {
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in sorted)
+            {
+                var slash = file.LastIndexOf('/');
+                if (slash < 0)
+                {
+                    continue;
+                }
+
+                var folder = file[..slash];
+                Add(_files, folder, file);
+                // Each folder is linked to its parent once; the walk up stops at the first folder already known.
+                while (known.Add(folder) && folder.LastIndexOf('/') is var up and >= 0)
+                {
+                    Add(_folders, folder[..up], folder);
+                    folder = folder[..up];
+                }
+            }
+
+            static void Add(Dictionary<string, List<string>> index, string key, string value)
+            {
+                if (!index.TryGetValue(key, out var list))
+                {
+                    index[key] = list = [];
+                }
+
+                list.Add(value);
+            }
+        }
+
+        /// <summary>True when some file lies below <paramref name="folder"/>, at any depth.</summary>
+        public bool Exists(string folder) => _files.ContainsKey(folder) || _folders.ContainsKey(folder);
+
+        /// <summary>The files directly in <paramref name="folder"/>, in ordinal order.</summary>
+        public IReadOnlyList<string> Files(string folder) => _files.TryGetValue(folder, out var files) ? files : [];
+
+        /// <summary>The files below <paramref name="folder"/> at any depth, in ordinal order.</summary>
+        public List<string> Below(string folder)
+        {
+            var found = new List<string>();
+            var pending = new Stack<string>([folder]);
+            while (pending.TryPop(out var next))
+            {
+                found.AddRange(Files(next));
+                foreach (var child in _folders.GetValueOrDefault(next) ?? [])
+                {
+                    pending.Push(child);
+                }
+            }
+
+            found.Sort(StringComparer.Ordinal);
+            return found;
+        }
+    }
+
+    /// <summary>
+    /// The hosts of the unpacked package `&lt;name&gt;_DocumentUri/` next to <paramref name="canvasApp"/>: its `Properties.json` and `References/DataSources.json` only, each read under the root's budget.
+    /// The package is that folder; the entry is the file's path below it, as spelled on disk. The root parses each entry once for all its solutions.
+    /// </summary>
+    private static IEnumerable<CanvasPackageHost> ReadPackageHosts(YamlRoot root, FolderIndex folders, string canvasApp, string appName)
+    {
+        var folder = canvasApp[..canvasApp.LastIndexOf('/')];
+        var package = $"{folder}/{folder[(folder.LastIndexOf('/') + 1)..]}_DocumentUri";
+        var files = CanvasSource.HostEntries
+            .SelectMany(entry => folders.Files(entry.Contains('/') ? $"{package}/{entry[..entry.LastIndexOf('/')]}" : package)
+                .Where(p => p[(package.Length + 1)..].Equals(entry, StringComparison.OrdinalIgnoreCase)))
+            .Order(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            foreach (var host in root.PackageHosts(file, appName, file[..package.Length]))
+            {
+                yield return host;
+            }
+        }
+    }
 
     private static string? Find(YamlRoot root, string path) => root.Paths.TryGetValue(path, out var actual) ? actual : null;
 
@@ -666,4 +828,11 @@ public static partial class YamlReader
 
         StructuralReader.AddFolderAndFileUncompared(solutionFiles.Where(p => !handled.Contains(p)), uncompared, HashFile);
     }
+
+    [GeneratedRegex(@"^roles/[^/]+/role\.yml$", RegexOptions.IgnoreCase)]
+    private static partial Regex RolePath();
+
+    // `fieldsecurityprofiles/<name>.yml` or `fieldsecurityprofiles/<name>/<file>.yml`.
+    [GeneratedRegex(@"^fieldsecurityprofiles/(?:[^/]+/)?[^/]+\.yml$", RegexOptions.IgnoreCase)]
+    private static partial Regex FieldSecurityProfilePath();
 }

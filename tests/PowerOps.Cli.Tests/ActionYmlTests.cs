@@ -58,10 +58,12 @@ public sealed class ActionYmlTests
         Assert.Equal("bash", Text(steps[check], "shell"));
         Assert.Equal("bash \"$GITHUB_ACTION_PATH/action/check-apply.sh\"", Text(steps[check], "run"));
         var env = (Dictionary<object, object>)steps[check]["env"];
-        Assert.Equal(["PO_PATH", "PO_PLAN_FILE", "PO_APPLY"], env.Keys.Cast<string>());
+        Assert.Equal(["PO_PATH", "PO_PLAN_FILE", "PO_APPLY", "PO_REQUIRE_REVIEWS"], env.Keys.Cast<string>());
         Assert.Equal("${{ inputs.path }}", env["PO_PATH"]);
         Assert.Equal("${{ inputs.plan-file }}", env["PO_PLAN_FILE"]);
         Assert.Equal("${{ inputs.apply }}", env["PO_APPLY"]);
+        Assert.Equal("${{ inputs.require-reviews }}", env["PO_REQUIRE_REVIEWS"]);
+        Assert.Equal("${{ inputs.require-reviews }}", ((Dictionary<object, object>)steps[Index("Deploy apply")]["env"])["PO_REQUIRE_REVIEWS"]);
         Assert.Equal("${{ steps.check.outputs.environment }}", ((Dictionary<object, object>)steps[Index("Deploy apply")]["env"])["PO_ENVIRONMENT"]);
     }
 
@@ -80,6 +82,7 @@ public sealed class ActionYmlTests
         Assert.DoesNotContain("continue-on-error", steps[test].Keys.Cast<string>());
         var env = (Dictionary<object, object>)steps[test]["env"];
         Assert.Equal("${{ inputs.tests }}", env["PO_TESTS"]);
+        Assert.Equal("${{ inputs.redact }}", env["PO_REDACT"]);
         Assert.Equal("${{ inputs.path }}", env["PO_PATH"]);
         Assert.Equal("${{ steps.powerops.outputs.dll }}", env["PO_DLL"]);
 

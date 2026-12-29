@@ -3,6 +3,15 @@ using PowerOps.Core.Readers;
 
 namespace PowerOps.Core.Rules;
 
+/// <summary>How far a role privilege reaches, in the platform's order: the user's own records, their business unit, that unit and its children, the whole organization.</summary>
+public enum PrivilegeDepth
+{
+    Basic = 0,
+    Local = 1,
+    Deep = 2,
+    Global = 3,
+}
+
 /// <summary>What PO032 to PO034 know about security roles: Learn's role template ids ("Security roles and templates"; constant in all environments), and the privilege names Learn prints for opening a model-driven app.</summary>
 internal static class SecurityRoles
 {
@@ -59,6 +68,42 @@ internal static class SecurityRoles
 
         return null;
     }
+
+    /// <summary>The verb and table of a `prv&lt;verb&gt;&lt;table&gt;` privilege for the first of <see cref="Verbs"/> that prefixes it (ordinal), or null when none does or no table is left.</summary>
+    public static (string Verb, string Table)? TablePrivilege(string privilege)
+    {
+        foreach (var verb in Verbs)
+        {
+            if (Table(privilege, verb) is { } table)
+            {
+                return (verb, table);
+            }
+
+            if (privilege.StartsWith("prv" + verb, StringComparison.Ordinal))
+            {
+                return null; // the verb with no table left: a shorter verb must not claim it
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The depth of a privilege's `level` as roles export it (`Basic`, `Local`, `Deep`, `Global`, ignoring case and surrounding white space); null when missing or another word.</summary>
+    public static PrivilegeDepth? Depth(string? level) => level?.Trim().ToUpperInvariant() switch
+    {
+        "BASIC" => PrivilegeDepth.Basic,
+        "LOCAL" => PrivilegeDepth.Local,
+        "DEEP" => PrivilegeDepth.Deep,
+        "GLOBAL" => PrivilegeDepth.Global,
+        _ => null,
+    };
+
+    /// <summary>The deepest level at which <paramref name="role"/> holds <paramref name="verb"/> on <paramref name="table"/> (both ignoring case), or null when it holds none at a known level, or its privileges are not known.</summary>
+    public static PrivilegeDepth? DeepestDepth(Role role, string verb, string table) =>
+        (role.PrivilegeDetails ?? [])
+            .Where(p => TablePrivilege(p.Name) is { } t && string.Equals(t.Verb, verb, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Table, table, StringComparison.OrdinalIgnoreCase))
+            .Select(p => Depth(p.Level))
+            .Max();
 
     private static bool Is(string id, string template) => string.Equals(SolutionParser.NormalizeId(id), template, StringComparison.OrdinalIgnoreCase);
 }

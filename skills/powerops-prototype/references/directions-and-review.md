@@ -1,0 +1,15 @@
+# Prototype Directions, Rendering and Reporting
+
+## Screens and three directions (`options` mode)
+
+- **Eligible screens:** Sketch every screen `Screens` names where the maker controls layout (canvas, custom pages, Power Pages, generative pages, one Power BI page, plus model-driven theme, forms tabs/sections and view columns). Code apps get no sketch ("code app: the person logs `prototype: skipped (mock-data slice)`"). Flows, tables and agents have no screens.
+- **Multi-screen cap:** After a `pick`, `prototype.html` shows every screen up to 8 distinct `data-screen` names; past 8, keep those carrying the most Goal lines and report what was omitted.
+- **Comparing designs cleanly:** Keep who uses the screen and its one job (`look.md` section 1), plus `### Theme` and fake data rows, identical across all three options. Give each direction a short name and its bet (what it speeds up or clarifies, and what it trades away).
+- **Real divergence:** Two directions differ when at least two of layout pattern (landing, dashboard, list-with-detail, form, wizard), navigation, density and first look (`data-lead`) differ. Spread suggestion: expected product pattern, fewest steps for the primary task, and best supervisor overview (or adapt to the plan and state why). In model-driven apps, differ opening view vs dashboard, form tabs/section order/header fields, and view columns/sort.
+- **Recommendation:** Recommend one option with the Goal lines and persona it serves best.
+
+## Rendering, judging and reporting (`section 6` and `section 7`)
+
+- **Render widths:** Open local disk files via `measure.py shoot <sketch> <out-folder> --width <N>` (1440 for canvas/Power Pages, 1968 for Power BI) or another full-page renderer. `measure.py`'s loopback server is local only; never upload a sketch. Look at every frame, phone frame and state tile yourself (at least 3 visual passes) for clipping, overlap, awkward wraps, dead space, misaligned edges and weak visual hierarchy (`data-lead` not dominant). Re-check in `options` mode that the three differ substantively before writing the side-by-side image.
+- **Judge loop:** Fix every failed gate and every dimension scored under 3, re-render and visually inspect, then request a fresh `powerops-review-sketch <name> prototype.html` round (at most three rounds total). Any edit to `prototype.html` (including fixing a `plan status` warning) invalidates the judge file's hash and needs a new judge round unless the person passes it directly. Report "not at the baseline" with open judge findings if round 3 still fails.
+- **Report checklist (`section 7`):** Per file: path, byte count, direction name & bet, screen names, per-round scores & gate verdicts, top 3 weak points named by the judge, and output picture paths (side-by-side path for `options`). Summary fields: rendered font, recommended option + rationale, states marked `"none"` + reason, adjusted colour pairs, omitted screens, assumptions, last `plan status` result, end state (`not rendered`, `not at the baseline`, `judge needed: <file>`, `self-judged`, or `not judged`), and next action (`options`: pick/redo/skip; `pick`/`change`/`main`: Pass/Fail/skip).

@@ -72,6 +72,11 @@ Not checked:
 | warning | [PO037](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md) | Workflows/CreateProject-0405E906-DAE1-EA11-A813-000D3A56B702.json | Flow 'CreateProject' has a failure handler 'Compose' that tells no one, so the run may end as succeeded. | End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed. |
 | warning | [PO037](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md) | Workflows/DeployToStage-692CD95A-C0E2-EA11-A813-000D3A1ABE26.json | Flow 'DeployToStage' has a failure handler 'Set\_variable' that tells no one, so the run may end as succeeded. | End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed. |
 
+Not checked:
+
+- PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat\_powerappsgithubalm\_742d6': its manifest entry has no matching app metadata.
+- PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat\_poweropsadmin\_3c171': its manifest entry has no matching app metadata.
+
 ### tests/fixtures/alm-sample: ALMAcceleratorSampleSolution 0.0.0.0
 
 | Severity | Rule | File | Message | Fix |

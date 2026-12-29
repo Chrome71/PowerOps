@@ -318,7 +318,7 @@ public class DeployApplyCommandTests : DeployTestBase
         var r = Apply(new FakeTarget { Fail = new DriftReadException("the read failed", "tool line", exitCode) }, pac, "--apply");
 
         Assert.Equal(exitCode, r.Code);
-        Assert.Equal("error: --target: the read failed\n  | tool line\n", r.Err);
+        Assert.Equal("error: --target: the read failed\n", r.Err);
         Assert.Equal("", r.Out);
         Assert.Empty(pac.Calls);
     }
@@ -337,7 +337,7 @@ public class DeployApplyCommandTests : DeployTestBase
 
         Assert.Equal(exitCode, r.Code);
         Assert.Equal(
-            "error: --target: the read failed\n  | tool line\nerror: --target takes the environment's id or URL, as pac --environment does; 'Contoso Test' is the plan's display name for it\n",
+            "error: --target: the read failed\nerror: --target takes the environment's id or URL, as pac --environment does; 'Contoso Test' is the plan's display name for it\n",
             r.Err);
         Assert.Equal("", r.Out);
         Assert.Empty(pac.Calls);
@@ -561,6 +561,7 @@ public class DeployApplyCommandTests : DeployTestBase
     public void A_plan_with_the_approved_hash_imports_as_before()
     {
         SeedZip(Folder);
+        Reviewed(SeedZipPath);
         MakePlan();
         var planHash = (string)JsonNode.Parse(File.ReadAllText(PlanFile))!["hash"]!;
 
@@ -634,6 +635,7 @@ public class DeployApplyCommandTests : DeployTestBase
     public void Github_run_makes_the_executor_action_and_with_apply_the_approval_its_receipt()
     {
         SeedZip(Folder);
+        Reviewed(SeedZipPath);
         MakePlan();
 
         var dry = Json(Apply(SeedTarget(), new FakePac(), "--github-run", "run 7 attempt 2", "--format", "json"));
@@ -652,6 +654,7 @@ public class DeployApplyCommandTests : DeployTestBase
     public void The_approved_hash_entry_gives_the_form_approval_and_mcp_when_the_caller_says_so()
     {
         SeedZip(Folder);
+        Reviewed(SeedZipPath);
         MakePlan();
         var planHash = (string)JsonNode.Parse(File.ReadAllText(PlanFile))!["hash"]!;
 
@@ -670,6 +673,7 @@ public class DeployApplyCommandTests : DeployTestBase
     public void The_approved_hash_wins_the_approval_over_github_run_and_github_run_still_makes_the_executor_action()
     {
         SeedZip(Folder);
+        Reviewed(SeedZipPath);
         MakePlan();
         var planHash = (string)JsonNode.Parse(File.ReadAllText(PlanFile))!["hash"]!;
         var (o, e) = (new StringWriter(), new StringWriter());
@@ -685,7 +689,7 @@ public class DeployApplyCommandTests : DeployTestBase
     }
 
     [Fact]
-    public void A_refusal_with_apply_keeps_its_approval_and_has_no_time()
+    public void A_guarded_refusal_has_no_approval_receipt_or_time()
     {
         SeedZip(Folder);
         MakePlan();
@@ -697,7 +701,7 @@ public class DeployApplyCommandTests : DeployTestBase
 
         Assert.Equal("refused", (string?)doc["status"]);
         Assert.Equal("action", (string?)doc["executor"]);
-        Assert.Equal("run 7 attempt 1", (string?)doc["approval"]!["receipt"]);
+        Assert.Null(doc["approval"]);
         Assert.Null(doc["appliedAt"]);
         Assert.Empty(pac.Calls);
     }
@@ -740,6 +744,7 @@ public class DeployApplyCommandTests : DeployTestBase
     public void A_github_run_of_500_characters_is_accepted()
     {
         SeedZip(Folder);
+        Reviewed(SeedZipPath);
         MakePlan();
 
         var r = Apply(SeedTarget(), new FakePac(), "--github-run", new string('a', 500), "--format", "json");
@@ -956,7 +961,7 @@ public class DeployApplyCommandTests : DeployTestBase
     // ---- failures ----------------------------------------------------------------------------------------------
 
     [Fact]
-    public void The_first_failed_import_stops_the_run_later_solutions_are_not_run_and_pacs_output_goes_to_stderr_with_every_line_prefixed()
+    public void The_first_failed_import_stops_the_run_and_keeps_external_text_off_both_streams()
     {
         Chain();
         MakePlan(new FakeTarget());
@@ -966,10 +971,10 @@ public class DeployApplyCommandTests : DeployTestBase
 
         Assert.Equal(3, r.Code);
         Assert.Equal(2, pac.Calls.Count);
-        Assert.Equal("  | out line\n  | error: boom\n  | err line\n  | ::error::x\n", r.Err);
+        Assert.Empty(r.Err);
         Assert.DoesNotContain("boom", r.Out);
         Assert.Contains("2 B (B.zip): install, failed\n3 C (C.zip): install, not-run\n", r.Out);
-        Assert.EndsWith("failed: The import failed (pac exit code 5); pac's output is on stderr. There is no rollback. Imported: A.\n", r.Out);
+        Assert.EndsWith("failed: The import failed (pac exit code 5). Check the solution's import history before trying again. There is no rollback. Imported: A.\n", r.Out);
     }
 
     [Fact]
@@ -987,9 +992,9 @@ public class DeployApplyCommandTests : DeployTestBase
         Assert.Equal(["A:failed", "B:not-run", "C:not-run"], Statuses(doc));
         Assert.Equal(7, (int?)doc["solutions"]![0]!["pacExitCode"]);
         Assert.Null(doc["solutions"]![1]!["pacExitCode"]);
-        Assert.Contains("Nothing was imported.", (string?)doc["message"]);
+        Assert.DoesNotContain("Nothing was imported.", (string?)doc["message"]);
         Assert.DoesNotContain("secret pac text", r.Out);
-        Assert.Contains("  | secret pac text\n", r.Err);
+        Assert.DoesNotContain("secret pac text", r.Err);
     }
 
     private const string TimeoutText = "The import timed out after 60 minutes. It may still be running in the environment: check the solution's import history there before running again.";
@@ -1176,7 +1181,7 @@ public class DeployApplyCommandTests : DeployTestBase
         Assert.Contains("the read failed", (string?)doc["message"]);
         Assert.Equal(["PowerOpsSeed:ok"], Statuses(doc));
         Assert.Null(doc["flows"]![0]!["stateAfter"]);
-        Assert.Contains("  | tool line\n", r.Err);
+        Assert.DoesNotContain("tool line", r.Err);
     }
 
     [Fact]
@@ -1281,7 +1286,7 @@ public class DeployApplyCommandTests : DeployTestBase
     }
 
     [Fact]
-    public void A_failed_read_after_a_flowless_import_exits_3_with_every_after_null_and_the_agents_still_read_after_the_reads_stderr()
+    public void A_failed_read_after_a_flowless_import_exits_3_with_every_after_null_and_the_agents_still_read()
     {
         AgentZip(Folder);
         MakePlan();
@@ -1297,12 +1302,12 @@ public class DeployApplyCommandTests : DeployTestBase
         Assert.All(doc["solutions"]!.AsArray(), s => Assert.Null(s!["after"]));
         Assert.Empty(doc["flows"]!.AsArray());
         Assert.Equal(("found", true), AgentOf(doc));
-        Assert.EndsWith("\n  | tool line\n", r.Err);
+        Assert.DoesNotContain("tool line", r.Err);
 
         var both = ApplyAgents(new FakeTarget { FailAfter = new DriftReadException("the read failed", "tool line") }, new FakePac(), (_, _, _) => throw new DriftReadException("agents failed"), "--apply", "--format", "json");
 
         Assert.Equal(3, both.Code);
-        Assert.EndsWith("\n  | tool line\nwarning: the agent read-back failed: agents failed\n", both.Err);
+        Assert.EndsWith("\nwarning: the agent read-back failed: agents failed\n", both.Err);
     }
 
     [Fact]
@@ -1566,7 +1571,7 @@ public class DeployApplyCommandTests : DeployTestBase
         var r = ApplyAgents(new FakeTarget { After = AgentToolsAfter() }, new FakePac(), (_, _, _) => throw new DriftReadException("the read failed", "tool line"), "--apply");
 
         Assert.Equal(0, r.Code);
-        Assert.Equal("  | tool line\nwarning: the agent read-back failed: the read failed\n", r.Err);
+        Assert.Equal("warning: the agent read-back failed: the read failed\n", r.Err);
         Assert.Contains("agent PowerOpsAgentTools/demo_Helper: not read\n", r.Out);
     }
 
@@ -1624,19 +1629,19 @@ public class DeployApplyCommandTests : DeployTestBase
         Assert.StartsWith("The imports succeeded. Reading the target again failed: the read failed", (string?)doc["message"]);
         Assert.Null(doc["flows"]![0]!["stateAfter"]);
         Assert.Equal(("found", true), AgentOf(doc));
-        Assert.EndsWith("\n  | tool line\n", r.Err);
+        Assert.DoesNotContain("tool line", r.Err);
         Assert.DoesNotContain("warning", r.Err);
     }
 
     [Fact]
-    public void Both_reads_failing_write_the_flow_reads_stderr_then_the_agent_warning_and_exit_3()
+    public void Both_reads_failing_keep_the_agent_warning_and_exit_3()
     {
         FlowAndAgentPlan();
 
         var r = ApplyAgents(new FakeTarget { FailAfter = new DriftReadException("the read failed", "tool line") }, new FakePac(), (_, _, _) => throw new DriftReadException("agents failed"), "--apply", "--format", "json");
 
         Assert.Equal(3, r.Code);
-        Assert.EndsWith("\n  | tool line\nwarning: the agent read-back failed: agents failed\n", r.Err);
+        Assert.EndsWith("\nwarning: the agent read-back failed: agents failed\n", r.Err);
         Assert.Equal(("not-read", null), AgentOf(Json(r)));
     }
 
@@ -1860,8 +1865,8 @@ public class DeployApplyCommandTests : DeployTestBase
     public void With_require_reviews_a_covered_zip_plans_and_imports_and_the_reports_are_todays_goldens(string format, string golden, bool apply)
     {
         SeedZip(Folder);
-        MakePlan();
         Reviewed(SeedZipPath);
+        MakePlan();
         var pac = new FakePac();
 
         var r = Apply(SeedAfterOn(), pac, ["--require-reviews", "--format", format, .. apply ? new[] { "--apply" } : []]);
@@ -1980,20 +1985,29 @@ public class DeployApplyCommandTests : DeployTestBase
         Assert.NotEmpty(pac.Calls);
     }
 
-    // M114 Done 3: a report with every check not verified and only an open Medium still covers.
+    // Decision 70 remains a diagnostic result, never a guarded release decision.
     [Fact]
-    public void With_require_reviews_reports_with_checks_not_verified_and_an_open_medium_still_cover()
+    public void Legacy_coverage_can_be_ready_when_every_check_is_not_verified()
     {
         SeedZip(Folder);
-        MakePlan();
         Assert.Null(Unsign(Reviewed(SeedZipPath), "not-verified"));
+        var reports = Core.Plans.PlanChecker.Reviews(_root)!;
+        Assert.NotNull(DeployReviews.Cover(reports, Core.Readers.Manifest.Read(SeedZipPath).Digest, null, DeployPlan.Sha256Hex(File.ReadAllBytes(Path.ChangeExtension(SeedZipPath, ".settings.json")))));
+    }
+
+    [Fact]
+    public void With_require_reviews_unverified_checks_stop_before_dispatch()
+    {
+        SeedZip(Folder);
+        Assert.Null(Unsign(Reviewed(SeedZipPath), "not-verified"));
+        MakePlan();
         var pac = new FakePac();
 
         var r = Apply(SeedAfterOn(), pac, "--require-reviews", "--apply");
 
-        Assert.Equal(0, r.Code);
-        Assert.Equal("", r.Err);
-        Assert.Single(pac.Calls);
+        Assert.Equal(1, r.Code);
+        Assert.Contains("no review covers", r.Out + r.Err);
+        Assert.Empty(pac.Calls);
     }
 
     // ---- settings-hash (M96 row 3) ----
@@ -2016,8 +2030,8 @@ public class DeployApplyCommandTests : DeployTestBase
     public void With_require_reviews_a_settings_file_changed_after_the_review_is_refused_with_no_pac_call()
     {
         SeedZip(Folder);
-        MakePlan();
         Reviewed(SeedZipPath);
+        MakePlan();
         SettingsEditedAfterTheReview();
         var pac = new FakePac();
 
@@ -2034,8 +2048,8 @@ public class DeployApplyCommandTests : DeployTestBase
     public void With_require_reviews_a_settings_file_changed_after_a_deploy_hash_review_is_refused_after_one_unpack_and_no_import()
     {
         SeedZip(Folder);
-        MakePlan();
         var pac = new FakePac { UnpackFrom = ReviewedUnpack(SeedZipPath) };
+        MakePlan(preview: new FakePac { UnpackFrom = pac.UnpackFrom });
         SettingsEditedAfterTheReview();
 
         var r = Apply(SeedAfterOn(), pac, "--require-reviews", "--apply");
@@ -2048,17 +2062,23 @@ public class DeployApplyCommandTests : DeployTestBase
     }
 
     [Fact]
-    public void With_require_reviews_a_report_from_before_M96_covers_only_a_deployment_with_no_settings_file()
+    public void With_require_reviews_a_report_from_before_M96_never_authorizes_an_import()
     {
         var solo = SmallZip(Folder, "Solo");
-        MakePlan(new FakeTarget());
         var folder = Reviewed(solo);
+        foreach (var name in new[] { "verify.md", "security-solution.md" })
+        {
+            Edit(Path.Combine(folder, name), "settings-hash: none", "");
+        }
+
+        MakePlan(new FakeTarget());
         Assert.DoesNotContain("settings-hash:", File.ReadAllText(Path.Combine(folder, "verify.md")));
         static FakeTarget Target() => new() { After = AfterOf(Installed("Solo", "1.0.0.0")) };
         var covered = new FakePac();
         var first = Apply(Target(), covered, "--require-reviews", "--apply");
-        Assert.Equal((0, ""), (first.Code, first.Err));
-        Assert.Single(covered.Calls);
+        Assert.Equal(1, first.Code);
+        Assert.Contains("settings-hash", first.Err);
+        Assert.Empty(covered.Calls);
 
         File.WriteAllText(Path.Combine(Folder, "Solo.settings.json"), "{\"EnvironmentVariables\":[],\"ConnectionReferences\":[]}");
         MakePlan(new FakeTarget());
@@ -2076,8 +2096,8 @@ public class DeployApplyCommandTests : DeployTestBase
     {
         SmallZip(Folder, "Kept");
         var solo = SmallZip(Folder, "Solo");
-        MakePlan(new FakeTarget { Snaps = { ["Kept"] = Installed("Kept", "1.0.0.0") } });
         Reviewed(solo);
+        MakePlan(new FakeTarget { Snaps = { ["Kept"] = Installed("Kept", "1.0.0.0") } });
         var pac = new FakePac();
 
         var r = Apply(new FakeTarget { Snaps = { ["Kept"] = Installed("Kept", "1.0.0.0") }, After = AfterOf(Installed("Solo", "1.0.0.0")) }, pac, "--require-reviews", "--apply");
@@ -2111,8 +2131,8 @@ public class DeployApplyCommandTests : DeployTestBase
     public void With_require_reviews_a_zip_linked_by_deploy_hash_plans_and_imports(bool apply)
     {
         SeedZip(Folder);
-        MakePlan();
         var pac = new FakePac { UnpackFrom = ReviewedUnpack(SeedZipPath) };
+        MakePlan(preview: new FakePac { UnpackFrom = pac.UnpackFrom });
 
         var r = Apply(SeedAfterOn(), pac, ["--require-reviews", .. apply ? new[] { "--apply" } : []]);
 
@@ -2127,11 +2147,11 @@ public class DeployApplyCommandTests : DeployTestBase
     public void With_require_reviews_a_verify_md_linked_by_deploy_hash_and_a_security_solution_md_linked_directly_cover()
     {
         SeedZip(Folder);
-        MakePlan();
         var review = ReviewedUnpack(SeedZipPath);
-        File.WriteAllText(
-            Path.Combine(_root, "docs", "plans", "m", "security-solution.md"),
-            $"state: ready\nplan-hash: {Core.Plans.PlanDocument.Parse(ReviewedPlanText).BodyHash}\ninput: folder/PowerOpsSeed.zip\nsolution-hash: {Core.Readers.Manifest.Read(SeedZipPath).Digest}\n{SettingsLine(SeedZipPath)}\n# Report\n");
+        var security = Path.Combine(_root, "docs", "plans", "m", "security-solution.md");
+        Edit(security, Path.GetRelativePath(_root, review).Replace('\\', '/'), Path.GetRelativePath(_root, SeedZipPath).Replace('\\', '/'));
+        Edit(security, Core.Readers.Manifest.Read(review).Digest, Core.Readers.Manifest.Read(SeedZipPath).Digest);
+        MakePlan(preview: new FakePac { UnpackFrom = review });
         var pac = new FakePac { UnpackFrom = review };
 
         var r = Apply(SeedAfterOn(), pac, "--require-reviews", "--apply");

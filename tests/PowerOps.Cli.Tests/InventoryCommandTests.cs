@@ -26,7 +26,10 @@ public class InventoryCommandTests : IDisposable
         var (code, output, err) = Run("inventory", Alm);
 
         Assert.Equal(0, code);
-        Assert.Equal("", err);
+        // The two Canvas folders were deliberately trimmed from this fixture (tests/fixtures/NOTICE.md).
+        Assert.Collection(err.Split('\n', StringSplitOptions.RemoveEmptyEntries),
+            note => Assert.Contains("canvas app 'cat_powerappsgithubalm_742d6' declared in the solution manifest", note),
+            note => Assert.Contains("canvas app 'cat_poweropsadmin_3c171' declared in the solution manifest", note));
         Assert.Contains("  licenceDrivers (1):\n    http-action: ", output, StringComparison.Ordinal);
         Assert.EndsWith(InventoryReport.Footer + "\n", output, StringComparison.Ordinal);
     }

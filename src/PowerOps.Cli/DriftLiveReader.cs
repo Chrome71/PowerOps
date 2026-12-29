@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 
 using PowerOps.Core.Deploy;
 using PowerOps.Core.Drift;
@@ -27,6 +28,14 @@ internal sealed class DriftLiveReader(
         return ReadSolution(name, url, Token(url), solution, drift: true);
     }
 
+    internal static void CheckTargetId(string target, Guid id)
+    {
+        if (id == Guid.Empty || (Guid.TryParse(target, out var requested) && id != requested))
+        {
+            throw new DriftReadException("the target environment id is empty or differs from the requested id.");
+        }
+    }
+
     /// <summary>Reads a deploy target: one <c>pac org who</c> and one token, then every solution in full and each dependency by its <c>solution</c> row only (version, or null when not installed).</summary>
     public DeployTarget ReadTarget(string target, IReadOnlyList<string> solutions, IReadOnlyList<string> dependencies)
     {
@@ -36,6 +45,7 @@ internal sealed class DriftLiveReader(
             throw new DriftReadException("`pac org who` printed no environment id powerops can read.");
         }
 
+        CheckTargetId(target, id);
         var token = Token(url);
         var snapshots = solutions.Select(s => ReadSolution(name, url, token, s, drift: false)).ToList();
         var versions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -44,7 +54,80 @@ internal sealed class DriftLiveReader(
             versions[d] = Read(url, token, "solution", "solutions", DriftQueries.Solution(d), DriftParsers.Solution)?.Version;
         }
 
+        // There is no qualified live membership-to-metadata join yet. Do not request metadata or
+        // trust the snapshot's agent fields. A managed upgrade needing that evidence will block.
         return new DeployTarget(name, id, snapshots, versions);
+    }
+
+    // Project two bounded responses from the same target read. The join is exercised with
+    // labelled offline responses only until full and segmented membership captures qualify it.
+    // Never retry, follow a continuation, or copy service messages into a deployment plan.
+    internal static DeployTableMap? ProjectTables(Guid target, Guid solutionId, Snapshot snap, WebResult membership, WebResult metadata)
+    {
+        static JsonElement.ArrayEnumerator Rows(WebResult read)
+        {
+            if (read.Status != 200 || read.TimedOut || read.Failure is not null || Encoding.UTF8.GetByteCount(read.Body) > MaxBody)
+            {
+                throw new InvalidDataException();
+            }
+
+            using var doc = JsonDocument.Parse(read.Body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var root = doc.RootElement;
+            if (root.TryGetProperty("@odata.nextLink", out _) || root.TryGetProperty("error", out _)
+                || (root.TryGetProperty("@Microsoft.Dynamics.CRM.morerecords", out var more) && more.ValueKind != JsonValueKind.False))
+            {
+                throw new InvalidDataException();
+            }
+
+            return root.GetProperty("value").Clone().EnumerateArray();
+        }
+
+        try
+        {
+            if (target == Guid.Empty || solutionId == Guid.Empty || snap.Managed != true || !snap.Installed)
+            {
+                return null;
+            }
+
+            var ids = snap.Components.Where(c => c.Type == 1).Select(c => c.Id).ToHashSet();
+            var names = new Dictionary<Guid, (string Logical, string Schema)>();
+            foreach (var row in Rows(metadata))
+            {
+                var id = row.GetProperty("MetadataId").GetGuid();
+                if (ids.Contains(id) && !names.TryAdd(id, (row.GetProperty("LogicalName").GetString()!, row.GetProperty("SchemaName").GetString()!)))
+                {
+                    return null;
+                }
+            }
+
+            var tables = new List<DeployTable>();
+            foreach (var row in Rows(membership))
+            {
+                if (row.GetProperty("solutionid").GetGuid() != solutionId || row.GetProperty("componenttype").GetInt32() != 1)
+                {
+                    return null;
+                }
+
+                var id = row.GetProperty("objectid").GetGuid();
+                if (!ids.Remove(id) || !names.TryGetValue(id, out var name))
+                {
+                    return null;
+                }
+
+                var parent = row.GetProperty("rootsolutioncomponentid");
+                tables.Add(new DeployTable(id, row.GetProperty("solutioncomponentid").GetGuid(),
+                    parent.ValueKind == JsonValueKind.Null ? null : parent.GetGuid(), row.GetProperty("rootcomponentbehavior").GetInt32(),
+                    name.Logical, name.Schema));
+            }
+
+            return ids.Count == 0
+                ? new DeployTableMap(target, snap.Solution, DeployPlan.Sha256Hex(Encoding.UTF8.GetBytes(SnapshotFile.Write(snap))), tables)
+                : null;
+        }
+        catch (Exception e) when (e is InvalidDataException or InvalidOperationException or JsonException or KeyNotFoundException or FormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Reads the given agents (<c>bot</c> rows) of the environment a deploy imported into: one <c>pac org who</c>, which must name <paramref name="environmentId"/>, one token, and one read per 50 distinct names. A name that is not a valid read name is never sent; with no valid name nothing is called.</summary>
@@ -151,7 +234,7 @@ internal sealed class DriftLiveReader(
         }
     }
 
-    // The token is taken out of az's stdout at once; on failure only stderr is forwarded, because stdout is the token on success.
+    // The token is taken out of az's stdout at once; on failure only stderr is kept on the exception. Never print it.
     // On Windows az.cmd runs through cmd.exe, where .NET's quoting is no escape, so the URL is checked again here, next to the call.
     internal string Token(string url)
     {

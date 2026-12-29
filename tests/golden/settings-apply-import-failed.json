@@ -37,7 +37,7 @@
   ],
   "problems": [],
   "pacExitCode": 1,
-  "message": "The import failed (pac exit code 1); pac's output is on stderr. There is no rollback: fix the cause and run again.",
+  "message": "The import failed (pac exit code 1). Check the solution's import history before trying again. There is no rollback.",
   "flows": [
     {
       "name": "Stamp work item status",

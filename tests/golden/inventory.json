@@ -703,7 +703,10 @@
           "child": "SendEmailNotification"
         }
       ],
-      "notRead": []
+      "notRead": [
+        "canvas app 'cat_powerappsgithubalm_742d6' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported",
+        "canvas app 'cat_poweropsadmin_3c171' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported"
+      ]
     },
     {
       "path": "tests/fixtures/alm-sample",

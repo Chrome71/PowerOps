@@ -600,12 +600,23 @@ public partial class SkillsCommandTests : IDisposable
     [Fact]
     public void Implement_skill_stays_under_its_word_ceiling()
     {
-        // M122: 5,392 words after the five "in one run" accounts moved to references/known-issues.md; this ceiling may only fall: lower it when the skill shrinks, never raise it. On ASCII text a split on whitespace counts as wc -w does.
+        // M122: 5,392 words after the five "in one run" accounts moved to references/known-issues.md; trimmed to 4,471 after route caveats and finish/deploy-hash mechanics moved to references/route-notes.md and references/finish-details.md; this ceiling may only fall: lower it when the skill shrinks, never raise it. On ASCII text a split on whitespace counts as wc -w does.
         var text = SkillsCommand.Shipped()["powerops-implement/SKILL.md"];
         var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
 
         Assert.All(text, c => Assert.True(c < 128, $"non-ASCII character U+{(int)c:X4}"));
-        Assert.InRange(words, 1, 5392);
+        Assert.InRange(words, 1, 4471);
+    }
+
+    [Fact]
+    public void Prototype_skill_stays_under_its_word_ceiling()
+    {
+        // Trimmed to 2,308 words after moving design/data details and direction/review checklists into references/design-and-data.md and references/directions-and-review.md; lower this ceiling when the skill shrinks, never raise it.
+        var text = SkillsCommand.Shipped()["powerops-prototype/SKILL.md"];
+        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+
+        Assert.All(text, c => Assert.True(c < 128, $"non-ASCII character U+{(int)c:X4}"));
+        Assert.InRange(words, 1, 2308);
     }
 
     private static string PlanSkill() => SkillsCommand.Shipped()["powerops-plan/SKILL.md"];
@@ -1333,6 +1344,14 @@ public partial class SkillsCommandTests : IDisposable
         var text = SkillsCommand.Shipped()["powerops-review-plan/SKILL.md"];
 
         Assert.All(new[] { "13. Buildability:", "Two plan lines that can't both hold are a High finding.", "which columns it can set when it creates a row" }, s => Assert.Contains(s, text));
+    }
+
+    [Fact]
+    public void Review_plan_skill_checks_advanced_connector_policies_and_mcp_server_blocking()
+    {
+        var text = SkillsCommand.Shipped()["powerops-review-plan/SKILL.md"];
+
+        Assert.All(new[] { "Advanced Connector Policies (ACP)", "action/endpoint filtering", "MCP server blocking" }, s => Assert.Contains(s, text));
     }
 
     // M109: the tools M98 to M107 added, named where an agent follows them.

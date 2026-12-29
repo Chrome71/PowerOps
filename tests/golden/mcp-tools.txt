@@ -289,8 +289,52 @@
     }
   },
   {
+    "name": "conform",
+    "description": "Compare an exported solution to its plan contract. Read-only; returns the JSON of \u0060powerops conform --format json\u0060 (docs/schemas/conform.schema.json).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Absolute path of a plan folder or plan.md."
+        },
+        "solution": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Absolute path of an unpacked solution folder or an exported zip."
+        },
+        "settings": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Absolute path of the deployment settings file."
+        },
+        "flowtests": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Absolute path of the flow test directory."
+        },
+        "requireSignedOff": {
+          "type": "boolean",
+          "description": "Require a current sign-off."
+        }
+      },
+      "required": [
+        "plan",
+        "solution"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
     "name": "plan_status",
-    "description": "Check the planning documents (docs/plans/*/plan.md) under a path: header, sign-off hash, review and tenant data. Read-only; returns the JSON of \u0060powerops plan status --json\u0060 (docs/schemas/plan-status.schema.json).",
+    "description": "Check the planning documents (docs/plans/*/plan.md) under a path: header, sign-off hash, review and tenant data. Read-only; returns the JSON of \u0060powerops plan status --json\u0060 (docs/schemas/plan-status.schema.json). Read violations, signOff and the current review even when isError is false. A report grants no approval.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -399,7 +443,7 @@
   },
   {
     "name": "deploy_apply",
-    "description": "Promote a reviewed plan file from deploy_plan\u0027s \u0060save\u0060 with this tool, not with an import tool: it plans again against the target and returns the JSON of \u0060powerops deploy apply --format json\u0060 (docs/schemas/deploy-apply.schema.json), as a dry run that imports nothing unless \u0060apply\u0060 is true. With \u0060apply: true\u0060 it imports the zips in plan order through pac only after the user types the target\u0027s name into the server\u0027s confirmation form, and refuses when an input of the plan changed (a zip, a settings file, the target environment, its solution state or a dependency\u0027s version). It refuses unless both verify.md and security-solution.md of one plan folder under docs/plans, from a plan with a valid sign-off, are ready, written for the current plan, list no open High finding, record each imported zip\u0027s SHA-256 as their solution-hash, or as their deploy-hash with a solution-hash that equals the digest of the zip\u0027s pac solution unpack, and record the SHA-256 of the zip\u0027s settings file as their settings-hash (none, or no settings-hash line, when the zip has no settings file). Use it only on an environment the user named in the session.",
+    "description": "Promote a reviewed plan file from deploy_plan\u0027s \u0060save\u0060 with this tool, not with an import tool: it plans again against the target and returns the JSON of \u0060powerops deploy apply --format json\u0060 (docs/schemas/deploy-apply.schema.json), as a dry run that imports nothing unless \u0060apply\u0060 is true. With \u0060apply: true\u0060 it imports the zips in plan order through pac only after the user types the target\u0027s name into the server\u0027s confirmation form, and refuses when an input of the plan changed (a zip, a settings file, the target environment, its solution state or a dependency\u0027s version). Regenerate the saved preview after signing release checks and completing fresh review.md, verify.md and security-solution.md in one plan folder per ZIP. The checks, report bytes, ZIP or proven unpack and exact settings must match. Fresh analysis must finish without errors or unchecked parts. Use it only on an environment the user named in the session.",
     "inputSchema": {
       "type": "object",
       "properties": {

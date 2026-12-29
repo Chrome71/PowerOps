@@ -903,13 +903,13 @@ public class AgentReaderTests
     }
 
     [Fact]
-    public void A_malformed_entity_file_is_refused_with_its_path_only_when_a_tool_has_a_literal_entity_name()
+    public void A_malformed_entity_file_is_refused_with_its_path_whatever_the_tools_name()
     {
+        // Since C1 every table file is read for the solution's tables, so a malformed one is refused even when no tool names a literal entity set.
         const string Path = "Entities/demo_Ticket/Entity.xml";
         Refused(Comp(Agent(Base()), "demo_agent.tool.List", "9", DataverseTool(TicketInput)).Write(Path, "<Entity><Name>"), Path);
-
-        Assert.Single(One(Comp(Agent(Base()), "demo_agent.tool.Flow", "9", FlowTool).Write(Path, "<Entity><Name>")).Tools);
-        Assert.Single(One(Comp(Agent(Base()), "demo_agent.tool.List", "9", DataverseTool("  - kind: AutomaticTaskInput\n    propertyName: entityName\n")).Write(Path, "<Entity><Name>")).Tools);
+        Refused(Comp(Agent(Base()), "demo_agent.tool.Flow", "9", FlowTool).Write(Path, "<Entity><Name>"), Path);
+        Refused(Comp(Agent(Base()), "demo_agent.tool.List", "9", DataverseTool("  - kind: AutomaticTaskInput\n    propertyName: entityName\n")).Write(Path, "<Entity><Name>"), Path);
     }
 
     [Fact]

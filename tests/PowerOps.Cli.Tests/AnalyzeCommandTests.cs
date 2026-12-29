@@ -469,7 +469,10 @@ public class AnalyzeCommandTests : IDisposable
         var meta = Path.Combine(path, "CanvasApps", "pops_workitems_2af60.meta.xml");
         File.WriteAllText(meta, File.ReadAllText(meta).Replace("<Name>pops_workitems_2af60</Name>", "", StringComparison.Ordinal).Replace("<DisplayName>Work Items</DisplayName>", "", StringComparison.Ordinal));
 
-        Assert.Equal([MissingPackage.Replace("'Work Items'", "'pops_workitems_2af60'", StringComparison.Ordinal)], NotChecked(path));
+        // The fallback filename is useful in a diagnostic but cannot prove the app's manifest identity.
+        Assert.Collection(NotChecked(path),
+            note => Assert.Contains("canvas app 'pops_workitems_2af60': its manifest entry has no matching app metadata", note),
+            note => Assert.Equal(MissingPackage.Replace("'Work Items'", "'pops_workitems_2af60'", StringComparison.Ordinal), note));
     }
 
     [Theory]

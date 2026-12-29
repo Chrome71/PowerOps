@@ -29,6 +29,7 @@ public static class PlanStatusReport
                 : p.Status is null
                     ? $"{Clean(p.Path)}: plan.md not read"
                     : $"{Clean(p.Path)}: {statusText}, review {p.Review}, {Plural(p.OpenQuestions, "open question")}, {Plural(p.AdminQuestions, "admin question")}");
+            writer.WriteLine($"  next {p.Next.Action}: {p.Next.Reason}{(p.Next.Command == null ? "" : $" ({p.Next.Command})")}");
             foreach (var r in p.Reports)
             {
                 // The state is text from the report; null (not stated, or not read) is printed as it is, except for review.md, which has no state line unless a reviewer adds one.
@@ -76,7 +77,8 @@ public static class PlanStatusReport
                 openQuestions = p.OpenQuestions,
                 adminQuestions = p.AdminQuestions,
                 bodyHash = p.BodyHash,
-                reports = p.Reports.Select(r => new { file = r.File, state = r.State, stale = r.Stale, input = r.Input, solutionHash = r.SolutionHash, solutionStale = r.SolutionStale }),
+                next = p.Next,
+                reports = p.Reports.Select(r => new { file = r.File, state = r.State, stale = r.Stale, input = r.Input, solutionHash = r.SolutionHash, solutionStale = r.SolutionStale, openHigh = r.OpenHigh }),
                 writes = p.Writes is { } j ? new { entries = j.Entries, openCleanup = j.OpenCleanup } : null,
                 violations = p.Violations,
                 warnings = p.Warnings,

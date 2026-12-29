@@ -1031,7 +1031,7 @@ public class SolutionDiffTests
     {
         using var t = new TempFolder();
         t.Write("Other/Solution.xml", SolutionXml.Manifest())
-            .Write("Other/FieldSecurityProfiles.xml", "<FieldSecurityProfiles><FieldSecurityProfile id=\"{00000000-0000-0000-0000-000000000010}\" name=\"P\" /></FieldSecurityProfiles>");
+            .Write("Other/FieldSecurityProfiles.xml", "<FieldSecurityProfiles><FieldSecurityProfile fieldsecurityprofileid=\"{00000000-0000-0000-0000-000000000010}\" name=\"P\" /></FieldSecurityProfiles>");
         using var z = new TempFolder();
         var exportZip = Path.Combine(z.Path, "export.zip");
         SolutionZip.CreateExport(t.Path, exportZip);

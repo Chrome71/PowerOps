@@ -20,7 +20,7 @@
     {
       "id": "powerops-plugin",
       "status": "ok",
-      "detail": "0.1.0 (user) installed in Claude Code"
+      "detail": "0.0.0-test (user) recorded in Claude Code. Plugin files and activation were not checked."
     },
     {
       "id": "microsoft-plugins",

@@ -45,7 +45,7 @@ public partial class DocsDriftTests
     private static partial Regex McpName();
 
     // PowerOps' own action tag (PowerOps@v1) or release (PowerOps v0.4.0); other tools' versions are not ours to check.
-    [GeneratedRegex(@"powerops(?:@| )v\d", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"powerops(?:@| )v\d+(?:\.\d+)*", RegexOptions.IgnoreCase)]
     private static partial Regex Version();
 
     private static readonly RootCommand Tree = Program.Root(TextWriter.Null, TextWriter.Null, (_, _) => throw new InvalidOperationException("no pac call"));
@@ -154,8 +154,9 @@ public partial class DocsDriftTests
         return [.. spans.Concat(prefixed).Except(tools).Distinct()];
     }
 
-    // No release tag exists yet, so no page may name a PowerOps release or action tag. When a tag exists, allow that version here.
-    internal static List<string> VersionProblems(string text) => [.. Version().Matches(text).Select(m => m.Value)];
+    // PowerOps-v1.0.0 is released, so PowerOps v1.0.0 and PowerOps@v1.0.0 are allowed; other release or action tags fail.
+    internal static List<string> VersionProblems(string text) =>
+        [.. Version().Matches(text).Select(m => m.Value).Where(v => !v.Equals("PowerOps v1.0.0", StringComparison.OrdinalIgnoreCase) && !v.Equals("PowerOps@v1.0.0", StringComparison.OrdinalIgnoreCase))];
 
     private static string[] ToolNames() => [.. JsonDocument.Parse(File.ReadAllText(Repo("tests", "golden", "mcp-tools.txt"))).RootElement.EnumerateArray().Select(t => t.GetProperty("name").GetString()!)];
 
@@ -260,7 +261,7 @@ public partial class DocsDriftTests
         Assert.Empty(UnknownFlags("`powerops settings apply z.zip --apply | jq --raw-output .`, `powerops analyze a && git commit --amend`"));
         Assert.Empty(UnknownFlags("`--fail-on error|warning|none` and `--path`", whole: true));
         Assert.Empty(UnknownInputs(Step, ActionInputs()));
-        Assert.Empty(VersionProblems("`pac v2.13.1`, uses: actions/checkout@v4, `rust-v0.163.0`"));
+        Assert.Empty(VersionProblems("`pac v2.13.1`, uses: actions/checkout@v4, `rust-v0.163.0`, PowerOps v1.0.0, uses: Chrome71/PowerOps@v1.0.0"));
         Assert.Empty(UnknownTools("`deploy_apply`, `mcp__powerops__deploy_apply`, `tool_timeout_sec`", ToolNames()));
     }
 
@@ -279,7 +280,7 @@ public partial class DocsDriftTests
         Assert.Contains("category", UndocumentedInputs(Step, ActionInputs()));
         Assert.DoesNotContain("category", UndocumentedInputs(Step + "The `category` input.", ActionInputs()));
         Assert.Equal(["deploy_aply", "plan_check"], UnknownTools("`deploy_aply` and `mcp__plugin_powerops_powerops__plan_check`", ToolNames()));
-        Assert.Equal(["PowerOps@v1", "PowerOps v0"], VersionProblems("- uses: Chrome71/PowerOps@v1, shipped in PowerOps v0.4.0"));
+        Assert.Equal(["PowerOps@v1", "PowerOps v0.4.0"], VersionProblems("- uses: Chrome71/PowerOps@v1, shipped in PowerOps v0.4.0"));
     }
 
     // README, GITHUB-ACTION and the example workflows: the files a reader copies a pin from.
@@ -493,7 +494,7 @@ public partial class DocsDriftTests
         var leaves = Leaves(Tree, "").ToList();
         var readme = Page("README.md");
 
-        Assert.Equal(21, leaves.Count);
+        Assert.Equal(24, leaves.Count);
         Assert.Empty(CommandRowProblems(readme, leaves));
         Assert.Equal(["no row for doctor"], CommandRowProblems(readme.Replace("| [`doctor`]", "| [`dr`]"), leaves));
         Assert.Equal(["two rows for rules"], CommandRowProblems(readme.Replace("| [`diff`]", "| [`rules`]"), leaves.Where(l => l != "diff")));

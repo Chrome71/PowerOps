@@ -122,7 +122,8 @@ public static partial class DriftParsers
                 throw Bad("not an object with a value array");
             }
 
-            if (root.TryGetProperty("@Microsoft.Dynamics.CRM.morerecords", out var more) && more.ValueKind == JsonValueKind.True)
+            if (root.TryGetProperty("@odata.nextLink", out _)
+                || (root.TryGetProperty("@Microsoft.Dynamics.CRM.morerecords", out var more) && more.ValueKind != JsonValueKind.False))
             {
                 throw Bad("more than one page of results is not supported");
             }

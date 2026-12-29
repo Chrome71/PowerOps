@@ -35,7 +35,8 @@ public class ImportCallTests
     private const string Bundle = "node ${CLAUDE_SKILL_DIR}/../../scripts/manage-agent.bundle.js";
 
     // Paths are built per OS, so the Windows leg of CI reads them as fully qualified.
-    private static readonly string Dir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "powerops-gate"));
+    // Parser fixtures never touch disk. TMPDIR may contain characters forbidden in MCP paths.
+    private static readonly string Dir = OperatingSystem.IsWindows() ? @"C:\powerops-gate" : "/powerops-gate";
     private static readonly string Zip = Path.Combine(Dir, "PowerOpsSeed.zip");
     private static readonly string Settings = Path.Combine(Dir, "PowerOpsSeed.settings.json");
 

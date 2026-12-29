@@ -11,10 +11,10 @@ public partial class HandoffDocTests
 {
     private const string PacTools = "mcp__pac-cli__solution_import|mcp__pac-cli__pages_upload|mcp__pac-cli__pages_upload-code-site|mcp__pac-cli__copilot_publish|mcp__pac-cli__model_genpage_upload|mcp__pac-cli__app-management_install-application-package";
 
-    // pac preview groups: the first 12 hold writes and get a deny glob (pac 2.17.1 added 3 admin write verbs to power-apps, ECO-0050), the last four don't.
+    // pac 2.17.1's 18 preview groups: the first 14 hold writes or non-read-only ops and get a deny glob (pac 2.16.1 added monitoring-hub and notification-service, ECO-0024; pac 2.17.1 added 3 admin write verbs to power-apps, ECO-0050), the last four don't.
     private static readonly string[] PreviewGroups =
     [
-        "power-pages", "copilot-studio", "environment-management", "authorization", "governance", "licensing", "dynamics", "workflows-agent", "analytics", "user-management", "managed-identity", "power-apps",
+        "power-pages", "copilot-studio", "environment-management", "authorization", "governance", "licensing", "dynamics", "workflows-agent", "analytics", "user-management", "managed-identity", "monitoring-hub", "notification-service", "power-apps",
         "app-management", "connectivity", "power-automate", "resource-query",
     ];
 
@@ -193,9 +193,10 @@ public partial class HandoffDocTests
         var section = page[page.IndexOf("What it doesn't do:", StringComparison.Ordinal)..page.IndexOf("\nSources: ", page.IndexOf("What it doesn't do:", StringComparison.Ordinal), StringComparison.Ordinal)];
 
         Assert.All(
-            new[] { "`copy_flow`", "`publish_flow`", "`update_flow`", "`pa app share`", "`pa connection create`", "`pa app add data-source`", "`manage_agents`", "`manage_workflows`", "`pac copilot quarantine`", "`merge-translation`", "Power BI Authoring MCP", "`agent delete`", "`agent share`", "`deployment connection`", "`agent eval run`" },
+            new[] { "`copy_flow`", "`publish_flow`", "`update_flow`", "`create_flow`", "`delete_flow`", "`invoke_operation`", "Fabric Core MCP", "`update_item_definition`", "hosted Power BI Authoring", "`pa app share`", "`pa connection create`", "`pa app add data-source`", "`manage_agents`", "`manage_workflows`", "`pac copilot quarantine`", "`merge-translation`", "Power BI Authoring MCP", "`agent delete`", "`agent share`", "`deployment connection`", "`agent eval run`" },
             item => Assert.Contains(item, section));
         Assert.All(PreviewGroups, group => Assert.Contains($"`{group}`", section));
+        Assert.Contains("`--read-only`", page);
     }
 
     // ECO-0023: the gate's msagent route, and the deny rules for msagent's other writes.
@@ -211,14 +212,14 @@ public partial class HandoffDocTests
         Assert.Contains("`\"PowerShell(msagent *)\"`", page);
     }
 
-    // M85: the deny rules to copy, the six gated tools and a glob for each preview group with writes, and Codex's allow-list.
+    // M85 + ECO-0024: the deny rules to copy, the six gated tools and a glob for each preview group with writes/non-read-only ops, and Codex's allow-list.
     [Fact]
     public void The_deny_list_holds_the_gated_tools_and_the_preview_groups_with_writes()
     {
         var deny = JsonNode.Parse(Fence("json", 1))!["permissions"]!["deny"]!.AsArray().Select(n => (string?)n);
         var section = GateSection();
 
-        Assert.Equal([.. PacTools.Split('|'), .. PreviewGroups.Take(12).Select(g => $"mcp__pac-cli__{g}_*")], deny);
+        Assert.Equal([.. PacTools.Split('|'), .. PreviewGroups.Take(14).Select(g => $"mcp__pac-cli__{g}_*")], deny);
         Assert.Contains("enabled_tools", Fence("toml", 0));
         Assert.All(new[] { "`env_update-settings`", "`model_create`", "`model_genpage_add`", "`model_genpage_remove`", "`admin_self-elevate`" }, item => Assert.Contains(item, section));
     }

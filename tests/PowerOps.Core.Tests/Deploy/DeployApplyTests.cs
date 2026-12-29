@@ -45,6 +45,8 @@ public class DeployApplyTests
         { "the settings file of a.zip changed since the plan", Inputs([Zip(settings: "s.json", settingsHash: H2)]), Inputs([Zip(settings: "s.json", settingsHash: H1)]) },
         { "the settings file of a.zip changed since the plan", Inputs([Zip(settings: "s.json", settingsHash: H2)]), Inputs([Zip(settings: "t.json", settingsHash: H2)]) },
         { "the target's state of the solution in a.zip changed since the plan", Inputs([Zip()]), Inputs([Zip(snapshot: H2)]) },
+        { "the target table identities or coverage for a.zip changed since the plan", Inputs([Zip()]), Inputs([Zip() with { TableCoverage = "unknown" }]) },
+        { "the target table identities or coverage for a.zip changed since the plan", Inputs([Zip() with { TableCoverage = "complete", TableIdentitySha256 = H1 }]), Inputs([Zip() with { TableCoverage = "complete", TableIdentitySha256 = H2 }]) },
         { "the installed version of the dependency dep changed since the plan", Inputs(deps: [new DependencyInput("dep", "1.0.0.0")]), Inputs(deps: [new DependencyInput("dep", "1.0.0.1")]) },
         { "the installed version of the dependency dep changed since the plan", Inputs(deps: [new DependencyInput("dep", null)]), Inputs(deps: [new DependencyInput("dep", "1.0.0.1")]) },
         { "the dependency dep is not in the reviewed plan", Inputs(), Inputs(deps: [new DependencyInput("dep", null)]) },

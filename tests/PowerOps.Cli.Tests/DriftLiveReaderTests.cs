@@ -232,15 +232,17 @@ public class DriftLiveReaderTests
         Assert.Contains(DriftQueries.Layers(Guid.Parse(refId), "connectionreference"), LayerCalls(f).Select(u => Uri.UnescapeDataString(u.Query["?fetchXml=".Length..])));
     }
 
-    [Fact]
-    public void At_most_fifty_layer_reads_are_made()
+    [Theory]
+    [InlineData(49)]
+    [InlineData(50)]
+    public void At_most_fifty_layer_reads_are_made(int count)
     {
-        var f = ManagedWith(Enumerable.Range(1, 50).Select(n => (1, Id(n))), Id(7));
+        var f = ManagedWith(Enumerable.Range(1, count).Select(n => (1, Id(n))), Id(7));
 
         var s = f.Reader.Read(Solution, TestEnv);
 
         Assert.True(s.LayersRead);
-        Assert.Equal(50, LayerCalls(f).Count);
+        Assert.Equal(count, LayerCalls(f).Count);
         Assert.Single(s.Components, c => c.UnmanagedLayer == true);
     }
 

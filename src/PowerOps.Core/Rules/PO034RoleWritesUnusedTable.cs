@@ -1,5 +1,6 @@
 using PowerOps.Core.Diff;
 using PowerOps.Core.Model;
+using PowerOps.Core.Readers;
 
 namespace PowerOps.Core.Rules;
 
@@ -41,7 +42,7 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
         return $"Role '{role.Name}' can create or write {tables.Count} tables that no component PowerOps reads in the solution uses ({list}), so it may grant more than the solution needs.";
     }
 
-    // Plugin code, classic workflows and agent parts it can't place can write any table, so a finding there could be wrong. A business rule counts for its primary table and a Dataverse tool for the table it names (M74).
+    // Plugin code, classic workflows, agent parts it can't place and the YAML layout's canvas apps and agents (not read for their tables) can write any table, so a finding there could be wrong. A business rule counts for its primary table and a Dataverse tool for the table it names (M74).
     public IEnumerable<string> NotChecked(Solution solution) =>
         Unreadable(solution) is { } reason
             ? Left(solution).Select(x => $"PO034 not checked for role '{x.Role.Name}': {x.Tables.Count} of the tables it can create or write are used by no component PowerOps reads, and the solution holds {reason}, whose table use isn't read.")
@@ -50,8 +51,25 @@ public sealed class PO034RoleWritesUnusedTable : IRule, INotChecked
     private static string? Unreadable(Solution s) =>
         s.RootComponents.Any(c => c.Type == "91") ? "a plugin assembly"
         : s.CanvasApps.Any(c => c.Tables is null) ? "a canvas app with no readable CdsDependencies"
+        : YamlCanvasApps(s) ? "a canvas app of the YAML layout"
         : s.Workflows.Any(w => w.ClientData is null && !IsBusinessRule(w)) ? "a workflow with no readable definition"
-        : DynamicTable(s) ?? AgentBlocker(s);
+        : ComponentCoverage.Gaps(s).Any() ? "a manifest component without readable metadata"
+        : DynamicTable(s) ?? (YamlAgentFolder(s) is { } agent ? $"the YAML agent folder '{Cut(agent)}'" : AgentBlocker(s));
+
+    // The YAML layout (the only one with SourceFolders) lists each canvasapp.yml in CanvasAppTexts but doesn't read its CdsDependencies into CanvasApps, so the tables such an app uses are not known.
+    // An app is there too, with no canvasapp.yml, when the solution names a canvas app root component (type 300) or a `canvasapps/` folder, or holds formulas or package hosts, and CanvasApps is empty (M3).
+    private static bool YamlCanvasApps(Solution s) =>
+        s.SourceFolders is { } folders
+        && (s.CanvasAppTexts.Count > s.CanvasApps.Count
+            || s.CanvasApps.Count == 0
+                && (s.RootComponents.Any(c => c.Type == "300")
+                    || s.CanvasFormulas.Count > 0
+                    || s.CanvasPackageHosts.Count > 0
+                    || folders.Any(f => f.StartsWith("canvasapps/", StringComparison.OrdinalIgnoreCase))));
+
+    // The YAML layout doesn't read agents into Agents either: any `bots/` or `botcomponents/` folder of the solution may hold one that uses a table. The first in ordinal order.
+    private static string? YamlAgentFolder(Solution s) =>
+        s.SourceFolders?.FirstOrDefault(f => f.StartsWith("bots/", StringComparison.OrdinalIgnoreCase) || f.StartsWith("botcomponents/", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsBusinessRule(Workflow w) => w is { Category: 2, PrimaryEntity: not null };
 

@@ -308,29 +308,29 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 ## ECO-0024: pac 2.16.1's MCP server adds two preview groups, and the group list goes stale with each pac release
 - Priority: P2
 - Disposition: plan for later
-- Status: open
+- Status: done
 - Release status: preview
 - Found: 2026-11-21, mode A
 - Verified: 2026-11-21
 - Affects: docs/HANDOFF.md:115, docs/HANDOFF.md:154, docs/ecosystem/compatibility.md:22, tests/PowerOps.Cli.Tests/HandoffDocTests.cs, docs/ecosystem/sources.json
 - Sources: [Microsoft.PowerApps.CLI.Tool 2.16.1](https://www.nuget.org/packages/Microsoft.PowerApps.CLI.Tool/2.16.1) (published 2026-11-20), [Power Platform CLI and the Power Platform API](https://devblogs.microsoft.com/powerplatform/power-platform-cli-%e2%9d%a4%ef%b8%8f-power-platform-api/) (published 2026-09-17)
 - Evidence: documented and tested
-- Why: Asked only `initialize` and `tools/list` over stdio with no sign-in on 2026-11-21, `pac` 2.16.1 (serverInfo 2.16.0.0) lists 288 tools, 226 preview in 18 groups (2.14.1: 284, 222, 16); the new groups are `monitoring-hub` (`export-metrics`, described as a read but annotated not read-only, and the trigger `on-alert-triggered`) and `notification-service` (`get-active-notifications`, and `update-notification-status`, a user-level write that dismisses the caller's notifications). HANDOFF's "16 preview groups", its read-only list and HandoffDocTests' 16 names are stale and no deny glob covers the new write; the six gated names, the 11 globs (209 tools) and Codex's allow-list still hold. The groups come from the monthly Power Platform API spec and the release notes don't name them, so the pac-cli triage should run this probe on each version and keep its name list as the next baseline. Annotations sit in `inputSchema.annotations.readOnlyHint` on 277 of 288 tools, not in the standard field.
-- Link: none
+- Why: Asked only `initialize` and `tools/list` over stdio with no sign-in on 2026-11-21, `pac` 2.16.1 (serverInfo 2.16.0.0) lists 288 tools, 226 preview in 18 groups (2.14.1: 284, 222, 16); the new groups are `monitoring-hub` (`export-metrics`, described as a read but annotated not read-only, and the trigger `on-alert-triggered`) and `notification-service` (`get-active-notifications`, and `update-notification-status`, a user-level write that dismisses the caller's notifications). HANDOFF's "16 preview groups", its read-only list and HandoffDocTests' 16 names are stale and no deny glob covers the new write; the six gated names, the 11 globs (209 tools) and Codex's allow-list still hold. The groups come from the monthly Power Platform API spec and the release notes don't name them, so the pac-cli triage should run this probe on each version and keep its name list as the next baseline. Annotations sit in `inputSchema.annotations.readOnlyHint` on 277 of 288 tools, not in the standard field. Updated `docs/HANDOFF.md`, `docs/ecosystem/compatibility.md`, and `HandoffDocTests.cs` to cover all 18 preview groups and add deny globs for `monitoring-hub` and `notification-service`.
+- Link: docs/HANDOFF.md, docs/ecosystem/compatibility.md, tests/PowerOps.Cli.Tests/HandoffDocTests.cs
 - Supersedes: ECO-0019
 
 ## ECO-0025: MCP write tools that HANDOFF's deny advice misses: FlowAgent, Fabric Core and the hosted Power BI Authoring server
 - Priority: P2
 - Disposition: plan for later
-- Status: open
+- Status: done
 - Release status: GA
 - Found: 2026-11-21, mode A
 - Verified: 2026-11-21
 - Affects: docs/HANDOFF.md:113, docs/HANDOFF.md:155, docs/ecosystem/compatibility.md:25, CLAUDE.md:42
 - Sources: [power-platform-skills power-automate plugin at 5185663](https://github.com/microsoft/power-platform-skills/tree/51856637/plugins/power-automate) (published 2026-10-27), [Fabric Core MCP Server tools](https://learn.microsoft.com/rest/api/fabric/articles/mcp-servers/core-remote/tools-core-mcp-server) (observed 2026-11-21), [Power BI Authoring MCP server](https://learn.microsoft.com/power-bi/developer/mcp/power-bi-authoring-mcp) (updated 2026-11-17)
 - Evidence: documented
-- Why: FlowAgent v3.2.10 registers 62 tools, 39 read-only; HANDOFF names only `copy_flow`, `publish_flow` and `update_flow`, and misses `create_flow`, `edit_flow`, `disable_flow`, `delete_flow`, `restore_backup`, `run_flow`, `resubmit_run`, `cancel_run`, `cancel_all_runs`, `run_desktop_flow`, `smoke_test`, `pick_or_create_connection`, `fix_connection`, `delete_connection` and `invoke_operation`. The Fabric Core MCP Server (GA, `api.fabric.microsoft.com/v1/mcp/core`) has 25 write tools by Learn's Read-only column (workspaces, roles, items including `update_item_definition`, folders, OneLake shortcuts, data access roles and settings), separate from its 16 reads, so an exact-name deny list keeps the reads; the local `@microsoft/fabric-mcp` has `--read-only`. The hosted Power BI Authoring server (preview, Learn's recommended option) has no `--readonly`, so HANDOFF:113's flag control misses it, while Build-only permission still applies. Name all three in HANDOFF:155 and give deny lists in HANDOFF:113.
-- Link: none
+- Why: FlowAgent v3.2.10 registers 62 tools, 39 read-only; HANDOFF names only `copy_flow`, `publish_flow` and `update_flow`, and misses `create_flow`, `edit_flow`, `disable_flow`, `delete_flow`, `restore_backup`, `run_flow`, `resubmit_run`, `cancel_run`, `cancel_all_runs`, `run_desktop_flow`, `smoke_test`, `pick_or_create_connection`, `fix_connection`, `delete_connection` and `invoke_operation`. The Fabric Core MCP Server (GA, `api.fabric.microsoft.com/v1/mcp/core`) has 25 write tools by Learn's Read-only column (workspaces, roles, items including `update_item_definition`, folders, OneLake shortcuts, data access roles and settings), separate from its 16 reads, so an exact-name deny list keeps the reads; the local `@microsoft/fabric-mcp` has `--read-only`. The hosted Power BI Authoring server (preview, Learn's recommended option) has no `--readonly`, so HANDOFF:113's flag control misses it, while Build-only permission still applies. Updated `docs/HANDOFF.md` and `docs/ecosystem/compatibility.md` to name all three and expand the deny lists.
+- Link: docs/HANDOFF.md, docs/ecosystem/compatibility.md, tests/PowerOps.Cli.Tests/HandoffDocTests.cs
 
 ## ECO-0026: Advanced connector policies replace data-group checks with a default-deny allow-list and can block MCP servers
 - Priority: P2
@@ -338,11 +338,11 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 - Status: open
 - Release status: GA
 - Found: 2026-11-21, mode A
-- Verified: 2026-12-02
-- Affects: skills/powerops-review-plan/SKILL.md:38, docs/examples/README.md:120, docs/examples/README.md:239, docs/examples/README.md:281, skills/powerops-review-security/SKILL.md:71, src/PowerOps.Core/Dlp/DlpEvaluator.cs, docs/COMMANDS.md
+- Verified: 2026-12-06
+- Affects: skills/powerops-review-plan/SKILL.md:38, docs/examples/README.md:120, docs/examples/README.md:254, docs/examples/README.md:297, skills/powerops-review-security/SKILL.md:71, src/PowerOps.Core/Dlp/DlpEvaluator.cs, docs/COMMANDS.md:402
 - Sources: [Advanced connector policies](https://learn.microsoft.com/power-platform/admin/advanced-connector-policies) (updated 2026-11-20), [Manage advanced connector policies programmatically](https://learn.microsoft.com/power-platform/admin/programmability-tutorial-manage-advanced-connector-policies) (updated 2026-11-21)
 - Evidence: documented
-- Why: ACP blocks every certified and MCP connector unless allowed (new ones too), can allow or block single actions, can block a whole MCP server but not single tools, and in ACP-only mode ignores classic data policies; custom and HTTP connectors stay under classic policies. It is GA per workload as design-time enforcement ships (Power Automate, then Copilot Studio, then Power Apps), runtime-only before. PowerOps' DLP checks assume the classic "allowed together" model and never mention ACP, so a plan can pass review and then fail in Test on one action not on the allow-list. `powerops-review-security` is a kept role: any change there follows the M96 procedure. M128's offline `powerops dlp` command records `advancedConnectorPolicies` on each snapshot and reports `incomplete` whenever it is `present` or `unknown`; full ACP allow-list evaluation and the planning and kept-role updates stay open.
+- Why: ACP blocks every certified and MCP connector unless allowed (new ones too), can allow or block single actions, can block a whole MCP server but not single tools, and in ACP-only mode ignores classic data policies; custom and HTTP connectors stay under classic policies. It is GA per workload as design-time enforcement ships (Power Automate, then Copilot Studio, then Power Apps), runtime-only before. `powerops-review-security` is a kept role: any change there follows the M96 procedure. M128's offline `powerops dlp` command records `advancedConnectorPolicies` on each snapshot and reports `incomplete` whenever it is `present` or `unknown`. On 2026-12-06, `skills/powerops-review-plan/SKILL.md`, `docs/COMMANDS.md`, `docs/examples/README.md` and `SkillsCommandTests` were updated to check ACP allow-lists, action/endpoint filtering and MCP server blocking alongside classic policies; full ACP allow-list evaluation and the kept-role `powerops-review-security` update remain open.
 - Link: none
 
 ## ECO-0027: PO037 counts the deprecated mobile notification as telling someone
@@ -520,7 +520,7 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 ## ECO-0040: skills-for-fabric's 12-visual warning file is unchanged since before the cited commit
 - Priority: P3
 - Disposition: implement now
-- Status: open
+- Status: done
 - Release status: GA
 - Found: 2026-11-21, mode A
 - Verified: 2026-11-21
@@ -528,12 +528,12 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 - Sources: [anti-patterns.md history](https://api.github.com/repos/microsoft/skills-for-fabric/commits?path=plugins/powerbi-authoring/skills/powerbi-report-cli/references/design/anti-patterns.md) (observed 2026-11-21), [anti-patterns.md at 6456326](https://github.com/microsoft/skills-for-fabric/blob/64563263c7a5eaf7e93fe0a48b5f4dd636746766/plugins/powerbi-authoring/skills/powerbi-report-cli/references/design/anti-patterns.md) (published 2026-11-19)
 - Evidence: documented
 - Why: The file last changed at ec8d7ec (2026-09-24), before the cited 4c3986d, and at 6456326 still warns at more than 12 visuals; the plugin's `skills/` folder last changed at 2e4e559 (2026-10-01). The open sentence in the skills-for-fabric row of compatibility.md can close in the review commit.
-- Link: none
+- Link: docs/ecosystem/compatibility.md (skills-for-fabric row)
 
 ## ECO-0041: HANDOFF says the gate passes guarded commands only as one plain command, but it reads a cd prefix
 - Priority: P3
 - Disposition: implement now
-- Status: open
+- Status: done
 - Release status: preview
 - Found: 2026-11-21, mode A
 - Verified: 2026-11-21
@@ -541,12 +541,12 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 - Sources: [Claude Code Code Mode](https://code.claude.com/docs/en/code-mode.md) (observed 2026-11-21)
 - Evidence: tested
 - Why: Claude Code's Code Mode (experimental, 2.1.323 or later) can hand a hook `cd '<dir>' && <command>`. Tested offline on 2026-11-21 with `deploy gate`: `cd '/tmp/x' && powerops deploy apply plan.json --apply --require-reviews` exits 0 like the plain form, `cd … && pac solution import` gets the same checks as the plain form, and `--apply` without `--require-reviews` still exits 2; ImportCallTests already expects the `cd /work && …` import to be readable. So routes keep working in Code Mode and the docs are stricter than the code: reword "one plain" to allow a leading `cd` segment, or tighten the code (owner's call).
-- Link: none
+- Link: docs/HANDOFF.md
 
 ## ECO-0042: BUILD-PLAN still says PowerOps.Cli references ModelContextProtocol.Core 2.3.0
 - Priority: P3
 - Disposition: implement now
-- Status: open
+- Status: done
 - Release status: GA
 - Found: 2026-11-21, mode A
 - Verified: 2026-11-21
@@ -554,7 +554,7 @@ The review log below has one line per review: `- <date>, mode <A|B|C>: <n> autom
 - Sources: [csharp-sdk v2.4.0](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.4.0) (published 2026-11-07)
 - Evidence: documented
 - Why: Dependabot's #124 (`f420117`, merged 2026-11-10) moved `ModelContextProtocol.Core` from 2.3.0 to 2.4.0 in the csproj and lock file; maintainers/BUILD-PLAN.md:124's "the version `PowerOps.Cli` references" has been false since, and lines 115 and 355 are dated history that want a pointer. A dated note on each line.
-- Link: none
+- Link: maintainers/BUILD-PLAN.md
 
 ## ECO-0043: pac 2.15.1 and 2.16.1 document no change to the commands PowerOps calls
 - Priority: P3

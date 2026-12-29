@@ -243,28 +243,53 @@ public static class FlowTestFiles
     /// <exception cref="InvalidDataException">More than <see cref="SolutionDiscovery.MaxFolders"/> folders to search; the message starts with <paramref name="folder"/>.</exception>
     public static IReadOnlyList<string> Find(string folder) => Find(folder, SolutionDiscovery.MaxFolders);
 
-    internal static IReadOnlyList<string> Find(string folder, int maxFolders)
+    /// <summary>When a complete run is required, refuse a partial file list instead of skipping linked or unreadable inputs.</summary>
+    public static IReadOnlyList<string> Find(string folder, bool requireComplete) => Find(folder, SolutionDiscovery.MaxFolders, requireComplete);
+
+    private static readonly EnumerationOptions AllEntries = new()
     {
+        IgnoreInaccessible = false,
+        AttributesToSkip = 0,
+        MatchCasing = MatchCasing.CaseInsensitive,
+    };
+
+    internal static IReadOnlyList<string> Find(string folder, int maxFolders, bool requireComplete = false)
+    {
+        var options = requireComplete ? AllEntries : SolutionDiscovery.Options;
         var found = new List<string>();
         var folders = 0;
-        Walk(folder, found, folder, maxFolders, ref folders);
-        found.Sort((a, b) => string.CompareOrdinal(Relative(folder, a), Relative(folder, b)));
+        Walk(folder);
+        found.Sort((a, b) => string.CompareOrdinal(Relative(a), Relative(b)));
         return found;
-    }
 
-    private static string Relative(string folder, string file) => Path.GetRelativePath(folder, file).Replace('\\', '/');
+        string Relative(string file) => Path.GetRelativePath(folder, file).Replace('\\', '/');
 
-    private static void Walk(string dir, List<string> found, string root, int maxFolders, ref int folders)
-    {
-        if (++folders > maxFolders)
+        void CheckLink(string path)
         {
-            throw new InvalidDataException($"{root}: more than {maxFolders} folders to search; narrow the path.");
+            if (requireComplete && (File.GetAttributes(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidDataException("the test suite contains a linked test file or directory. Choose a complete copy.");
+            }
         }
 
-        found.AddRange(Directory.EnumerateFiles(dir, "*.flowtest.json", SolutionDiscovery.Options));
-        foreach (var sub in Directory.EnumerateDirectories(dir, "*", SolutionDiscovery.Options).Where(d => !SolutionDiscovery.Skipped.Contains(Path.GetFileName(d))))
+        void Walk(string dir)
         {
-            Walk(sub, found, root, maxFolders, ref folders);
+            if (++folders > maxFolders)
+            {
+                throw new InvalidDataException($"{folder}: more than {maxFolders} folders to search; narrow the path.");
+            }
+
+            CheckLink(dir);
+            foreach (var file in Directory.EnumerateFiles(dir, "*.flowtest.json", options))
+            {
+                CheckLink(file);
+                found.Add(file);
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(dir, "*", options).Where(d => !SolutionDiscovery.Skipped.Contains(Path.GetFileName(d))))
+            {
+                Walk(sub);
+            }
         }
     }
 }

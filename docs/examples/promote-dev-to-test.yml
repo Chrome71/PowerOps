@@ -52,7 +52,7 @@ jobs:
 
       - name: Install pac
         run: |
-          dotnet tool install --global Microsoft.PowerApps.CLI.Tool --version "$PAC_VERSION"
+          dotnet tool install --global Microsoft.PowerApps.CLI.Tool --version "$PAC_VERSION" --source https://api.nuget.org/v3/index.json --ignore-failed-sources
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -186,7 +186,7 @@ jobs:
 
       - name: Install pac
         run: |
-          dotnet tool install --global Microsoft.PowerApps.CLI.Tool --version "$PAC_VERSION"
+          dotnet tool install --global Microsoft.PowerApps.CLI.Tool --version "$PAC_VERSION" --source https://api.nuget.org/v3/index.json --ignore-failed-sources
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
       - name: Download the reviewed plan
@@ -238,7 +238,8 @@ jobs:
           upload-sarif: 'false'
           fail-on: none   # the PR's plan job gated these exact bytes; the hash check proves they are the same
           plan-file: ${{ runner.temp }}/deploy/powerops-plan.json
-          # The zip is exported in this workflow, so no review report can record it; the environment's required reviewers are the approval.
-          require-reviews: 'false'
+          # Supply the signed plan and current reports for this exact artifact before planning.
+          # Keep this example blocked until both pinned Action calls support v5 previews.
+          require-reviews: 'true'
           apply: 'true'
           target: ${{ secrets.TEST_URL }}
