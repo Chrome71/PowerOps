@@ -210,7 +210,7 @@ public sealed class WorkflowTests
         Assert.Equal("""
             printed="$(./powerops-win-x64.exe --version | tr -d '\r')"
             [ "$printed" = "$VERSION" ] || { echo "::error::powerops-win-x64.exe prints $printed, not $VERSION"; exit 1; }
-            unzip -q powerops-sample.zip -d sample
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath powerops-sample.zip -DestinationPath sample -Force"
             ./powerops-win-x64.exe analyze sample/powerops-sample/solution --fail-on none
 
             """.ReplaceLineEndings("\n"), Text(steps[1], "run"));
@@ -278,7 +278,7 @@ public sealed class WorkflowTests
         Assert.Equal("""
             printed="$(./powerops-win-x64.exe --version | tr -d '\r')"
             [[ "$printed" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9a-f]{40}$ ]] || { echo "::error::powerops-win-x64.exe prints $printed"; exit 1; }
-            unzip -q powerops-sample.zip -d sample
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath powerops-sample.zip -DestinationPath sample -Force"
             ./powerops-win-x64.exe analyze sample/powerops-sample/solution --fail-on none
 
             """.ReplaceLineEndings("\n"), Text(run[1], "run"));
