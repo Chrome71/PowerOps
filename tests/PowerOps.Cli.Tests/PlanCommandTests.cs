@@ -75,7 +75,7 @@ public class PlanCommandTests : IDisposable
         var before = Directory.GetFiles(PlanDir()).ToDictionary(p => p, p => (File.ReadAllText(p), File.GetLastWriteTimeUtc(p)));
         var preview = Run("plan", "sign-off", "--preview", PlanDir());
         Assert.Equal(0, preview.Code);
-        foreach (var part in new[] { "ready", "approved", file, "Body SHA-256:", "Desk", "Create the Dev app", "Configure the mailbox", "open cleanup 1" })
+        foreach (var part in new[] { "ready", "approved", file.Replace('\\', '/'), "Body SHA-256:", "Desk", "Create the Dev app", "Configure the mailbox", "open cleanup 1" })
             Assert.Contains(part, preview.Out);
         Assert.Equal(before, Directory.GetFiles(PlanDir()).ToDictionary(p => p, p => (File.ReadAllText(p), File.GetLastWriteTimeUtc(p))));
         File.WriteAllText(file, before[file].Item1.Replace("status: approved", "status: draft"));
