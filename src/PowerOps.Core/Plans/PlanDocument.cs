@@ -12,7 +12,7 @@ public sealed record PlanHeader(string Status, string Review, DateOnly? SignedOf
 public sealed partial class PlanDocument
 {
     private static readonly string[] Statuses = ["draft", "approved", "signed-off", "implementing", "done"];
-    private static readonly string[] Reviews = ["pending", "done", "skipped"];
+    private static readonly string[] Reviews = ["pending", "done", "skipped", "none"];
     private static readonly string[] Keys = ["status", "review", "signed-off", "signed-off-hash", "environment", "depth", "supersedes"];
     private static readonly string[] Depths = ["quick", "standard", "deep"];
 
@@ -24,6 +24,28 @@ public sealed partial class PlanDocument
 
     /// <summary>SHA-256 (lowercase hex) of the body with LF line endings; null when a fence is missing. Computed even if a header value is invalid.</summary>
     public string? BodyHash { get; private init; }
+
+    public PlanContract? Contract { get; private set; }
+    public string? ContractError { get; private set; }
+    internal string? ContractJson { get; private set; }
+    private static bool PostSignOff(string? status) => status is "signed-off" or "implementing" or "done";
+
+    // Keep the lifecycle guard even when a different header field is malformed.
+    internal bool IsPostSignOff => Header is { } h ? PostSignOff(h.Status) :
+        Lines.Skip(1).Take(Close - 1).Select(SplitLine).Any(p => p.Key == "status" && PostSignOff(p.Value));
+
+    internal bool Tampered
+    {
+        get
+        {
+            if (Header is { } h) return (IsPostSignOff || h.SignedOffHash != null) && BodyHash != h.SignedOffHash;
+            // A malformed hash (or another bad header field) cannot conceal a broken signature.
+            if (Close < 0) return false;
+            var postSignOff = IsPostSignOff;
+            var hashes = Lines.Skip(1).Take(Close - 1).Select(SplitLine).Where(p => p.Key == "signed-off-hash").ToList();
+            return hashes.Any(p => p.Value != BodyHash && (p.Value != null || postSignOff)) || (hashes.Count == 0 && postSignOff);
+        }
+    }
 
     public int OpenQuestions { get; private init; }
 
@@ -57,7 +79,17 @@ public sealed partial class PlanDocument
         var body = string.Concat(lines.Skip(close + 1)).Replace("\r\n", "\n");
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
         var (header, error) = ParseHeader(lines, close);
-        return new PlanDocument { Header = header, Error = error, BodyHash = hash, OpenQuestions = open, AdminQuestions = admin, Lines = lines, Close = close };
+        var document = new PlanDocument { Header = header, Error = error, BodyHash = hash, OpenQuestions = open, AdminQuestions = admin, Lines = lines, Close = close };
+        try
+        {
+            document.ContractJson = PlanContract.Block(document).Json;
+            if (document.ContractJson != null) document.Contract = PlanContract.Parse(document.ContractJson);
+        }
+        catch (InvalidDataException ex)
+        {
+            document.ContractError = ex.Message;
+        }
+        return document;
     }
 
     [GeneratedRegex("[^\n]*\n|[^\n]+")]
@@ -96,18 +128,28 @@ public sealed partial class PlanDocument
     {
         var open = 0;
         var admin = 0;
+        var noneItems = 0;
+        var items = 0;
         var section = 0; // 1 under Open questions, 2 under Questions for your admin
-        foreach (var raw in lines)
+        foreach (var raw in lines.Append("# End"))
         {
             var line = Content(raw);
             if (HeadingRegex().IsMatch(line))
             {
+                if (items == 1 && noneItems == 1)
+                {
+                    if (section == 1) open--;
+                    if (section == 2) admin--;
+                }
+                items = noneItems = 0;
                 var title = line.Trim();
                 section = title.Equals("## Open questions", StringComparison.OrdinalIgnoreCase) ? 1
-                    : title.Equals("## Questions for your admin", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+                    : (title.Equals("## Questions for your admin", StringComparison.OrdinalIgnoreCase) || title.Equals("## Admin questions", StringComparison.OrdinalIgnoreCase)) ? 2 : 0;
             }
             else if (section != 0 && ListItemRegex().IsMatch(line))
             {
+                items++;
+                if (ListItemRegex().Replace(line, "").Trim().Equals("None", StringComparison.OrdinalIgnoreCase)) noneItems++;
                 if (section == 1)
                 {
                     open++;

@@ -31,7 +31,7 @@ public sealed class Baseline
     {
         try
         {
-            using var doc = JsonDocument.Parse(BoundedRead.ReadAllText(path, MaxBytes));
+            using var doc = JsonDocument.Parse(BoundedRead.ReadAllText(path, MaxBytes), new JsonDocumentOptions { AllowDuplicateProperties = false });
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var v) || v != CurrentVersion)

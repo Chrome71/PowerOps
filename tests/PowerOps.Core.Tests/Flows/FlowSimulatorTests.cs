@@ -905,6 +905,92 @@ public class FlowSimulatorTests
         Assert.Contains(field, run.Message);
     }
 
+    [Theory]
+    [InlineData("""{}""", "'type'")]
+    [InlineData("""{"type":null}""", "'type'")]
+    [InlineData("""{"type":false}""", "'type'")]
+    [InlineData("""{"type":"  "}""", "'type'")]
+    [InlineData("""{"type":"Compose","runAfter":[]}""", "'runAfter'")]
+    [InlineData("""{"type":"Compose","runAfter":{"Choose":["Succeeded"]}}""", "same block")]
+    [InlineData("""{"type":"Compose","runAfter":{"Source":["Done"]}}""", "Done")]
+    [InlineData("""{"type":"Compose","runAfter":{"Bad":["Succeeded"]}}""", "cycle")]
+    [InlineData("""{"type":"Compose","runAfter":{"Source":[]}}""", "'runAfter'")]
+    [InlineData("""{"type":"If","actions":{}}""", "'expression'")]
+    [InlineData("""{"type":"If","expression":null,"actions":{}}""", "'expression'")]
+    [InlineData("""{"type":"Until","actions":{},"limit":{"count":0}}""", "'expression'")]
+    [InlineData("""{"type":"Until","actions":{},"expression":true,"limit":{"count":-1}}""", "limit.count")]
+    [InlineData("""{"type":"Until","actions":{},"expression":true,"limit":{"count":"bad"}}""", "limit.count")]
+    [InlineData("""{"type":"Until","actions":{},"expression":true,"limit":[]}""", "'limit'")]
+    [InlineData("""{"type":"Foreach","actions":{}}""", "'foreach'")]
+    [InlineData("""{"type":"Foreach","foreach":null,"actions":{}}""", "'foreach'")]
+    public void A_skipped_branch_cannot_hide_an_invalid_action_or_dependency(string action, string diagnostic)
+    {
+        var run = Run("""
+            {"Choose":{"type":"If","expression":"@false","actions":{"Source":{"type":"Compose","inputs":0},"Bad":
+            """ + action + "}}}");
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("Bad", run.Message);
+        Assert.Contains(diagnostic, run.Message);
+        Assert.Empty(run.Calls);
+    }
+
+    [Theory]
+    [InlineData("""{"Loop":{"type":"Foreach","foreach":[],"actions":{"Bad":{"type":"Compose","runAfter":{"Bad":["Succeeded"]}}}}}""")]
+    [InlineData("""{"Stop":{"type":"Terminate","inputs":{"runStatus":"Succeeded"}},"Bad":{"type":"Compose","runAfter":{"Next":["Succeeded"]}},"Next":{"type":"Compose","runAfter":{"Bad":["Succeeded"]}}}""")]
+    [InlineData("""{"Choose":{"type":"Switch","expression":1,"cases":{"One":{"case":1,"actions":{}}},"default":{"actions":{"Bad":{"type":"Compose","runAfter":{"Bad":["Succeeded"]}}}}}}""")]
+    public void Even_a_cycle_that_would_never_run_is_unsupported_before_any_action(string actions)
+    {
+        var run = Run(actions);
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("cycle", run.Message);
+        Assert.Contains("Bad", run.Message);
+        Assert.Empty(run.Calls);
+    }
+
+    [Fact]
+    public void A_false_trigger_condition_does_not_hide_an_invalid_dependency()
+    {
+        var run = Run("""{"Bad":{"type":"Compose","runAfter":{"Missing":["Succeeded"]}}}""",
+            triggers: """{"manual":{"type":"Request","conditions":[{"expression":"@equals(1, 2)"}]}}""");
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("Missing", run.Message);
+        Assert.Empty(run.Calls);
+    }
+
+    [Fact]
+    public void A_static_mock_cannot_supply_a_missing_type()
+    {
+        var run = Run("""{"Bad":{"runtimeConfiguration":{"staticResult":{"staticResultOptions":"Enabled"}}}}""",
+            In(mocks: Mocks(("Bad", [Ok()]))));
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("'type'", run.Message);
+        Assert.Empty(run.Calls);
+    }
+
+    [Fact]
+    public void A_flow_must_supply_an_action_block_even_if_it_is_empty()
+    {
+        var missing = FlowSimulator.Run((JsonObject)J("""{"triggers":{}}"""), In());
+
+        Assert.Equal(FlowRunOutcome.Unsupported, missing.Outcome);
+        Assert.Contains("'actions'", missing.Message);
+        Assert.Equal(FlowRunOutcome.Finished, Run("{}").Outcome);
+    }
+
+    [Fact]
+    public void A_blank_action_name_is_not_a_valid_identifier()
+    {
+        var run = Run("""{" ":{"type":"Compose","inputs":1}}""");
+
+        Assert.Equal(FlowRunOutcome.Unsupported, run.Outcome);
+        Assert.Contains("name", run.Message);
+        Assert.Empty(run.Calls);
+    }
+
     // Terminate
 
     [Fact]

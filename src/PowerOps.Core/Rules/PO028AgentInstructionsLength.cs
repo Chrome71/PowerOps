@@ -32,5 +32,5 @@ public sealed class PO028AgentInstructionsLength : IRule, INotChecked
     }
 
     public IEnumerable<string> NotChecked(Solution solution) =>
-        Agents.Placed(solution).Where(a => Agents.Instructions(a) is null).Select(a => $"PO028 not checked for agent '{a.SchemaName}': it has no single Custom GPT component whose instructions are text.");
+        Agents.Placed(solution).Where(a => Agents.Instructions(a) is null).Select(a => $"PO028 not checked for agent '{a.SchemaName}': it has no readable instructions in a single Custom GPT component or configuration.json.");
 }

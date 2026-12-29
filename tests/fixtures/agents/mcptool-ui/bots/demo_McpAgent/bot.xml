@@ -1,0 +1,8 @@
+<bot schemaname="demo_McpAgent">
+  <authenticationmode>2</authenticationmode>
+  <authenticationtrigger>0</authenticationtrigger>
+  <iscustomizable>1</iscustomizable>
+  <language>1033</language>
+  <name>Demo MCP Agent</name>
+  <runtimeprovider>0</runtimeprovider>
+</bot>

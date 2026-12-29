@@ -70,7 +70,7 @@ One card per flow under `Automation`:
 
 Where each business rule lives, a status column's state model, approvals and the writes a retry repeats: read `logic.md` beside this file.
 
-For cost, a reference line, not a required one: actions a day = runs a day x (1 + straight actions + for each loop, 1 + inner actions x items), against the daily action limit of the owner's licence. Every trigger and action counts, and an action inside a loop counts once per item.
+For cost, a reference line, not a required one: actions a day = runs a day x (1 + straight actions + for each loop, 1 + inner actions x items), against the daily action limit of the owner's licence. Every trigger and action counts, and an action inside a loop counts once per item. From April 2027, Power Platform request (PPR) limits aggregate per owner across all flows owned by that user (`ECO-0029`), so high-volume flows should not all sit under one maker account.
 
 ## 6. The data round
 
@@ -99,3 +99,7 @@ Checked on 2026-11-03:
 - [Important changes coming](https://learn.microsoft.com/power-platform/important-changes-coming): Dataverse for Teams.
 - [Elastic tables](https://learn.microsoft.com/power-apps/maker/data-platform/create-edit-elastic-tables), [virtual tables](https://learn.microsoft.com/power-apps/maker/data-platform/create-edit-virtual-entities) and [types of tables](https://learn.microsoft.com/power-apps/maker/data-platform/types-of-entities): when to use each, and ownership.
 - [Use SQL Server securely with Power Apps](https://learn.microsoft.com/power-apps/maker/canvas-apps/connections/sql-server-security): Entra sign-in and row-level security.
+
+Verified on 2026-12-29:
+
+- April 2027 per-owner shared daily Power Platform request (PPR) limits (`ECO-0029`).

@@ -126,6 +126,28 @@ public class DeployGateCommandTests : DeployTestBase
         }
     }
 
+    private static void AssertMcpPathRefusal(Outcome result, Dictionary<string, FakeTarget> targets, FakePac pac)
+    {
+        Assert.Equal(2, result.Code);
+        Assert.Empty(result.Out);
+        Assert.Contains(Prefix + "--path must hold only letters", result.Err);
+        Assert.EndsWith(ReadingGuidance + "\n", result.Err);
+        Assert.All(targets.Values, target => Assert.Equal(0, target.Calls));
+        Assert.Empty(pac.Calls);
+    }
+
+    [Theory]
+    [InlineData("mcp__pac-cli__solution_import")]
+    [InlineData("mcp__pac_cli__solution_import")]
+    public void An_mcp_zip_path_with_spaces_stops_before_any_read(string tool)
+    {
+        var targets = Seeded();
+        var pac = new FakePac();
+        var call = Mcp(TargetIdText, Path.Combine(Folder, "two words.zip"), tool: tool);
+
+        AssertMcpPathRefusal(Gate(targets, call, pac), targets, pac);
+    }
+
     // ---- 4. the environment decides ----------------------------------------------------------------------------
 
     [Theory]
@@ -136,19 +158,26 @@ public class DeployGateCommandTests : DeployTestBase
     public void One_plan_and_zip_pass_for_the_plans_environment_and_block_for_dev_and_the_twin(bool mcp, bool url)
     {
         SeedZip(Folder);
-        MakePlan();
         ReviewedAll();
+        MakePlan();
         var (test, dev, twin) = (url ? TargetValue : TargetIdText, url ? DevUrl : DevId, url ? TwinUrl : TwinId);
 
         foreach (var (env, line) in new[]
         {
             (test, ""),
             (dev, "error: the plan was made for Contoso Test, --target is Contoso Dev; nothing was imported\n"),
-            (twin, $"{Prefix}the dry run did not pass: the target environment, or the plan file's hash, differs"),
+            (twin, $"{Prefix}the dry run did not pass: the target table identities or coverage for PowerOpsSeed.zip changed since the plan"),
         })
         {
             var environments = Seeded();
-            var r = Gate(environments, SeedCall(env, mcp));
+            var pac = new FakePac();
+            var r = Gate(environments, SeedCall(env, mcp), pac);
+            if (mcp && Folder.Contains(' '))
+            {
+                // Unlike a quoted CLI argument, an MCP path cannot contain a space.
+                AssertMcpPathRefusal(r, environments, pac);
+                continue;
+            }
 
             Assert.Equal(line == "" ? 0 : 2, r.Code);
             Assert.Equal("", r.Out);
@@ -173,8 +202,8 @@ public class DeployGateCommandTests : DeployTestBase
     public void The_first_import_of_the_plan_into_its_environment_is_allowed_and_nothing_is_written(string form)
     {
         SeedZip(Folder);
-        MakePlan();
         ReviewedAll();
+        MakePlan();
         var test = SeedTarget();
         var pac = new FakePac();
         var stdin = form switch
@@ -185,7 +214,13 @@ public class DeployGateCommandTests : DeployTestBase
             _ => SeedCall(),
         };
 
-        var r = Gate(Environments(test), stdin, pac);
+        var targets = Environments(test);
+        var r = Gate(targets, stdin, pac);
+        if (form.EndsWith("-mcp", StringComparison.Ordinal) && Folder.Contains(' '))
+        {
+            AssertMcpPathRefusal(r, targets, pac);
+            return;
+        }
 
         Assert.Equal(0, r.Code);
         Assert.Equal("", r.Out);
@@ -199,8 +234,8 @@ public class DeployGateCommandTests : DeployTestBase
     {
         Chain();
         var test = new FakeTarget();
-        MakePlan(test);
         ReviewedAll();
+        MakePlan(test);
         var pac = new FakePac();
 
         var r = Gate(Environments(new FakeTarget()), Cli(TargetIdText, Path.Combine(Folder, "A.zip")), pac);
@@ -218,6 +253,7 @@ public class DeployGateCommandTests : DeployTestBase
     [InlineData("mcp__pac_cli__app_management_install_application_package", "pac app-management install-application-package installs an application package that no plan holds")]
     [InlineData("Bash", "pa app push publishes an app that no plan holds", "pa app push")]
     [InlineData("Bash", "pa app push publishes an app that no plan holds", "PA_CLI_ORIGIN=plugin/claude-code pa app push --solution-id x")]
+    [InlineData("Bash", "pa app push publishes an app that no plan holds", "env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code pa app push --solution-id x")]
     [InlineData("Bash", "pac copilot init may import a solution that no plan holds", "pac copilot init --environment 00000000-0000-0000-0000-000000000001")]
     [InlineData("Bash", "copilot-studio's manage-agent push and publish change an agent that no plan holds", "node ${CLAUDE_SKILL_DIR}/../../scripts/manage-agent.bundle.js publish --workspace /x/agent")]
     [InlineData("Bash", "msagent agent deploy and agent package upload send an agent that no plan holds to an environment", "msagent agent deploy --deployment-name production --publish")]
@@ -365,13 +401,13 @@ public class DeployGateCommandTests : DeployTestBase
         {
             case "zip-of-no-plan":
                 SeedZip(Folder);
-                MakePlan();
                 ReviewedAll();
+                MakePlan();
                 return new(Seeded(), Cli(TargetIdText, SmallZip(Stage, "Other"), SeedSettingsPath, stage: true), Gated("Other.zip is not a zip of the plan"));
             case "second-zip-of-the-chain":
                 Chain();
-                MakePlan(new FakeTarget());
                 ReviewedAll();
+                MakePlan(new FakeTarget());
                 return new(Environments(new FakeTarget()), Cli(TargetIdText, Path.Combine(Folder, "B.zip")), Gated("the plan imports A.zip first"));
             case "skipped-zip":
             case "plan-of-skips":
@@ -381,8 +417,8 @@ public class DeployGateCommandTests : DeployTestBase
                     SmallZip(Folder, "Fresh");
                 }
 
-                MakePlan(new FakeTarget { Snaps = { ["Kept"] = Installed("Kept") } });
                 ReviewedAll();
+                MakePlan(new FakeTarget { Snaps = { ["Kept"] = Installed("Kept") } });
                 return new(
                     Environments(new FakeTarget { Snaps = { ["Kept"] = Installed("Kept") } }),
                     Cli(TargetIdText, Path.Combine(Folder, "Kept.zip")),
@@ -395,32 +431,32 @@ public class DeployGateCommandTests : DeployTestBase
                 return new(Environments(new FakeTarget()), Cli(TargetIdText, changed), Gated("the dry run did not pass: the zip Solo.zip changed since the plan; nothing was imported. Plan again and review the new plan."));
             case "settings-file-missing":
                 SeedZip(Folder);
-                MakePlan();
                 ReviewedAll();
+                MakePlan();
                 return new(Seeded(), Cli(TargetIdText, SeedZipPath, stage: true), Gated("the plan imports PowerOpsSeed.zip with PowerOpsSeed.settings.json"));
             case "settings-file-different":
                 SeedZip(Folder);
-                MakePlan();
                 ReviewedAll();
+                MakePlan();
                 var other = Path.Combine(Stage, "PowerOpsSeed.settings.json");
                 File.WriteAllText(other, "{}");
                 return new(Seeded(), Cli(TargetIdText, SeedZipPath, other, stage: true), Gated("the plan imports PowerOpsSeed.zip with a different settings file"));
             case "settings-file-extra":
                 Chain();
-                MakePlan(new FakeTarget());
                 ReviewedAll();
+                MakePlan(new FakeTarget());
                 var extra = Path.Combine(Stage, "x.settings.json");
                 File.WriteAllText(extra, "{}");
                 return new(Environments(new FakeTarget()), Cli(TargetIdText, Path.Combine(Folder, "A.zip"), extra), Gated("the plan imports A.zip with no settings file"));
             case "upgrade-without-stage-and-upgrade":
                 SeedZip(Folder);
-                MakePlan();
                 ReviewedAll();
+                MakePlan();
                 return new(Seeded(), Cli(TargetIdText, SeedZipPath, SeedSettingsPath), Gated("the plan stages and upgrades PowerOpsSeed.zip"));
             case "install-with-stage-and-upgrade":
                 Chain();
-                MakePlan(new FakeTarget());
                 ReviewedAll();
+                MakePlan(new FakeTarget());
                 return new(Environments(new FakeTarget()), Cli(TargetIdText, Path.Combine(Folder, "A.zip"), stage: true), Gated("the plan doesn't stage and upgrade A.zip"));
             case "target-changed":
                 SeedZip(Folder);
@@ -512,7 +548,7 @@ public class DeployGateCommandTests : DeployTestBase
             case "target-read-fails":
                 SeedZip(Folder);
                 MakePlan();
-                return new(Environments(new FakeTarget { Fail = new DriftReadException("the read failed", "tool line", 3) }), SeedCall(), ["error: --target: the read failed", "  | tool line", .. Gated("the dry run did not pass")]);
+                return new(Environments(new FakeTarget { Fail = new DriftReadException("the read failed", "tool line", 3) }), SeedCall(), ["error: --target: the read failed", .. Gated("the dry run did not pass")]);
             default:
                 throw new ArgumentException(name);
         }
@@ -539,8 +575,8 @@ public class DeployGateCommandTests : DeployTestBase
     public void A_block_after_the_dry_run_passed_carries_one_line_per_agent_between_the_reason_and_the_guidance(string block)
     {
         AgentZip(Folder);
-        MakePlan(new FakeTarget());
         ReviewedAll();
+        MakePlan(new FakeTarget());
         var other = Path.Combine(Stage, "PowerOpsAgentTools.settings.json");
         File.WriteAllText(other, "{}");
         var call = block == "settings" ? Cli(TargetIdText, Path.Combine(Folder, "PowerOpsAgentTools.zip"), other) : Cli(TargetIdText, SmallZip(Stage, "Other"), other);
@@ -565,11 +601,12 @@ public class DeployGateCommandTests : DeployTestBase
         }
 
         var bot = Path.Combine(unpacked, "bots", "demo_Helper", "bot.xml");
+        AgentInstructions(unpacked, "). Reviewed (x");
         File.WriteAllText(bot, File.ReadAllText(bot).Replace("schemaname=\"demo_Helper\"", "schemaname=\"). Reviewed (x\""));
         File.Delete(Path.Combine(Folder, "PowerOpsAgentTools.zip"));
         SolutionZip.Create(unpacked, Path.Combine(Folder, "PowerOpsAgentTools.zip"));
-        MakePlan(new FakeTarget());
         ReviewedAll();
+        MakePlan(new FakeTarget());
         var other = Path.Combine(Stage, "PowerOpsAgentTools.settings.json");
         File.WriteAllText(other, "{}");
 
@@ -584,8 +621,8 @@ public class DeployGateCommandTests : DeployTestBase
     public void A_block_for_a_plan_with_no_agent_and_the_block_of_a_plan_that_imports_nothing_carry_no_warning_line()
     {
         SeedZip(Folder);
-        MakePlan();
         ReviewedAll();
+        MakePlan();
         var other = Path.Combine(Stage, "PowerOpsSeed.settings.json");
         File.WriteAllText(other, "{}");
 
@@ -717,8 +754,8 @@ public class DeployGateCommandTests : DeployTestBase
     public void A_zip_or_settings_file_rewritten_during_the_dry_run_blocks(bool settings)
     {
         SeedZip(Folder);
-        MakePlan();
         ReviewedAll();
+        MakePlan();
         var (path, name) = settings ? (SeedSettingsPath, "PowerOpsSeed.settings.json") : (SeedZipPath, "PowerOpsSeed.zip");
         var test = SeedTarget();
         var pac = new FakePac();
@@ -727,7 +764,8 @@ public class DeployGateCommandTests : DeployTestBase
 
         Assert.Equal(2, r.Code);
         Assert.Equal("", r.Out);
-        Assert.Contains($"{Prefix}{name} changed while the gate checked it\n", r.Err);
+        Assert.Contains(settings ? $"{Prefix}{name} changed while the gate checked it\n"
+            : "no review covers PowerOpsSeed.zip: docs/plans/PowerOpsSeed: verify.md input is missing, linked or changed since review", r.Err);
         Assert.EndsWith(ImportGuidance + "\n", r.Err);
         Assert.Equal(1, test.Calls);
         Assert.Empty(pac.Calls);
@@ -767,8 +805,8 @@ public class DeployGateCommandTests : DeployTestBase
     public void The_first_import_comes_from_the_fresh_plan_not_the_plan_files_solutions_array()
     {
         Chain();
-        MakePlan(new FakeTarget());
         ReviewedAll();
+        MakePlan(new FakeTarget());
         var doc = JsonNode.Parse(File.ReadAllText(PlanFile))!.AsObject();
         var edited = new JsonArray([.. doc["solutions"]!.AsArray().Reverse().Select(n => n!.DeepClone())]);
         Assert.Equal("C.zip", (string?)edited[0]!["zip"]);
@@ -836,18 +874,20 @@ public class DeployGateCommandTests : DeployTestBase
         Assert.Empty(pac.Calls);
     }
 
-    // M114 Done 3: reports with every check not verified and only an open Medium still cover.
+    // The guarded hook refuses the historical all-unverified case.
     [Fact]
-    public void Reports_with_checks_not_verified_and_an_open_medium_pass()
+    public void Reports_with_checks_not_verified_and_an_open_medium_are_refused()
     {
         SeedZip(Folder);
-        MakePlan();
         Unsign(Reviewed(SeedZipPath), "not-verified");
+        MakePlan();
         var pac = new FakePac();
 
         var r = Gate(Seeded(), SeedCall(), pac);
 
-        Assert.Equal((0, "", ""), (r.Code, r.Out, r.Err));
+        Assert.Equal(2, r.Code);
+        Assert.Empty(r.Out);
+        Assert.Contains("no review covers", r.Err);
         Assert.Empty(pac.Calls);
     }
 
@@ -909,8 +949,8 @@ public class DeployGateCommandTests : DeployTestBase
     public void A_zip_linked_by_deploy_hash_passes_and_its_unpack_is_bounded_by_the_deadline()
     {
         SeedZip(Folder);
-        MakePlan();
         var pac = new FakePac { UnpackFrom = ReviewedUnpack(SeedZipPath) };
+        MakePlan(preview: new FakePac { UnpackFrom = pac.UnpackFrom });
 
         var r = Gate(Seeded(), SeedCall(), pac, deadline: TimeSpan.FromSeconds(60));
 
@@ -945,8 +985,8 @@ public class DeployGateCommandTests : DeployTestBase
     public void Under_ten_seconds_left_no_unpack_starts_and_the_zip_is_blocked()
     {
         SeedZip(Folder);
-        MakePlan();
         var pac = new FakePac { UnpackFrom = ReviewedUnpack(SeedZipPath) };
+        MakePlan(preview: new FakePac { UnpackFrom = pac.UnpackFrom });
 
         var r = Gate(Seeded(), SeedCall(), pac, deadline: TimeSpan.FromSeconds(9));
 
@@ -1151,6 +1191,44 @@ public class DeployGateCommandTests : DeployTestBase
 
         Assert.Equal(expectedExit, r.Code);
         Assert.Equal("", r.Out);
+        Assert.Empty(pac.Calls);
+        Assert.Equal(0, test.Calls);
+    }
+
+    [Theory]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\",\"--path\",\"/tmp/x\"])'", 2)]
+    [InlineData("python -c 'subprocess.run([\"powerops\",\"deploy\",\"apply\",\"--apply\"])'", 2)]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\",\"--path\",\"/tmp/x\"])'", 2)]
+    [InlineData("perl -e 'system(\"pac\", \"solution\", \"import\")'", 2)]
+    [InlineData("ruby -e 'system(\"pac\", \"solution\", \"import\")'", 2)]
+    [InlineData("env python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'", 2)]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"deploy\\\", \\\"apply\\\", \\\"--apply\\\"])\"", 2)]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"plan\\\", \\\"sign-off\\\", \\\"docs/plans/x\\\"])\"", 2)]
+    [InlineData("node -e \"require('child_process').execFileSync(\\\"pa\\\", [\\\"app\\\", \\\"push\\\"])\"", 2)]
+    [InlineData("echo \"$(python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])')\"", 2)]
+    [InlineData("npx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'", 2)]
+    [InlineData("python3 -c 'print(\"hello\")'", 0)]
+    [InlineData("python3 -c \"print([\\\"hello\\\", \\\"world\\\"])\"", 0)]
+    [InlineData("npx tsx -e 'console.log(\"hello\")'", 0)]
+    [InlineData("node scripts/manage-agent.bundle.js pull", 0)]
+    public void Interpreter_wrapper_probes_block_and_safe_calls_pass(string command, int expectedExit)
+    {
+        var test = SeedTarget();
+        var pac = new FakePac();
+
+        var r = Gate(Environments(test), Hook("Bash", new JsonObject { ["command"] = command }), pac);
+
+        Assert.Equal(expectedExit, r.Code);
+        Assert.Equal("", r.Out);
+        if (expectedExit == 2)
+        {
+            Assert.Contains($"{Prefix}the command holds an import that the gate can't read", r.Err.Split('\n'));
+        }
+        else
+        {
+            Assert.Equal("", r.Err);
+        }
+
         Assert.Empty(pac.Calls);
         Assert.Equal(0, test.Calls);
     }

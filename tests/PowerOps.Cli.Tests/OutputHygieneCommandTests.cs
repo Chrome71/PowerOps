@@ -95,14 +95,17 @@ public class OutputHygieneCommandTests : IDisposable
         var diff = Run("diff", other, linked);
         var test = Run("test", linked, "--tests", Path.Combine(Golden.RepoRoot, "tests", "fixtures", "flowtests", "seed"));
 
-        // The link note, then the diff's own line: the linked file is not compared, in the new version only.
+        // Report both gaps independently. Only the old solution declares the app and only the new one has the link.
         Assert.Collection(
             Lines(diff.Err),
             l => Assert.True(l.StartsWith("note: ", StringComparison.Ordinal) && l.Contains("Other/Customizations.xml"), l),
+            l => Assert.Equal("note: canvas app 'pops_workitems_2af60' source: the old version lacks readable source, so its formulas are not compared", l),
             l => Assert.Equal("note: Other/Customizations.xml: 1 file not compared by diff", l));
         using var json = System.Text.Json.JsonDocument.Parse(Run("diff", other, linked, "--format", "json").Out);
-        var link = Assert.Single(json.RootElement.GetProperty("uncompared").EnumerateArray());
-        Assert.Equal(("file", "Other/Customizations.xml", "new"), (link.GetProperty("kind").GetString(), link.GetProperty("source").GetString(), link.GetProperty("side").GetString()));
+        Assert.Equal(
+            [("file", "CanvasApps/pops_workitems_2af60 (source)", "old"), ("file", "Other/Customizations.xml", "new")],
+            json.RootElement.GetProperty("uncompared").EnumerateArray().Select(entry =>
+                (entry.GetProperty("kind").GetString(), entry.GetProperty("source").GetString(), entry.GetProperty("side").GetString())));
         Assert.False(json.RootElement.GetProperty("complete").GetBoolean());
         Assert.Contains(Lines(test.Err), l => l.StartsWith("note: ", StringComparison.Ordinal) && l.Contains("Other/Customizations.xml"));
     }

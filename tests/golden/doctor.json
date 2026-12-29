@@ -19,8 +19,8 @@
     },
     {
       "id": "powerops-plugin",
-      "status": "ok",
-      "detail": "0.1.0 (user) installed in Claude Code"
+      "status": "failed",
+      "detail": "0.1.0 (user) recorded in Claude Code. Expected 0.0.0-test in every recorded scope. Check which copy this project uses. Plugin files and activation were not checked."
     },
     {
       "id": "microsoft-plugins",

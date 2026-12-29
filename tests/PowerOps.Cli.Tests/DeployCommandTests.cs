@@ -55,10 +55,10 @@ public class DeployCommandTests : IDisposable
             Calls.Add(new Call(target, [.. solutions], [.. dependencies]));
             return Fail is not null
                 ? throw Fail
-                : new DeployTarget(
+                : DeployFixtures.SeedTables(new DeployTarget(
                     "Contoso Test", Id,
                     [.. solutions.Select(s => Snaps.TryGetValue(s, out var snap) ? snap : new Snapshot("Contoso Test", s, false, null, null, true, [], [], [], []))],
-                    dependencies.ToDictionary(d => d, d => Deps.GetValueOrDefault(d)));
+                    dependencies.ToDictionary(d => d, d => Deps.GetValueOrDefault(d))));
         }
     }
 
@@ -406,7 +406,7 @@ public class DeployCommandTests : IDisposable
     [Theory]
     [InlineData(3)]
     [InlineData(2)]
-    public void A_failed_target_read_prefixes_the_message_forwards_the_tool_text_to_stderr_and_writes_nothing(int exitCode)
+    public void A_failed_target_read_reports_the_reason_hides_the_tool_text_and_writes_nothing(int exitCode)
     {
         SmallZip(Folder, "Sol");
         var fake = new FakeTarget { Fail = new DriftReadException("the read failed", "tool line 1\ntool line 2", exitCode) };
@@ -415,15 +415,14 @@ public class DeployCommandTests : IDisposable
         var r = Plan(fake, "--save", save, "--out", outFile);
 
         Assert.Equal(exitCode, r.Code);
-        Assert.Equal("error: --target: the read failed\n  | tool line 1\n  | tool line 2\n", r.Err);
+        Assert.Equal("error: --target: the read failed\n", r.Err);
         Assert.Equal("", r.Out);
         Assert.False(File.Exists(save));
         Assert.False(File.Exists(outFile));
     }
 
-    // Wave C: the tool's text is cleaned of escapes and its URLs are redacted before it reaches a CI log.
     [Fact]
-    public void Forwarded_tool_text_is_cleaned_and_its_urls_redacted()
+    public void Tool_text_including_escapes_and_urls_is_withheld()
     {
         SmallZip(Folder, "Sol");
         var fake = new FakeTarget { Fail = new DriftReadException("the read failed", "see https://contoso-test.crm.dynamics.com/api\u0007 now", 3) };
@@ -431,7 +430,7 @@ public class DeployCommandTests : IDisposable
         var r = Plan(fake);
 
         Assert.Equal(3, r.Code);
-        Assert.Contains("  | see [redacted URL]", r.Err);
+        Assert.Equal("error: --target: the read failed\n", r.Err);
         Assert.DoesNotContain("contoso-test", r.Err);
         Assert.DoesNotContain('\u0007', r.Err);
     }

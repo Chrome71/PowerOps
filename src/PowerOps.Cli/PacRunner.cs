@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 namespace PowerOps.Cli;
 
-public sealed record PacResult(bool Started, bool TimedOut, int ExitCode, string Stdout, string Stderr = "");
+public sealed record PacResult(bool Started, bool TimedOut, int ExitCode, string Stdout, string Stderr = "", bool Refused = false);
 
 // Runs pac as a subprocess. Arguments go through ArgumentList, never a shell string.
 public sealed class PacRunner(string executable = "pac", TimeSpan? timeout = null)
@@ -19,6 +19,11 @@ public sealed class PacRunner(string executable = "pac", TimeSpan? timeout = nul
         if (file is null)
         {
             return new PacResult(false, false, 0, "");
+        }
+
+        if (UnsafeBatchArgument(file, args) is { } unsafeReason)
+        {
+            return new PacResult(false, false, -1, "", unsafeReason, Refused: true);
         }
 
         var info = new ProcessStartInfo(file)
@@ -113,6 +118,28 @@ public sealed class PacRunner(string executable = "pac", TimeSpan? timeout = nul
                 {
                     return candidate;
                 }
+            }
+        }
+
+        return null;
+    }
+
+    internal static bool IsBatchShim(string file) =>
+        file.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase);
+
+    // cmd.exe parses batch-file arguments even when ArgumentList is used, so refuse shell metacharacters on .bat/.cmd shims (e.g. pac.bat, pac.cmd, az.cmd).
+    internal static string? UnsafeBatchArgument(string file, IReadOnlyList<string> args)
+    {
+        if (!IsBatchShim(file))
+        {
+            return null;
+        }
+
+        foreach (var arg in args)
+        {
+            if (arg.Any(c => char.IsControl(c) || c is '&' or '|' or '<' or '>' or '^' or '%' or '!' or '"'))
+            {
+                return "refused unsafe cmd.exe metacharacter in batch shim argument";
             }
         }
 

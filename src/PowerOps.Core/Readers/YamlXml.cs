@@ -151,15 +151,47 @@ internal static class YamlXml
                 Mapping(parser, child, depth + 1, count, attributes);
                 break;
             case SequenceStart:
+                var empty = true;
                 for (var item = Next(parser); item is not SequenceEnd; item = Next(parser))
                 {
+                    empty = false;
                     Node(parser, parent, name, item, depth + 1, count, attributes);
+                }
+
+                if (empty)
+                {
+                    count(1);
+                    MarkEmpty(parent, name);
                 }
 
                 break;
             default:
                 throw new InvalidDataException("Unexpected YAML content.");
         }
+    }
+
+    /// <summary>
+    /// True when <paramref name="parent"/> had the key <paramref name="name"/> holding an empty list (`key: []`). Such a key gives no element, as an XML list with no items has none,
+    /// so a reader that tells a missing container from an empty one (`RolePrivileges`, `attributes`) asks here when the element is missing.
+    /// </summary>
+    /// <remarks>Kept as an annotation, not as an empty element: an item key such as `RootComponent: []` must not read as one empty item.</remarks>
+    public static bool HasEmptyList(XElement parent, string name) =>
+        parent.Annotation<EmptyLists>() is { } lists && lists.Names.Contains(XmlConvert.EncodeLocalName(name));
+
+    private static void MarkEmpty(XElement parent, string name)
+    {
+        if (parent.Annotation<EmptyLists>() is not { } lists)
+        {
+            parent.AddAnnotation(lists = new EmptyLists());
+        }
+
+        lists.Names.Add(name);
+    }
+
+    /// <summary>The (encoded) keys of an element that held an empty list.</summary>
+    private sealed class EmptyLists
+    {
+        public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
     }
 
     private static ParsingEvent Next(Parser parser)

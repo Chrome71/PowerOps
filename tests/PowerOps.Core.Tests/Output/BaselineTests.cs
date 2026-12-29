@@ -144,6 +144,8 @@ public class BaselineTests : IDisposable
     [InlineData("""{"version": 1, "findings": [{"solution": "S", "ruleId": "PO001"}]}""")]
     [InlineData("""{"version": 1, "findings": [{"solution": "S", "ruleId": 1, "message": "m"}]}""")]
     [InlineData("""{"version": 1, "findings": [{"solution": "S", "ruleId": "PO001", "message": "m", "component": 5}]}""")]
+    [InlineData("""{"version": 1, "version": 1, "findings": []}""")]
+    [InlineData("""{"version": 1, "findings": [{"solution": "S", "ruleId": "PO001", "ruleId": "PO002", "message": "m"}]}""")]
     public void Load_rejects_anything_that_is_not_a_version_1_baseline(string content)
     {
         Assert.Throws<InvalidDataException>(() => Baseline.Load(WriteRaw(content)));

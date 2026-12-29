@@ -18,7 +18,7 @@ public class StructuralReaderTests
             .Write("Other/Customizations.xml", "<ImportExportXml><Entities /><Roles /><Workflows /><EntityRelationships /><AppModules /><Languages><Language>1033</Language></Languages></ImportExportXml>")
             .Write("Other/FieldSecurityProfiles.xml", """
                 <FieldSecurityProfiles>
-                  <FieldSecurityProfile id="{00000000-0000-0000-0000-000000000010}" name="SampleProfile" />
+                  <FieldSecurityProfile fieldsecurityprofileid="{00000000-0000-0000-0000-000000000010}" name="SampleProfile" />
                 </FieldSecurityProfiles>
                 """)
             .Write("Entities/" + entityName + "/Entity.xml", $"""

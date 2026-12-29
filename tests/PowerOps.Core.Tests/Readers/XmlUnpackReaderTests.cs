@@ -495,14 +495,15 @@ public class XmlUnpackReaderTests
     }
 
     [Fact]
-    public void A_malformed_entity_file_is_refused_with_its_path_only_when_a_relationship_has_roles()
+    public void A_malformed_entity_file_is_refused_with_its_path_whether_or_not_a_relationship_has_roles()
     {
+        // Since C1 every table file is read for the solution's tables, so a malformed one is refused even when no relationship needs its entity set.
         const string Path = "Entities/demo_Expense/Entity.xml";
         using var roles = WithRelationships(SolutionXml.Relationships).Write(Path, "<Entity><Name>");
         using var none = WithRelationships(SolutionXml.RelationshipWithoutRoles).Write(Path, "<Entity><Name>");
 
         Assert.StartsWith(Path + ": ", Assert.Throws<InvalidDataException>(() => Read(roles)).Message);
-        Assert.Empty(Read(none).NavigationProperties);
+        Assert.StartsWith(Path + ": ", Assert.Throws<InvalidDataException>(() => Read(none)).Message);
     }
 
     private static string Fixture(string name) => Path.Combine(Golden.RepoRoot, "tests", "fixtures", name);

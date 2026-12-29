@@ -191,11 +191,11 @@ public sealed class ActionScriptTests : IDisposable
     }
 
     [Fact]
-    public void Plan_in_debug_mode_prints_the_forwarded_text()
+    public void Plan_keeps_forwarded_text_private_even_in_debug_mode()
     {
         var run = RunPlan(exit: 3, save: false, stderr: "error: x\nForwarded: tenant 0000\n", debug: true);
 
-        Assert.Equal("error: x\nForwarded: tenant 0000\n", run.Out);
+        Assert.Equal("error: x\n", run.Out);
     }
 
     [Fact]
@@ -231,11 +231,14 @@ public sealed class ActionScriptTests : IDisposable
     }
 
     [Fact]
-    public void Apply_leaves_out_require_reviews_only_for_the_exact_value_false()
+    public void Apply_refuses_a_review_opt_out_before_invoking_the_CLI()
     {
         var off = RunApply(exit: 0, requireReviews: "false");
 
-        Assert.Equal("deploy apply plan/powerops-plan.json --target Contoso Test --github-run contoso/widgets run 7 attempt 2 --apply", off.DotnetCalls.Single().Replace("powerops.dll ", ""));
+        Assert.Equal(0, off.Code);
+        Assert.Equal("exit-code=2\n", off.Output);
+        Assert.Empty(off.DotnetCalls);
+        Assert.Contains("require-reviews", off.Out);
     }
 
     [Theory]
@@ -284,11 +287,11 @@ public sealed class ActionScriptTests : IDisposable
     }
 
     [Fact]
-    public void Apply_in_debug_mode_prints_the_whole_stderr()
+    public void Apply_keeps_forwarded_text_private_even_in_debug_mode()
     {
         var run = RunApply(exit: 3, stderr: "  | error: x\nerror: y\n", debug: true);
 
-        Assert.Equal("the report\n  | error: x\nerror: y\n", run.Out);
+        Assert.Equal("the report\nerror: y\n", run.Out);
     }
 
     [Fact]
@@ -535,6 +538,165 @@ public sealed class ActionScriptTests : IDisposable
         }
         """;
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("")]
+    [InlineData("False")]
+    public void Public_tests_publish_only_checked_outcomes_and_case_numbers(string redact)
+    {
+        const string marker = "synthetic-private";
+        var json = TestJson.Replace("a.flowtest", marker + ".flowtest").Replace("Flow B", marker)
+            .Replace("run status", marker).Replace("Failed", marker).Replace("Action 'Get'", marker);
+        var run = RunTest(exit: 1, json: json, stderr: "error: " + marker, markdown: marker, redact: redact);
+
+        Assert.Equal(0, run.Code);
+        Assert.Equal("exit-code=1\n", run.Output);
+        AssertTestArguments(Assert.Single(run.DotnetCalls), "json");
+        var summary = File.ReadAllText(run.Summary);
+        Assert.Contains("1 passed, 1 failed, 1 unmocked, 0 unsupported", summary);
+        Assert.DoesNotContain(marker, run.Out + run.Err + run.Output + summary);
+        Assert.Contains("::error title=Flow test failed::Case 2", run.Out);
+        Assert.Contains("::error title=Flow test unmocked::Case 3", run.Out);
+    }
+
+    private const string Passed = """
+        {"schemaVersion":1,"tests":[{"file":"a","flow":"F","result":"passed","assertions":[]}],
+        "summary":{"passed":1,"failed":0,"unmocked":0,"unsupported":0}}
+        """;
+
+    [Fact]
+    public void Public_success_needs_a_consistent_report()
+    {
+        var run = RunTest(exit: 0, json: Passed, redact: "true");
+        Assert.Equal(0, run.Code);
+        Assert.Equal("exit-code=0\n", run.Output);
+        Assert.Empty(run.Out);
+        Assert.Contains("1 passed, 0 failed, 0 unmocked, 0 unsupported", File.ReadAllText(run.Summary));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    [InlineData("empty")]
+    [InlineData("unknown")]
+    [InlineData("result")]
+    [InlineData("assertion")]
+    [InlineData("count")]
+    [InlineData("multiple")]
+    [InlineData("duplicate")]
+    [InlineData("nonzero")]
+    public void Public_checks_cannot_succeed_on_unusable_or_contradictory_reports(string problem)
+    {
+        var json = problem switch
+        {
+            "invalid" => "synthetic-private",
+            "empty" => """{"schemaVersion":1,"tests":[],"summary":{"passed":0,"failed":0,"unmocked":0,"unsupported":0}}""",
+            "unknown" => Passed.Replace("Version\":1", "Version\":2"),
+            "result" => Passed.Replace("\"result\":\"passed\"", "\"result\":\"future\""),
+            "assertion" => Passed.Replace("[]", """[{"passed":false}]"""),
+            "count" => Passed.Replace("\"passed\":1", "\"passed\":2"),
+            "multiple" => Passed + "\n" + Passed,
+            "duplicate" => TestJson.Replace("c.flowtest.json", "a.flowtest.json"),
+            "nonzero" => TestJson,
+            _ => Passed,
+        };
+        var run = RunTest(exit: problem == "duplicate" ? 1 : 0, json: json, noOut: problem == "missing", redact: "true");
+
+        Assert.Equal(0, run.Code);
+        Assert.Equal("exit-code=3\n", run.Output);
+        Assert.Contains("could not be verified", File.ReadAllText(run.Summary));
+        Assert.DoesNotContain("synthetic-private", run.Out + run.Err);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(137)]
+    public void Public_checks_keep_terminal_failures_private(int exit)
+    {
+        var run = RunTest(exit, stderr: "error: synthetic-private", redact: "true");
+        Assert.Equal(0, run.Code);
+        Assert.Equal($"exit-code={exit}\n", run.Output);
+        Assert.DoesNotContain("synthetic-private", run.Out + run.Err + File.ReadAllText(run.Summary));
+    }
+
+    [Fact]
+    public void Public_tests_with_a_successful_exit_and_a_coverage_note_are_incomplete()
+    {
+        var run = RunTest(exit: 0, json: Passed, stderr: "note: private file not read\n", redact: "true");
+        Assert.Equal("exit-code=3\n", run.Output);
+        Assert.DoesNotContain("private file", run.Out + run.Err + File.ReadAllText(run.Summary));
+    }
+
+    [Theory]
+    [InlineData("clean", 0)]
+    [InlineData("failed", 1)]
+    [InlineData("analysis", 1)]
+    [InlineData("usage", 2)]
+    [InlineData("denied", 3)]
+    [InlineData("invalid", 3)]
+    [InlineData("gap", 3)]
+    [InlineData("contradiction", 3)]
+    [InlineData("link", 3)]
+    public void Read_only_CI_preserves_decisions_and_hides_values(string problem, int expected)
+    {
+        Tools.Require("bash", "jq", "find");
+        var temp = NewDir("read only");
+        var tests = Directory.CreateDirectory(Path.Combine(temp, "test inputs")).FullName;
+        if (problem == "link")
+        {
+            Links.Create(Path.Combine(tests, "linked.flowtest.json"), Path.Combine(temp, "cases.json"));
+        }
+
+        const string analysis = """
+            {"schemaVersion":1,"solutions":[{"findings":[],"notChecked":[]}],
+            "summary":{"solutions":1,"errors":0,"warnings":0,"baselined":0}}
+            """;
+        var sample = problem switch
+        {
+            "analysis" => analysis.Replace("\"findings\":[]", "\"findings\":[{\"severity\":\"error\",\"message\":\"private-value\"}]").Replace("\"errors\":0", "\"errors\":1"),
+            "invalid" => "private-value",
+            "gap" => analysis.Replace("\"notChecked\":[]", "\"notChecked\":[\"private-value\"]"),
+            "contradiction" => analysis.Replace("\"errors\":0", "\"errors\":1"),
+            _ => analysis,
+        };
+        File.WriteAllText(Path.Combine(temp, "analysis.json"), sample);
+        File.WriteAllText(Path.Combine(temp, "cases.json"), problem == "failed" ? TestJson.Replace("Flow B", "private-value") : Passed);
+        WriteStub(temp, "engine", """
+            #!/usr/bin/env bash
+            set -eu
+            echo "$1" >> "$STUB_DIR/calls"
+            case "$1" in
+              analyze)
+                cat "$STUB_DIR/analysis.json"
+                case "$PROBLEM" in
+                  analysis) exit 1 ;;
+                  usage) exit 2 ;;
+                  denied) echo 'error: private-value' >&2; exit 3 ;;
+                esac ;;
+              test)
+                cat "$STUB_DIR/cases.json"
+                if [[ "$PROBLEM" = failed ]]; then exit 1; fi ;;
+              *) exit 99 ;;
+            esac
+            """);
+
+        var run = Run(Path.Combine("..", "docs", "examples", "read-only-ci.sh"), temp, temp, new()
+        {
+            ["PROBLEM"] = problem,
+            ["TMPDIR"] = Directory.CreateDirectory(Path.Combine(temp, "private temp")).FullName,
+        }, args: [Path.Combine(temp, "bin", "engine"), temp, tests]);
+        Assert.Equal(expected, run.Code);
+        Assert.DoesNotContain("private-value", run.Out + run.Err);
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(temp, "private temp")));
+        Assert.Equal(problem switch
+        {
+            "link" => "",
+            "clean" or "failed" => "analyze\ntest\n",
+            _ => "analyze\n",
+        }, ReadOrEmpty(Path.Combine(temp, "calls")));
+    }
+
     [Fact]
     public void Test_with_exit_0_writes_the_report_to_the_summary_and_no_annotation()
     {
@@ -544,7 +706,7 @@ public sealed class ActionScriptTests : IDisposable
         Assert.Equal("exit-code=0\n", run.Output);
         Assert.Equal("## Flow tests\n\nthe report\n", File.ReadAllText(run.Summary));
         Assert.Equal("", run.Out);
-        Assert.Matches(@"^test sol --tests flowtests --format markdown --out \S+$", Assert.Single(run.DotnetCalls).Replace("powerops.dll ", ""));
+        AssertTestArguments(Assert.Single(run.DotnetCalls), "markdown");
     }
 
     [Fact]
@@ -570,7 +732,7 @@ public sealed class ActionScriptTests : IDisposable
         Assert.Equal("exit-code=1\n", run.Output);
         Assert.Equal("## Flow tests\n\nthe report\n", File.ReadAllText(run.Summary));
         Assert.Equal(2, run.DotnetCalls.Length);
-        Assert.Matches(@"^test sol --tests flowtests --format json --out \S+$", run.DotnetCalls[1].Replace("powerops.dll ", ""));
+        AssertTestArguments(run.DotnetCalls[1], "json");
         Assert.Equal(
             "::error file=flowtests/sub/b%2C1%3A%25.flowtest.json,title=Flow test failed::Flow B: assertion 0, run status: expected \"Failed\", got \"Succeeded\"; " +
             "assertion 2, variable v: expected 1, got null; assertion 3, inputs of Y: did not run\n" +
@@ -623,12 +785,12 @@ public sealed class ActionScriptTests : IDisposable
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    public void Test_without_a_report_file_gives_a_warning_and_exits_0(int exit)
+    public void Detailed_tests_without_a_report_warn_and_never_record_success(int exit)
     {
         var run = RunTest(exit: exit, noOut: true);
 
         Assert.Equal(0, run.Code);
-        Assert.Equal($"exit-code={exit}\n", run.Output);
+        Assert.Equal($"exit-code={(exit == 0 ? 3 : exit)}\n", run.Output);
         Assert.StartsWith("::warning::", run.Out);
         Assert.DoesNotContain("::error", run.Out);
     }
@@ -828,6 +990,25 @@ public sealed class ActionScriptTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("true", "{\"schemaVersion\":3}", "schemaVersion 5")]
+    [InlineData("true", "{\"schemaVersion\":4}", "schemaVersion 5")]
+    [InlineData("true", "{\"schemaVersion\":5} {}", "schemaVersion 5")]
+    [InlineData("true", "invalid-SENTINEL", "schemaVersion 5")]
+    [InlineData("false", "{\"schemaVersion\":5}", "require-reviews")]
+    public void Check_rejects_an_opt_out_or_an_old_preview_before_asking_for_a_token(string reviews, string preview, string reason)
+    {
+        foreach (var apply in new[] { "true", "false" })
+        {
+            var run = RunCheck("deploy", "deploy/powerops-plan.json", apply, preview: preview, requireReviews: reviews);
+            Assert.Equal(2, run.Code);
+            Assert.Contains(reason, run.Out);
+            Assert.DoesNotContain("SENTINEL", run.Out + run.Err);
+            Assert.Empty(run.CurlCalls);
+            AssertNoSecret(run);
+        }
+    }
+
     [Fact]
     public void Check_passes_an_equal_folder_in_every_spelling_and_for_a_dry_run_asks_for_no_token()
     {
@@ -1010,7 +1191,7 @@ public sealed class ActionScriptTests : IDisposable
         """;
 
     // Runs from a workspace that holds deploy/ (a plan file and a zip), other/ and a plan file in its root. A null path is the absolute path of deploy plus pathSuffix.
-    private Result RunCheck(string? path, string planFile, string apply, string response = "", bool token = true, string curlExit = "0", string pathSuffix = "", string os = "")
+    private Result RunCheck(string? path, string planFile, string apply, string response = "", bool token = true, string curlExit = "0", string pathSuffix = "", string os = "", string preview = "{\"schemaVersion\":5}", string requireReviews = "true")
     {
         Tools.Require("bash", "jq");
         var temp = NewDir("check");
@@ -1019,8 +1200,8 @@ public sealed class ActionScriptTests : IDisposable
         var work = Directory.CreateDirectory(Path.Combine(temp, "work")).FullName;
         Directory.CreateDirectory(Path.Combine(work, "deploy"));
         Directory.CreateDirectory(Path.Combine(work, "other"));
-        File.WriteAllText(Path.Combine(work, "powerops-plan.json"), "{}");
-        File.WriteAllText(Path.Combine(work, "deploy", "powerops-plan.json"), "{}");
+        File.WriteAllText(Path.Combine(work, "powerops-plan.json"), preview);
+        File.WriteAllText(Path.Combine(work, "deploy", "powerops-plan.json"), preview);
         File.WriteAllText(Path.Combine(work, "deploy", "Sol.zip"), "x");
         var output = Path.Combine(temp, "output.txt");
         var run = Run("check-apply.sh", temp, work, new()
@@ -1028,6 +1209,7 @@ public sealed class ActionScriptTests : IDisposable
             ["PO_PATH"] = path ?? Path.Combine(work, "deploy") + pathSuffix,
             ["PO_PLAN_FILE"] = planFile,
             ["PO_APPLY"] = apply,
+            ["PO_REQUIRE_REVIEWS"] = requireReviews,
             ["GITHUB_OUTPUT"] = output,
             ["OS"] = os,
             // Set to empty, not left out: a test run inside an Actions job inherits the job's own values.
@@ -1259,7 +1441,12 @@ public sealed class ActionScriptTests : IDisposable
     // --format json call.
     private const string DotnetStub = """
         #!/usr/bin/env bash
-        echo "$*" >> "$STUB_DIR/dotnet.log"
+        if [ "$2" = test ]; then
+          # Keep the output path as one argument, even with spaces in TMPDIR.
+          { printf '%s\0' "$@"; echo; } >> "$STUB_DIR/dotnet.log"
+        else
+          echo "$*" >> "$STUB_DIR/dotnet.log"
+        fi
         out=
         save=
         format=
@@ -1384,7 +1571,14 @@ public sealed class ActionScriptTests : IDisposable
         return run with { Summary = summary, Output = ReadOrEmpty(output) };
     }
 
-    private Result RunTest(int exit, string tests = "flowtests", string json = TestJson, bool noOut = false, string? jsonExit = null, string? stderr = null, string markdown = "## Flow tests\n\nthe report\n")
+    private static void AssertTestArguments(string call, string format)
+    {
+        var args = call.Split('\0')[..^1];
+        Assert.Equal(["powerops.dll", "test", "sol", "--tests", "flowtests", "--format", format, "--out"], args[..^1]);
+        Assert.NotEmpty(args[^1]);
+    }
+
+    private Result RunTest(int exit, string tests = "flowtests", string json = TestJson, bool noOut = false, string? jsonExit = null, string? stderr = null, string markdown = "## Flow tests\n\nthe report\n", string redact = "false")
     {
         Tools.Require("bash", "jq");
         var temp = NewDir("test");
@@ -1403,6 +1597,8 @@ public sealed class ActionScriptTests : IDisposable
             ["PO_DLL"] = "powerops.dll",
             ["PO_PATH"] = "sol",
             ["PO_TESTS"] = tests.Replace("WORKSPACE", temp),
+            ["PO_REDACT"] = redact,
+            ["TMPDIR"] = Directory.CreateDirectory(Path.Combine(temp, "test output")).FullName,
             ["GITHUB_OUTPUT"] = output,
             ["GITHUB_STEP_SUMMARY"] = summary,
             ["GITHUB_WORKSPACE"] = temp,

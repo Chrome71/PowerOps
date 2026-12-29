@@ -15,6 +15,76 @@ public class PlanCommandTests : IDisposable
         return (Program.Run(args, o, e), o.ToString(), e.ToString());
     }
 
+    [Fact]
+    public void Init_and_log_redact_inputs_and_preserve_signed_files()
+    {
+        var folder = Path.Combine(_temp, "standalone");
+        var file = Path.Combine(folder, "plan.md");
+        var journal = Path.Combine(folder, "decisions.md");
+        var contract = Path.Combine(_temp, "contract.json");
+        const string id = "01234567-89ab-cdef-0123-456789abcdef";
+        File.WriteAllText(contract, $$"""{"schemaVersion":1,"apps":[{"uniqueName":"Desk","allowedRoles":["{{id}}"]}]}""");
+        var args = new[] { "plan", "init", folder, "--title", "Plan for a@example.org", "--environment", "https://tenant.example", "--depth", "quick", "--contract", contract };
+        Assert.Equal(0, Run(args).Code);
+        var draft = File.ReadAllText(file);
+        Assert.Equal(2, Run(args).Code);
+        Assert.Equal(draft, File.ReadAllText(file));
+        Assert.Equal(0, Run("plan", "log", folder, "--round", "1", "--question", "Notify whom?", "--answer", "mail a@example.org", "--by", "person", "--note", id).Code);
+        var entry = File.ReadAllText(journal);
+        Assert.Contains("(answered by: person)", entry);
+        Assert.Equal(0, Run([.. args, "--force"]).Code);
+        Assert.Equal(draft, File.ReadAllText(file));
+        Assert.Equal(entry, File.ReadAllText(journal));
+        Assert.DoesNotContain("example", draft + entry);
+        Assert.DoesNotContain(id, draft + entry);
+        Assert.Equal(0, Run("plan", "status", folder).Code);
+        Assert.Contains("1 plan, 0 violations", Run("plan", "status", folder).Out);
+        File.WriteAllText(contract, """{"schemaVersion":1,"solution":{"version":"2"}}""");
+        Assert.Equal(0, Run("plan", "log", file, "--contract", contract).Code);
+        Assert.DoesNotContain("allowedRoles", File.ReadAllText(file));
+        File.WriteAllText(file, File.ReadAllText(file).Replace("status: draft", "status: approved").Replace("review: none", "review: skipped"));
+        Assert.Equal(0, Run("plan", "sign-off", file).Code);
+        var signed = File.ReadAllBytes(file);
+        var refused = Run("plan", "log", folder, "--contract", contract);
+        Assert.Equal(2, refused.Code);
+        Assert.Contains("draft and remove signed-off-hash", refused.Err);
+        Assert.Equal(signed, File.ReadAllBytes(file));
+        Assert.Equal(entry, File.ReadAllText(journal));
+    }
+
+    [Theory]
+    [InlineData("signed-off")]
+    [InlineData("implementing")]
+    [InlineData("done")]
+    public void Force_init_preserves_post_sign_off_plan_and_creates_no_journal(string status)
+    {
+        var file = Path.Combine(_temp, "plan.md");
+        File.WriteAllText(file, $"---\nstatus: {status}\nreview: skipped\n---\nOriginal body\n");
+        var before = File.ReadAllBytes(file);
+        Assert.Equal(2, Run("plan", "init", _temp, "--force").Code);
+        Assert.Equal(before, File.ReadAllBytes(file));
+        Assert.Equal([file], Directory.GetFiles(_temp));
+    }
+
+    [Fact]
+    public void Preview_shows_contract_steps_settings_and_journal_without_writes()
+    {
+        Plan("status: approved\nreview: skipped", "# Plan\n## Steps\n1. Create the Dev app.\n### Settings\n2. Configure the mailbox.\n## Contract\n```powerops-contract\n{\"schemaVersion\":1,\"solution\":{\"uniqueName\":\"Desk\"}}\n```\n");
+        File.WriteAllText(Path.Combine(PlanDir(), "writes.md"), "| Item | Cleanup |\n|---|---|\n| App | open |\n");
+        var file = Path.Combine(PlanDir(), "plan.md");
+        var before = Directory.GetFiles(PlanDir()).ToDictionary(p => p, p => (File.ReadAllText(p), File.GetLastWriteTimeUtc(p)));
+        var preview = Run("plan", "sign-off", "--preview", PlanDir());
+        Assert.Equal(0, preview.Code);
+        foreach (var part in new[] { "ready", "approved", file.Replace('\\', '/'), "Body SHA-256:", "Desk", "Create the Dev app", "Configure the mailbox", "open cleanup 1" })
+            Assert.Contains(part, preview.Out);
+        Assert.Equal(before, Directory.GetFiles(PlanDir()).ToDictionary(p => p, p => (File.ReadAllText(p), File.GetLastWriteTimeUtc(p))));
+        File.WriteAllText(file, before[file].Item1.Replace("status: approved", "status: draft"));
+        var blocked = Run("plan", "sign-off", PlanDir(), "--preview");
+        Assert.Equal(1, blocked.Code);
+        Assert.Contains("blocked", blocked.Out);
+        Assert.Equal(Run("plan", "sign-off", PlanDir()).Err, blocked.Err);
+    }
+
     private string PlanDir(string name = "site-visits") => Path.Combine(_temp, "docs", "plans", name);
 
     private void Plan(string header, string body = "# Plan\n", string name = "site-visits")
@@ -32,13 +102,39 @@ public class PlanCommandTests : IDisposable
         Assert.Equal($"no plans found under {_temp}\n", output.Replace("\r\n", "\n"));
     }
 
+    [Theory]
+    [InlineData("--json")]
+    [InlineData("--format", "json")]
+    public void An_empty_plan_target_has_a_diagnostic_and_cannot_fall_through_to_a_nested_repository(params string[] format)
+    {
+        var folder = PlanDir("missing");
+        Directory.CreateDirectory(folder);
+        foreach (var nested in new[] { false, true })
+        {
+            if (nested)
+            {
+                var other = Path.Combine(folder, "docs", "plans", "other");
+                Directory.CreateDirectory(other);
+                File.WriteAllText(Path.Combine(other, "plan.md"), "---\nstatus: draft\nreview: pending\n---\n# Other");
+            }
+
+            var (code, output, err) = Run(["plan", "status", folder, .. format]);
+            Assert.Equal(1, code);
+            Assert.Contains("plan.md", err);
+            using var result = JsonDocument.Parse(output);
+            Assert.Equal(0, result.RootElement.GetProperty("plans").GetArrayLength());
+            Assert.Equal(1, Run("plan", "status", folder).Code);
+        }
+    }
+
     [Fact]
     public void No_plans_json_has_an_empty_list()
     {
-        var (code, output, _) = Run("plan", "status", _temp, "--json");
+        var (code, output, err) = Run("plan", "status", _temp, "--json");
 
         using var doc = JsonDocument.Parse(output);
         Assert.Equal(0, code);
+        Assert.Contains("plan.md", err);
         Assert.Equal(0, doc.RootElement.GetProperty("plans").GetArrayLength());
         Assert.Equal(0, doc.RootElement.GetProperty("summary").GetProperty("plans").GetInt32());
     }
@@ -423,7 +519,7 @@ public class PlanCommandTests : IDisposable
 
         var text = output.Replace("\r\n", "\n");
         Assert.Equal(0, code);
-        Assert.Contains(": signed-off, review skipped, 0 open questions, 0 admin questions\n  writes writes.md: 2 entries, 1 open cleanup\n", text);
+        Assert.Contains(": signed-off, review skipped, 0 open questions, 0 admin questions\n  next cleanup: Review open or unread cleanup obligations.\n  writes writes.md: 2 entries, 1 open cleanup\n", text);
         Assert.Contains($"  warning: sign-off answered by an agent ({Path.Combine(PlanDir(), "decisions.md").Replace('\\', '/')}:13): only a person signs off a plan\n", text);
         Assert.Contains($"  warning: acceptance answered by an agent ({Path.Combine(PlanDir(), "decisions.md").Replace('\\', '/')}:14): only a person accepts a High finding or a security gap\n", text);
         Assert.EndsWith("1 plan, 0 violations, 2 warnings\n", text);

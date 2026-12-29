@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the apply of the action before the gate and before anything is imported. Inputs come only from the environment:
-# PO_PATH, PO_PLAN_FILE, PO_APPLY, GITHUB_OUTPUT and, when PO_APPLY is `true`, ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+# PO_PATH, PO_PLAN_FILE, PO_APPLY, PO_REQUIRE_REVIEWS, GITHUB_OUTPUT and, when PO_APPLY is `true`, ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN;
 # OS is read too (Windows_NT on a Windows runner, where `\` is a path separator).
 # 1. PO_PATH must be the folder of PO_PLAN_FILE, an existing file: the gate analyzes PO_PATH and the apply imports the zips beside the plan file.
 #    A `..` segment in either is refused. This holds for a dry run too.
@@ -33,6 +33,18 @@ if [[ "/$p/" != */../* && "/$f/" != */../* && -f "$f" ]]; then
 fi
 if [ -z "$here" ] || [ "$here" != "$there" ]; then
   echo "::error::path must be the folder that holds plan-file, so that the gate analyzes the zips that are imported; nothing was imported"
+  exit 2
+fi
+
+# Reject incompatible artifacts before asking for an environment token. The pinned 1.0.0
+# package predates release checks. A v5 preview requires a CLI that implements v5 too.
+if [ "${PO_REQUIRE_REVIEWS:-}" = "false" ]; then
+  echo "::error::plan-file requires verified reviews. Remove require-reviews: false and regenerate the preview."
+  exit 2
+fi
+if [ -L "$f" ] || [ "$(wc -c < "$f")" -gt 1048576 ] ||
+  ! jq -es 'length == 1 and .[0].schemaVersion == 5' < "$f" > /dev/null 2>&1; then
+  echo "::error::plan-file requires a deployment preview with schemaVersion 5. Use a compatible PowerOps build and regenerate it after review."
   exit 2
 fi
 

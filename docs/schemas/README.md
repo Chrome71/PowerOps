@@ -5,6 +5,7 @@ JSON Schemas (draft 2020-12) for the JSON that `powerops` prints. Every output h
 | Schema | Emitted by |
 |---|---|
 | [analyze.schema.json](analyze.schema.json) | `powerops analyze --format json` |
+| [conform.schema.json](conform.schema.json) | `powerops conform --format json` |
 | [deploy-apply.schema.json](deploy-apply.schema.json) | `powerops deploy apply --format json` |
 | [deploy-plan.schema.json](deploy-plan.schema.json) | `powerops deploy plan --format json` and `--save` (the plan file) |
 | [diff.schema.json](diff.schema.json) | `powerops diff --format json` |
@@ -28,10 +29,12 @@ The baseline file (`powerops-baseline.json`) is a file format with its own `vers
 
 ## Versioning
 
-- Adding a field keeps `schemaVersion`. The CLI output schemas do not set `additionalProperties: false`, so a consumer built on the current schema still accepts output with new fields. Consumers should ignore fields they do not know.
+- Adding a field keeps `schemaVersion`. Except for the closed conform report, the CLI output schemas do not set `additionalProperties: false`, so a consumer built on the current schema still accepts output with new fields. Consumers should ignore fields they do not know.
 - Removing or renaming a field, or changing its type or meaning, bumps `schemaVersion`.
 - Adding a value to a closed list (an `enum` or `const`, such as `diff`'s `component` and `risks`) bumps `schemaVersion` too: a consumer that validates against the published schema rejects a value the schema doesn't list. This rule holds from `diff` 2 on; before it, the lists of `deploy plan`, `deploy apply` and `drift` gained values at version 1.
-- Each output's version moves on its own. `diff` is at 9, `deploy plan` and `inventory` are at 3, and `drift` is at 2, and so is the snapshot file; every other output is at 1.
+- Each output's version moves on its own. `diff` is at 9, `deploy plan` is at 5, `inventory` is at 3, and `drift` is at 2, and so is the snapshot file; every other output is at 1.
+
+**Plan status at version 1.** The `next` object is additive. The `review` field remains a nullable string and can now report `none` for a new draft.
 
 **`diff` from 1 to 2.** Version 2 added the components `agent` and `agentTool` and the risk labels `agent-tool` and `agent-instructions`. Nothing was removed or renamed, and every field keeps its type and meaning. A consumer that checks `schemaVersion` accepts 2, and one that validates the output takes the new `diff.schema.json`. The schema's `$id` points at `main`, so a consumer that fetches it there gets version 2 as soon as it merges; to stay on version 1 for a while, keep a copy of the schema from an earlier commit.
 
@@ -52,6 +55,10 @@ The baseline file (`powerops-baseline.json`) is a file format with its own `vers
 **`deploy plan` from 1 to 2.** Version 2 added the item kind `agent`, which names each Copilot Studio agent of a zip the plan would import. Nothing was removed or renamed, and every field keeps its type and meaning. A consumer that checks `schemaVersion` accepts 2, and one that validates the output takes the new `deploy-plan.schema.json`. `deploy apply` reads only plan files of version 2, so a plan file made by an earlier version has to be made again. The schema's `$id` points at `main`, so a consumer that fetches it there gets version 2 as soon as it merges; to stay on version 1 for a while, keep a copy of the schema from an earlier commit.
 
 **`deploy plan` from 2 to 3.** Version 3 added the item kind `stays`, which names each flow, environment variable or connection reference of the target's unmanaged solution that an unmanaged zip does not have. Nothing was removed or renamed, and every field keeps its type and meaning. A consumer that checks `schemaVersion` accepts 3, and one that validates the output takes the new `deploy-plan.schema.json`. `deploy apply` reads only plan files of version 3, so a plan file made by an earlier version has to be made again. The schema's `$id` points at `main`, so a consumer that fetches it there gets version 3 as soon as it merges; to stay on version 2 for a while, keep a copy of the schema from an earlier commit.
+
+**`deploy plan` from 3 to 4.** Every ZIP input now requires `tableCoverage` and `tableIdentitySha256`. Coverage is `not-required`, `complete` or `unknown`. Only `complete` has a non-null digest. The plan hash uses the second hash format, which includes both new inputs. The item kinds now include `tables-checked` and `table-identity-unknown`. An unknown table identity or an incomplete layer check blocks the managed upgrade. Generate a new plan with the current tool and review it again. The saved drift snapshot format stays unchanged.
+
+**`deploy plan` from 4 to 5.** Every ZIP input requires `reviewSha256`. A null value means the ZIP is skipped or lacks eligible evidence. The plan hash includes these values under the new `powerops deploy plan 3` domain. Regenerate the preview with the same build after [release checks](../COMMANDS.md#release-checks). Earlier plan files cannot authorize an import. The Action still pins 1.0.0 and needs a separately qualified release before it can promote v5 plans.
 
 **`drift` from 1 to 2.** Version 2 added the item kinds `agent-missing` (drift) and `agent-published` (information), and the subjects of components of type 10000 and above can now read `<definition name> <schema name or id>` where both environments of a pair hold type names. Nothing was removed or renamed, and every field keeps its type and meaning. A consumer that checks `schemaVersion` accepts 2, and one that validates the output takes the new `drift.schema.json`. The schema's `$id` points at `main`, so a consumer that fetches it there gets version 2 as soon as it merges; to stay on version 1 for a while, keep a copy of the schema from an earlier commit.
 

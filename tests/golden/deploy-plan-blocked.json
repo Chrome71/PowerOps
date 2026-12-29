@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 5,
   "tool": "<tool>",
   "plannedBy": null,
   "target": "Contoso Test",
@@ -12,35 +12,50 @@
         "zipSha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "settings": null,
         "settingsSha256": null,
-        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "tableCoverage": "not-required",
+        "tableIdentitySha256": null,
+        "reviewSha256": null
       },
       {
         "zip": "CycleA.zip",
         "zipSha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "settings": null,
         "settingsSha256": null,
-        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "tableCoverage": "not-required",
+        "tableIdentitySha256": null,
+        "reviewSha256": null
       },
       {
         "zip": "CycleB.zip",
         "zipSha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "settings": null,
         "settingsSha256": null,
-        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "tableCoverage": "not-required",
+        "tableIdentitySha256": null,
+        "reviewSha256": null
       },
       {
         "zip": "NeedsDep.zip",
         "zipSha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "settings": null,
         "settingsSha256": null,
-        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "tableCoverage": "not-required",
+        "tableIdentitySha256": null,
+        "reviewSha256": null
       },
       {
         "zip": "PowerOpsSeed.zip",
         "zipSha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "settings": null,
         "settingsSha256": null,
-        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "tableCoverage": "not-required",
+        "tableIdentitySha256": null,
+        "reviewSha256": null
       }
     ],
     "dependencies": [

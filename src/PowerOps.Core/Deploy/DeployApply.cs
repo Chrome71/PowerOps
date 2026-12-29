@@ -123,6 +123,16 @@ public static class DeployApply
             return $"the target's state of the solution in {changed} changed since the plan";
         }
 
+        if (names.FirstOrDefault(n => then[n].TableCoverage != current[n].TableCoverage || then[n].TableIdentitySha256 != current[n].TableIdentitySha256) is { } tables)
+        {
+            return $"the target table identities or coverage for {tables} changed since the plan";
+        }
+
+        if (names.FirstOrDefault(n => then[n].ReviewSha256 != current[n].ReviewSha256) is { } review)
+        {
+            return $"the review evidence for {review} is missing or changed since the plan";
+        }
+
         var oldDeps = reviewed.Dependencies.ToDictionary(d => d.Name, StringComparer.Ordinal);
         var newDeps = now.Dependencies.ToDictionary(d => d.Name, StringComparer.Ordinal);
         foreach (var n in oldDeps.Keys.Union(newDeps.Keys).Order(StringComparer.Ordinal))

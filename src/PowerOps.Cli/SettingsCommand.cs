@@ -15,6 +15,7 @@ public static class SettingsCommand
     private const int InternalError = 3;
 
     internal const string EnvironmentPlaceholder = "<environment id>";
+    internal const string ImportUnknown = "The import runner returned no result. The outcome is unknown. Check the solution's import history before trying again.";
     internal const string ImportTimedOut = "The import timed out after 60 minutes. It may still be running in the environment: check the solution's import history there before running again.";
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan ImportTimeout = TimeSpan.FromMinutes(60);
@@ -198,8 +199,25 @@ public static class SettingsCommand
                 return UsageError;
             }
 
-            var loaded = Load(path, error);
-            if (Problems(loaded, file, error) is not (var problems, _))
+            if (DeployCommand.IsSymlink(path))
+            {
+                error.WriteLine($"error: {TextReport.Clean(path)}: symbolic links are not allowed");
+                return InternalError;
+            }
+
+            if (DeployCommand.IsSymlink(file))
+            {
+                error.WriteLine($"error: {TextReport.Clean(file)}: symbolic links are not allowed");
+                return InternalError;
+            }
+
+            // Single read: the hash and the analyzed solution come from the exact same bytes (matching DeployCommand.Load).
+            var zipBytes = BoundedRead.ReadAllBytes(path, BoundedRead.MaxZipBytes);
+            var zipHash = DeployPlan.Sha256Hex(zipBytes);
+            var loadContext = new LoadContext();
+            var loaded = SolutionLoader.LoadZipBytes(zipBytes, path, loadContext);
+            TextReport.WriteNotes(loadContext.SkippedLinks, error);
+            if (Problems(loaded, file, error) is not (var problems, var settingsHash))
             {
                 return InternalError;
             }
@@ -282,6 +300,14 @@ public static class SettingsCommand
             }
 
             steps.Add(new("plan", "ok"));
+            var changed = DeployCommand.Changed(path, zipHash, BoundedRead.MaxZipBytes) ? path
+                : DeployCommand.Changed(file, settingsHash, DeployCommand.MaxSettingsBytes) ? file
+                : null;
+            if (changed is not null)
+            {
+                return Finish(InternalError, "failed", $"{TextReport.Clean(Path.GetFileName(changed))} changed after validation, so nothing was imported.");
+            }
+
             if (json)
             {
                 error.Write(SettingsApplyReport.Header(environment));
@@ -294,7 +320,16 @@ public static class SettingsCommand
 
             output.Flush();
             error.Flush();
-            var import = pac(ImportArguments(id, path, file), ImportTimeout);
+            if (RunImport(pac, ImportArguments(id, path, file)) is not { } import)
+            {
+                return Finish(InternalError, "failed", ImportUnknown);
+            }
+
+            if (import.Refused)
+            {
+                return Finish(InternalError, "failed", $"{import.Stderr}; nothing was imported.");
+            }
+
             if (!import.Started)
             {
                 return Finish(InternalError, "failed", "pac was not found on PATH; nothing was imported.");
@@ -307,9 +342,7 @@ public static class SettingsCommand
 
             if (import.ExitCode != 0)
             {
-                DeployCommand.Forward(error, import.Stdout);
-                DeployCommand.Forward(error, import.Stderr);
-                return Finish(InternalError, "failed", $"The import failed (pac exit code {import.ExitCode}); pac's output is on stderr. There is no rollback: fix the cause and run again.", import.ExitCode);
+                return Finish(InternalError, "failed", $"{ImportFailure(import.ExitCode)} There is no rollback.", import.ExitCode);
             }
 
             steps.Add(new("import", "ok"));
@@ -331,6 +364,21 @@ public static class SettingsCommand
     }
 
     private const string ReadFailure = "Reading a cloud flow's state with `pac power-automate list-cloud-flows` failed, timed out or printed output powerops cannot read.";
+
+    internal static string ImportFailure(int code) => $"The import failed (pac exit code {code}). Check the solution's import history before trying again.";
+
+    // A lost process result cannot tell us whether dispatch occurred. Never print the underlying exception.
+    internal static PacResult? RunImport(Func<IReadOnlyList<string>, TimeSpan, PacResult> pac, string[] args)
+    {
+        try
+        {
+            return pac(args, ImportTimeout);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     internal static string[] ImportArguments(string environmentId, string zip, string? settingsFile, bool stageAndUpgrade = false) =>
         ["solution", "import", "--environment", environmentId, "--path", zip, .. settingsFile is null ? (string[])[] : ["--settings-file", settingsFile], .. stageAndUpgrade ? (string[])["--stage-and-upgrade"] : []];

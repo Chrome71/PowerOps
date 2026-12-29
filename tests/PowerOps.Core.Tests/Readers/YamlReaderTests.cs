@@ -1,6 +1,8 @@
+using PowerOps.Core.Diff;
 using PowerOps.Core.Model;
 using PowerOps.Core.Output;
 using PowerOps.Core.Readers;
+using PowerOps.Core.Rules;
 using PowerOps.Tests.Shared;
 
 namespace PowerOps.Core.Tests.Readers;
@@ -222,6 +224,7 @@ public class YamlReaderTests
         [
             "solutions/A/solution.yml", "solutions/A/solutioncomponents.yml", "solutions/B/solution.yml", "solutions/B/solutioncomponents.yml",
             "publishers/pubA/publisher.yml", "publishers/pubB/publisher.yml", "connectionreferences/shared/connectionreference.yml",
+            "entities/thing/entity.yml", // B's table, read for its tables since C1
         ];
         var once = read.Sum(r => new FileInfo(Path.Combine(t.Path, Path.Combine(r.Split('/')))).Length);
 
@@ -405,6 +408,60 @@ public class YamlReaderTests
         Assert.Empty(Formulas(t));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_declared_app_without_yaml_source_is_incomplete_for_diff_and_analysis(bool editorOnly)
+    {
+        using var t = CanvasLayout("CanvasApp:\n  Name: app_schema\n  DisplayName: App Title\n  DocumentUri: /canvasapps/app1/app1_DocumentUri.msapp\n");
+        if (editorOnly)
+        {
+            t.Write(SrcDir + "_EditorState.pa.yaml", "EditorState: 2\n");
+        }
+
+        var path = SolutionYml(t);
+        var options = new LoadContext { IncludeStructure = true };
+        var missing = SolutionLoader.Load(path, options);
+        var result = SolutionDiff.Compare(missing, missing);
+        Assert.Empty(result.Changes);
+        Assert.False(result.Complete);
+        Assert.Equal([new UncomparedEntry("file", "CanvasApps/app_schema (source)", "both", 1)], result.Uncompared);
+        Assert.Contains("app_schema", Assert.Single(result.NotCompared));
+        var note = Assert.Single(Analyzer.NotChecked(SolutionLoader.Load(path)), n => n.Contains("PO018"));
+        Assert.Contains("App Title", note);
+        Assert.Contains(SrcDir, note);
+
+        // No formulas is valid when the export does include a readable source file.
+        t.Write(SrcDir + "Screen1.pa.yaml", "Screens:\n  Screen1:\n    Children: []\n");
+        var complete = SolutionLoader.Load(path, new LoadContext { IncludeStructure = true });
+        Assert.True(SolutionDiff.Compare(complete, complete).Complete);
+        Assert.DoesNotContain(Analyzer.NotChecked(SolutionLoader.Load(path)), n => n.Contains("PO018"));
+        Assert.Equal("old", Assert.Single(SolutionDiff.Compare(missing, complete).Uncompared).Side);
+        Assert.Equal("new", Assert.Single(SolutionDiff.Compare(complete, missing).Uncompared).Side);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("false")]
+    [InlineData("FutureLayout:\n  Screen1: {}")]
+    [InlineData("Screens: damaged")]
+    [InlineData("Screens:\n  Broken: damaged")]
+    public void An_unreadable_screen_keeps_the_other_formulas_and_blocks_completeness(string content)
+    {
+        using var t = CanvasLayout()
+            .Write(SrcDir + "App.pa.yaml", "App:\n  Properties:\n    OnStart: =true\n")
+            .Write(SrcDir + "Screen1.pa.yaml", content);
+        var path = SolutionYml(t);
+        var analyze = SolutionLoader.Load(path);
+        Assert.Equal("=true", Assert.Single(analyze.CanvasFormulas).Formula);
+        Assert.Contains("Screen1.pa.yaml", Assert.Single(Analyzer.NotChecked(analyze), n => n.Contains("PO018")));
+        var diff = SolutionLoader.Load(path, new LoadContext { IncludeStructure = true });
+        Assert.Empty(diff.CanvasSourceDigests);
+        var result = SolutionDiff.Compare(diff, diff);
+        Assert.False(result.Complete);
+        Assert.Equal([new UncomparedEntry("file", "CanvasApps/app1 (source)", "both", 1)], result.Uncompared);
+    }
+
     [Fact]
     public void App_name_falls_back_to_name_then_folder()
     {
@@ -568,15 +625,18 @@ public class YamlReaderTests
     }
 
     [Fact]
-    public void A_malformed_table_file_is_refused_with_its_path_only_when_a_relationship_has_roles()
+    public void A_malformed_table_file_is_refused_with_its_path_whether_or_not_a_relationship_has_roles()
     {
+        // Since C1 every table file is read for the solution's tables, so a malformed one is refused even when no relationship needs its entity set.
         using var roles = Relationships(RelationshipYml, "a: [b\n");
         using var none = Relationships(RelationshipWithoutRolesYml, "a: [b\n");
 
-        var e = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(roles)));
+        foreach (var t in new[] { roles, none })
+        {
+            var e = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
 
-        Assert.StartsWith($"{SolutionYml(roles)}: {EntityFile}: ", e.Message, StringComparison.Ordinal);
-        Assert.Empty(SolutionLoader.Load(SolutionYml(none)).NavigationProperties);
+            Assert.StartsWith($"{SolutionYml(t)}: {EntityFile}: ", e.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -933,5 +993,42 @@ public class YamlReaderTests
 
         var ex = Assert.Throws<InvalidDataException>(() => SolutionLoader.Load(SolutionYml(t)));
         Assert.Contains("duplicate environmentvariabledefinition", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Self_aliasing_sequence_is_rejected_without_expanding()
+    {
+        const string yaml = "&a [*a]";
+
+        var convertEx = Assert.Throws<InvalidDataException>(() => YamlXml.Convert(yaml, _ => { }));
+        var readEx = Assert.Throws<InvalidDataException>(() => YamlXml.Read(yaml, _ => { }, attributes: false));
+
+        Assert.Contains("anchors", convertEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("aliases", convertEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("anchors", readEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("aliases", readEx.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Solutioncomponents_missing_path_is_recorded_for_analyze_and_diff()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /canvasapps/demo_missing\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var loaded = SolutionLoader.Load(SolutionYml(t), new LoadContext { IncludeStructure = true });
+
+        Assert.Equal(["canvasapps/demo_missing"], loaded.MissingComponentPaths);
+        Assert.Contains(loaded.Unread, u => u.Kind == "component" && u.Key == "canvasapps/demo_missing" && u.Reason == "missing-path");
+        Assert.Contains(Analyzer.NotChecked(loaded), n => n.Contains("canvasapps/demo_missing", StringComparison.Ordinal) && n.Contains("pac solution pack", StringComparison.Ordinal));
     }
 }

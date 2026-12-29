@@ -59,9 +59,10 @@ public static class DeployReviews
     // The settings check comes last, so M114's sentences keep their order. A report with no settings-hash line (from before M96) reads as none; unknown equals nothing.
     private static string? Ready(string file, PlanReportFile report, string? settingsSha256) =>
         report.State is null ? $"{file} has no state"
-        : report.State != "ready" ? $"{file} is {report.State}"
+        : report.State is "blocked" or "failed" or "dropped" ? $"{file} is {report.State}"
+        : report.State != "ready" ? $"{file} has an unknown state"
         : report.Stale != false ? $"{file} was not written for the current plan"
-        : report.OpenHigh > 0 ? $"{file} is ready but lists {Count(report.OpenHigh, "open High finding")}"
+        : report.OpenHigh is > 0 and var open ? $"{file} is ready but lists {Count(open, "open High finding")}"
         : (report.SettingsHash ?? "none") == (settingsSha256 ?? "none") && report.SettingsHash != "unknown" ? null
         : settingsSha256 is null ? $"{file} records a settings-hash, but this deployment imports no settings file"
         : report.SettingsHash is null ? $"{file} has no settings-hash line, but this deployment imports a settings file"

@@ -75,10 +75,18 @@ public class DeployPlanFileTests
     }
 
     [Fact]
-    public void The_plan_file_is_at_version_3()
+    public void The_plan_file_is_at_version_5()
     {
-        Assert.Equal(3, JsonOutput.DeployPlanSchemaVersion);
-        Assert.Contains("\"schemaVersion\": 3,", File());
+        Assert.Equal(5, JsonOutput.DeployPlanSchemaVersion);
+        Assert.Contains("\"schemaVersion\": 5,", File());
+    }
+
+    [Fact]
+    public void Duplicate_table_coverage_cannot_shadow_the_first_result()
+    {
+        var duplicate = File().Replace("\"tableCoverage\":", "\"tableCoverage\": \"unknown\", \"tableCoverage\":");
+        Assert.NotEqual(File(), duplicate);
+        Assert.Throws<InvalidDataException>(() => DeployPlanFile.Read(duplicate, Tool));
     }
 
     [Fact]
@@ -148,6 +156,14 @@ public class DeployPlanFileTests
     [InlineData("inputs.zips.0.settingsSha256", "null")]
     [InlineData("inputs.zips.0.settingsSha256", "\"SENTINEL\"")]
     [InlineData("inputs.zips.1.settingsSha256", "\"" + H1 + "\"")]
+    [InlineData("inputs.zips.0.reviewSha256", null)]
+    [InlineData("inputs.zips.0.reviewSha256", "7")]
+    [InlineData("inputs.zips.0.reviewSha256", "\"SENTINEL\"")]
+    [InlineData("inputs.zips.0.tableCoverage", null)]
+    [InlineData("inputs.zips.0.tableCoverage", "\"SENTINEL\"")]
+    [InlineData("inputs.zips.0.tableCoverage", "\"complete\"")]
+    [InlineData("inputs.zips.0.tableIdentitySha256", null)]
+    [InlineData("inputs.zips.0.tableIdentitySha256", "\"SENTINEL\"")]
     [InlineData("inputs.zips.0.snapshotSha256", null)]
     [InlineData("inputs.zips.0.snapshotSha256", "\"SENTINEL\"")]
     [InlineData("inputs.dependencies", null)]
@@ -189,6 +205,8 @@ public class DeployPlanFileTests
 
     [Theory]
     [InlineData("schemaVersion", "2")]
+    [InlineData("schemaVersion", "3")]
+    [InlineData("schemaVersion", "4")]
     [InlineData("tool", "\"0.9.0\"")]
     public void Another_schemaVersion_or_tool_is_refused_even_when_the_other_fields_are_broken(string field, string value)
     {
@@ -228,5 +246,21 @@ public class DeployPlanFileTests
 
         Assert.StartsWith("not a plan file:", ex.Message);
         Assert.DoesNotContain("ud800", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Duplicate_json_properties_are_rejected_without_quoting_values(bool nested)
+    {
+        var json = File();
+        json = nested
+            ? json.Replace("\"zip\": \"a.zip\",", "\"zip\": \"SENTINEL.zip\",\n        \"zip\": \"a.zip\",")
+            : json.Replace("\"target\": \"Contoso Test\",", "\"target\": \"SENTINEL\",\n  \"target\": \"Contoso Test\",");
+
+        var ex = Assert.Throws<InvalidDataException>(() => DeployPlanFile.Read(json, Tool));
+
+        Assert.StartsWith("the plan file is not JSON (", ex.Message);
+        Assert.DoesNotContain("SENTINEL", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 }

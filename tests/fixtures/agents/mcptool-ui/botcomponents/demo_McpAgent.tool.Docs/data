@@ -1,0 +1,5 @@
+kind: McpTool
+authMode: Maker
+connectionReference: demo_docsRef
+connectorId: /providers/Microsoft.PowerApps/apis/shared_demo_docs
+operationId: search_docs

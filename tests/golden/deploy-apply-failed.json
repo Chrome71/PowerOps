@@ -5,7 +5,7 @@
   "target": "Contoso Test",
   "hash": "0000000000000000000000000000000000000000000000000000000000000000",
   "status": "failed",
-  "message": "The import failed (pac exit code 1); pac's output is on stderr. There is no rollback. Imported: A.",
+  "message": "The import failed (pac exit code 1). Check the solution's import history before trying again. There is no rollback. Imported: A.",
   "appliedAt": "2000-01-01T00:00:00Z",
   "executor": "cli",
   "approval": {

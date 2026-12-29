@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "planTampered": false,
+  "status": "non-conforming",
+  "findings": [
+    {
+      "id": "C010",
+      "severity": "High",
+      "category": "solution-version",
+      "subject": "solution-version",
+      "expected": "9.0.0.0",
+      "observed": "1.0.0.0",
+      "locator": "Other/Solution.xml",
+      "message": "solution-version: expected 9.0.0.0, observed 1.0.0.0."
+    }
+  ],
+  "notChecked": [
+    {
+      "subject": "Example",
+      "locator": "flowtests",
+      "reason": "Supply --flowtests to check coverage."
+    }
+  ]
+}

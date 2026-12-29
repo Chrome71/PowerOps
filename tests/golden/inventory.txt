@@ -15,6 +15,23 @@ tests/fixtures/agents/dataverse-tools (PowerOpsAgentTools)
     none
   notRead (0):
     none
+tests/fixtures/agents/mcptool-ui (PowerOpsMcpToolAgent)
+  licenceDrivers (0):
+    none
+  notClassified (1):
+    shared_demo_docs: tier not classified: check the connector's reference page
+  connectors (1):
+    shared_demo_docs: references demo_docsRef; users agentTool 'demo_McpAgent.tool.Docs'
+  customConnectors (0):
+    none
+  httpActions (0):
+    none
+  requestTriggers (0):
+    none
+  childFlows (0):
+    none
+  notRead (0):
+    none
 tests/fixtures/agents/new-ui/v1-no-learn-tool.zip (PowerOpsLiveAgent)
   licenceDrivers (0):
     none
@@ -162,8 +179,9 @@ tests/fixtures/alm-makers (ALMAcceleratorforMakers)
     flow 'WorkflowCompleteNotification' calls 'GetAppsAndFlows'
     flow 'WorkflowCompleteNotification' calls 'GetSolution'
     flow 'WorkflowCompleteNotification' calls 'SendEmailNotification'
-  notRead (0):
-    none
+  notRead (2):
+    canvas app 'cat_powerappsgithubalm_742d6' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported
+    canvas app 'cat_poweropsadmin_3c171' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported
 tests/fixtures/alm-sample (ALMAcceleratorSampleSolution)
   licenceDrivers (3):
     custom-connector: Custom connectors are premium: an app's users need Power Apps Premium or per app, and a flow needs Power Automate Premium or a Process licence. where: cat_5Fenvironmentvariableconnector sources: https://learn.microsoft.com/power-apps/maker/canvas-apps/license-designation https://learn.microsoft.com/power-platform/admin/power-automate-licensing/types

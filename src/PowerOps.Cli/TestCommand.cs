@@ -55,7 +55,12 @@ public static class TestCommand
         var unreadable = new List<string>();
         try
         {
-            testFiles = FlowTestFiles.Find(tests);
+            if ((File.GetAttributes(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidDataException("the solution path is a link. Choose the original solution.");
+            }
+
+            testFiles = FlowTestFiles.Find(tests, requireComplete: true);
             if (testFiles.Count == 0)
             {
                 error.WriteLine($"error: no *.flowtest.json files found under {TextReport.Clean(tests)}");
@@ -69,8 +74,19 @@ public static class TestCommand
             error.WriteLine($"error: {TextReport.Clean(ex.Message)}");
             return 3;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine("error: could not read every solution and test directory.");
+            return 3;
+        }
 
-        AnalyzeCommand.WriteUnreadable(unreadable, error);
+        if (unreadable.Count > 0)
+        {
+            AnalyzeCommand.WriteUnreadable(unreadable, error);
+            error.WriteLine("error: could not read every solution directory.");
+            return 3;
+        }
+
 
         if (solutionPaths.Count == 0)
         {

@@ -22,10 +22,15 @@ public sealed record PlanReport(
     IReadOnlyList<string> Violations,
     IReadOnlyList<string> Warnings,
     IReadOnlyList<PlanReportFile> Reports,
-    PlanWrites? Writes);
+    PlanWrites? Writes)
+{
+    public PlanNext Next { get; init; } = new("repair-plan", null, "Read or repair plan.md.", Violations);
+}
 
-/// <summary>One agent report in a plan folder. OpenHigh counts the findings under its `### High` heading that no closing word resolves; plan status doesn't print it. State and Stale are null when the report does not say, or could not be read. Input (a relative path) and SolutionHash (64 lowercase hex characters, else "unknown") are null for review.md; for the two solution reports Input is null when there is no valid input: line. SolutionStale is null for review.md and when nothing was compared (no valid input and hash, or a solution that could not be read); else true when the digest of the solution Input names differs from SolutionHash. DeployHash (the deployed zip's SHA-256, 64 lowercase hex characters, else "unknown") is null for review.md; plan status doesn't print it. SettingsHash (the reviewed settings file's SHA-256, "none", else "unknown") is null for review.md and for a report with no settings-hash: line; plan status doesn't print it.</summary>
-public sealed record PlanReportFile(string File, string? State, bool? Stale, string? Input = null, string? SolutionHash = null, bool? SolutionStale = null, string? DeployHash = null, int OpenHigh = 0, string? SettingsHash = null);
+public sealed record PlanNext(string Action, string? Command, string Reason, IReadOnlyList<string> BlockedBy);
+
+/// <summary>One agent report in a plan folder. OpenHigh counts the findings under its `### High` heading that no closing word resolves; null when the report could not be read. State and Stale are null when the report does not say, or could not be read. Input (a relative path) and SolutionHash (64 lowercase hex characters, else "unknown") are null for review.md; for the two solution reports Input is null when there is no valid input: line. SolutionStale is null for review.md and when nothing was compared (no valid input and hash, or a solution that could not be read); else true when the digest of the solution Input names differs from SolutionHash. DeployHash (the deployed zip's SHA-256, 64 lowercase hex characters, else "unknown") is null for review.md; plan status doesn't print it. SettingsHash (the reviewed settings file's SHA-256, "none", else "unknown") is null for review.md and for a report with no settings-hash: line; plan status doesn't print it.</summary>
+public sealed record PlanReportFile(string File, string? State, bool? Stale, string? Input = null, string? SolutionHash = null, bool? SolutionStale = null, string? DeployHash = null, int? OpenHigh = null, string? SettingsHash = null);
 
 /// <summary>The two solution reports of one plan folder under docs/plans: Plan is the folder's name; a report is null when the folder has none. NoSignOff is why the folder's plan.md has no valid sign-off (could not be read, malformed header, status draft, status approved, signed without the tool, changed since sign-off), or null when it has one.</summary>
 public sealed record PlanReviews(string Plan, PlanReportFile? Verify, PlanReportFile? Security, string? NoSignOff);
@@ -67,10 +72,17 @@ public static partial class PlanChecker
 
     /// <summary>The plan files under <paramref name="path"/>: the path itself when it is a file, the plan.md of a folder directly inside a docs/plans folder, or else every docs/plans/*/plan.md (ordinal order), so a plan.md at a repository root does not hide them. A plan folder that is a link is left out and added to <paramref name="skippedLinks"/>.</summary>
     /// <exception cref="InvalidDataException"><paramref name="path"/>, its docs folder or its docs/plans folder is a link; the message starts with that path.</exception>
-    public static IReadOnlyList<string> Discover(string path, ICollection<string>? skippedLinks = null) =>
-        ResolvePlanFile(path) is { } single && (File.Exists(path) || RepoRoot(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path))) is not null)
-            ? [single]
-            : PlansUnder(path, skippedLinks);
+    public static IReadOnlyList<string> Discover(string path, ICollection<string>? skippedLinks = null)
+    {
+        var file = ResolvePlanFile(path);
+        if (IsPlanFolder(path)) return file is null ? [] : [file];
+        if (file != null && (File.Exists(path) || !Directory.Exists(System.IO.Path.Combine(path, "docs", "plans")))) return [file];
+        return PlansUnder(path, skippedLinks);
+    }
+
+    /// <summary>Whether the requested path targets one named plan under docs/plans.</summary>
+    public static bool IsPlanFolder(string path) =>
+        RepoRoot(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path))) != null;
 
     // The repository root of a plan folder (a full path) directly inside docs/plans; null for any other folder.
     private static string? RepoRoot(string folder) =>
@@ -116,9 +128,11 @@ public static partial class PlanChecker
     }
 
     // Links are never followed: a link can point at a device or at a folder outside the repo, and its files' names and line numbers would be printed.
+    internal static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null;
+
     private static void RefuseLink(string path)
     {
-        if (new FileInfo(path).LinkTarget is not null)
+        if (IsLink(path))
         {
             throw new InvalidDataException($"{path}: is a symbolic link; symbolic links are not read.");
         }
@@ -159,6 +173,10 @@ public static partial class PlanChecker
             violations.AddRange(ReviewProblems(h.Review, reviewFile));
         }
 
+        if (doc.ContractError is { } contractError) violations.Add(contractError);
+        if (doc.Tampered && doc.Header?.Status is "draft" or "approved")
+            violations.Add("changed since sign-off: the recorded hash differs from the body");
+
         if (doc.Header?.Supersedes is { } old)
         {
             violations.AddRange(SupersedesProblems(old, folder, baseDir));
@@ -173,9 +191,12 @@ public static partial class PlanChecker
             .ToList();
         var writes = ReadWrites(folder, baseDir, warnings);
         warnings.AddRange(AgentAnswers(folder, baseDir, warnings));
+        var prototypeBlocks = new List<string>();
         if (doc.Header is { Status: "draft" or "approved" })
         {
             var prototype = PrototypeProblems(folder, doc, ReadDecisions(folder, baseDir, warnings));
+            prototypeBlocks.AddRange(prototype.Line);
+            if (prototype.Approved) prototypeBlocks.AddRange(prototype.File);
             warnings.AddRange(prototype.Line);
             warnings.AddRange(prototype.File);
             warnings.AddRange(prototype.Warnings);
@@ -206,7 +227,62 @@ public static partial class PlanChecker
             violations,
             warnings,
             reports,
-            writes);
+            writes)
+        { Next = NextStep(doc, violations, prototypeBlocks, reports, writes, reviewFile) };
+    }
+
+    private static PlanNext NextStep(PlanDocument doc, List<string> violations, List<string> prototype,
+        List<PlanReportFile> reports, PlanWrites? writes, string reviewFile)
+    {
+        if (doc.Header is not { } h) return new("repair-header", null, "Correct the malformed header.", violations);
+        if (doc.Tampered) return new("restore-plan", null, "Restore the signed body or reopen as a draft without the old sign-off date and hash.", violations);
+
+        var review = reports.Find(r => r.File == "review.md");
+        var needsReview = h.Review != "skipped" && (h.Review != "done" || review?.Stale != false);
+        if (doc.IsPostSignOff && (needsReview || doc.OpenQuestions + doc.AdminQuestions > 0))
+            return new("reopen", null, "Reopen as a draft, remove the sign-off date and hash, and request approval before a fresh review.",
+                needsReview ? ["review.md"] : ["unanswered questions"]);
+
+        if (violations.Count + prototype.Count > 0) return new("resolve-violations", null, "Resolve the plan checks.", [.. violations, .. prototype]);
+        if (doc.OpenQuestions + doc.AdminQuestions > 0) return new("answer-questions", null, "Record answers before approval.", [
+            .. doc.OpenQuestions > 0 ? new[] { "open questions" } : Array.Empty<string>(),
+            .. doc.AdminQuestions > 0 ? new[] { "admin questions" } : Array.Empty<string>()]);
+        if (h.Status == "draft") return new("approve", null, "Obtain plan approval.", []);
+        var inRepo = IsPlanFolder(System.IO.Path.GetDirectoryName(reviewFile)!);
+        if (needsReview)
+        {
+            var problems = ReviewProblems(h.Review, reviewFile).ToList();
+            if (problems.Count == 0) problems.Add(review?.Stale == true ? "stale review.md" : "review.md has no verified plan hash");
+            return new("review-plan", inRepo ? "powerops-review-plan" : null,
+                inRepo ? "Complete or refresh the plan review." : "Review the approved body and record its hash in review.md.", problems);
+        }
+
+        if (h.Review == "done" && review?.OpenHigh > 0)
+            return new("resolve-high", null, "Resolve the High findings in review.md or record the person's decision.", ["review.md"]);
+        if (h.Status == "approved") return new("sign-off", "powerops plan sign-off <plan>", "Ready for the person's sign-off.", []);
+        if (writes is { OpenCleanup: not 0 }) return new("cleanup", null, "Review open or unread cleanup obligations.", ["writes.md"]);
+        if (h.Status == "signed-off") return new("build", null, "Implement the signed plan.", []);
+
+        string? verifiedDigest = null;
+        foreach (var (file, command) in new[] { ("verify.md", "powerops-verify"), ("security-solution.md", "powerops-review-security") })
+        {
+            var report = reports.Find(r => r.File == file);
+            if (report == null && file == "verify.md" && doc.Contract is { } contract)
+            {
+                var check = "powerops conform <plan> <solution> --require-signed-off";
+                if (contract.EnvironmentVariables?.Any(v => v.Required == true || v.VaultOnly == true) == true) check += " --settings <file>";
+                if (contract.FlowTests is { Length: > 0 }) check += " --flowtests <dir>";
+                return new("conform", check, "Check the build against the contract, then run powerops-verify.", []);
+            }
+
+            if (report is not { State: "ready", Stale: false, SolutionStale: false, OpenHigh: 0 }
+                || (verifiedDigest != null && report.SolutionHash != verifiedDigest))
+                return new(file[..^3], inRepo ? command : null, inRepo
+                    ? $"Produce a ready {file} for the current plan and the same build, with no open High findings."
+                    : $"Use docs/plans/<name> so the solution referenced by {file} can be checked.", [file]);
+            verifiedDigest = report.SolutionHash;
+        }
+        return new("complete", null, "The build reports are ready.", []);
     }
 
     private const string SignedWithoutTool = "signed without the tool";
@@ -218,7 +294,7 @@ public static partial class PlanChecker
         : null;
 
     // Why a plan has no valid sign-off, in fixed words (no header text is echoed), or null when it has one.
-    private static string? NoSignOff(PlanDocument? doc) =>
+    internal static string? NoSignOff(PlanDocument? doc) =>
         doc is null ? "could not be read"
         : doc.Header is not { } h ? "malformed header"
         : h.Status is "draft" or "approved" ? $"status {h.Status}"
@@ -275,7 +351,11 @@ public static partial class PlanChecker
 
         try
         {
-            return new Comparison(Manifest.Read(path).Digest, null);
+            var links = new List<string>();
+            var digest = Manifest.Read(path, links).Digest;
+            return links.Count == 0
+                ? new Comparison(digest, null)
+                : new Comparison(null, "contains a symbolic link");
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
@@ -361,7 +441,7 @@ public static partial class PlanChecker
 
     // A row is a table line that is neither a header (the line before a separator) nor a separator. Its cleanup, the last
     // cell without backticks or a final dot, is open unless it is `none` or starts with `done`, so an empty one is open.
-    private static PlanWrites? ReadWrites(string folder, string baseDir, ICollection<string> warnings)
+    internal static PlanWrites? ReadWrites(string folder, string baseDir, ICollection<string> warnings)
     {
         var file = System.IO.Path.Combine(folder, "writes.md");
         if (!File.Exists(file))
@@ -554,10 +634,10 @@ public static partial class PlanChecker
     }
 
     // The first words of the `- Resolution:` lines under docs/plans that close a finding (M114 Q4); any other wording leaves it open.
-    private static readonly string[] ClosingWords = ["fixed", "resolved", "answered", "accepted", "closed", "withdrawn", "kept", "done"];
+    internal static readonly string[] ClosingWords = ["fixed", "resolved", "answered", "accepted", "closed", "withdrawn", "kept", "done"];
 
     // The findings (#### headings) under a `### High` heading, outside fenced blocks, whose first `- Resolution:` line doesn't start with a closing word.
-    private static int OpenHighs(string text)
+    internal static int OpenHighs(string text)
     {
         var (open, high, finding) = (0, false, false);
         (char Char, int Length)? fence = null;
@@ -645,9 +725,9 @@ public static partial class PlanChecker
     /// <summary>The review-state problems that block a sign-off (and fail the check once signed off).</summary>
     internal static IEnumerable<string> ReviewProblems(string review, string reviewFile)
     {
-        if (review == "pending")
+        if (review is "pending" or "none")
         {
-            yield return "review is pending: run powerops-review-plan, or set review: skipped before signing off";
+            yield return $"review is {review}: run powerops-review-plan, or set review: skipped before signing off";
         }
         else if (review == "done" && !File.Exists(reviewFile))
         {
@@ -657,7 +737,7 @@ public static partial class PlanChecker
 
     /// <summary>The text of a plan.md (also read by sign-off). A link is refused: it can point outside the folder, or at a device.</summary>
     /// <exception cref="InvalidDataException">The file is a link or over 1 MB; the message starts with the path.</exception>
-    internal static string ReadPlan(string planFile)
+    public static string ReadPlan(string planFile)
     {
         RefuseLink(planFile);
         return BoundedRead.ReadAllText(planFile, MaxFileBytes);
@@ -745,6 +825,12 @@ public static partial class PlanChecker
             }
         }
     }
+
+    internal static string? RedactedEnvironment(string value) => !PersonalEnvironmentRegex().IsMatch(value) ? null :
+        value.StartsWith("environment:", StringComparison.Ordinal) ? "environment: [redacted environment]" : "[redacted environment]";
+
+    internal static string Redact(string value) => RedactedEnvironment(value) ??
+        EmailRegex().Replace(GuidRegex().Replace(Output.Redaction.Text(value), m => PlanAuthoring.GuidToken(m.Value)), "[redacted email]");
 
     private const string PrototypePath = "mockups/prototype.html";
     private const string MapPath = "mockups/prototype.map.md";

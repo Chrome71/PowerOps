@@ -4,7 +4,12 @@ Every `powerops` command with its options, output and exit codes. Install PowerO
 
 ## Usage
 
+The following plan authoring and conformance commands belong to this development checkout. Check the installed help first. Use a new folder for the example draft. With an existing readable solution, the last of these three commands reports incomplete and exits 1. The default draft has no solution requirements.
+
 ```sh
+powerops plan init docs/plans/demo --title "Offline demo"    # create plan.md and decisions.md
+powerops plan log docs/plans/demo --question "Source?" --answer "Example export" --by agent    # append a decision
+powerops conform docs/plans/demo path/to/solution --format json    # inspect the contract offline
 powerops doctor                       # check this machine, offline: the powerops version, pac and az on PATH, the Claude Code plugins (--live adds the sign-ins and licence names)
 powerops analyze                      # find solutions under . (unpacked XML folders and exported .zip files)
 powerops analyze path/to/solution.zip path/to/unpacked --format json --out report.json
@@ -27,7 +32,7 @@ powerops deploy plan exports/ --target <test>   # what importing the solution zi
 powerops deploy plan exports/ --target <test> --save exports/powerops-plan.json --format markdown --out plan.md   # the same, with the Markdown for a PR and the plan file from one read
 powerops deploy apply exports/powerops-plan.json --target <test>   # dry run: plan again against the target, refuse if it differs from the reviewed plan, say what would be imported
 powerops deploy apply exports/powerops-plan.json --target <test> --apply   # import the reviewed plan through pac, then check each cloud flow
-powerops deploy apply exports/powerops-plan.json --target <test> --require-reviews   # the same dry run, refused unless both review reports of one plan folder cover each zip the plan imports
+powerops deploy apply exports/powerops-plan.json --target <test> --require-reviews   # guarded dry run with current release evidence
 powerops deploy gate exports/powerops-plan.json   # a PreToolUse hook: reads the hook's JSON on stdin; exit 0 allows the call, exit 2 blocks it and says why on stderr
 powerops baseline                     # accept today's findings: writes powerops-baseline.json
 powerops analyze --baseline powerops-baseline.json   # report only findings that are not in the baseline
@@ -43,7 +48,7 @@ A target that is a file the command was given as an input is refused the same wa
 
 The files a scan found count too: the zips and `solution.yml` files that `analyze`, `baseline`, `diff`, `inventory`, `dlp` and `test` found under a folder, the `*.flowtest.json` files `test` found, and the zips and settings files in the folder of `deploy plan` or beside the plan file of `deploy apply`; each command lists them before the refusal, which stays before its work and before any read of a tenant.
 The files a reader opens inside an unpacked solution folder do not count, so a report can still be written into the folder it scanned, as the Action does with `powerops-plan.json`.
-`plan sign-off` through a linked `plan.md` exits `3`, as it does for a linked plan it reads.
+A sign-off write refused by SafeWrite exits `2`.
 
 A target is taken as .NET takes every path on every OS: `..` is collapsed first, so `--out dl/../x.json` with `dl` a link to `sub/deep` names the `x.json` beside `dl` (a shell would name `sub/x.json`), which is also the file the commands' readers open for that spelling; then it is resolved once through every link on the way, one name at a time as `realpath` does (a `..` inside a link's target is taken in the link's target), and that one path is checked and written.
 Each input is taken the same way and the results are compared, with case ignored on Windows and macOS.
@@ -102,7 +107,9 @@ Plain `doctor` starts no process and opens no connection.
 It prints the `powerops` version (as `--version` does), whether `pac` and `az` (`az.cmd` on Windows) are on PATH, found by the lookup the `pac` and `az` calls use (absolute PATH entries only), and which plugins Claude Code has installed.
 It reads Claude Code's plugin record, `installed_plugins.json` in its plugins folder: `CLAUDE_CODE_PLUGIN_CACHE_DIR` when that is set, else `plugins` in `CLAUDE_CONFIG_DIR`, else `~/.claude/plugins`; a variable set only in a Claude Code settings `env` block is not seen.
 The PowerOps plugin is `powerops@powerops`; Microsoft's plugins are those from the marketplaces `power-platform-skills`, `dataverse-skills`, `skills-for-copilot-studio` and `fabric-collection`, printed with their marketplace, because two of them have a plugin called `dataverse`.
-The record says what is installed, not what is turned on or for which project: a plugin turned off, or installed for another folder only, still shows as installed.
+The current build compares all recorded PowerOps plugin versions with the CLI release number. A clone's commit suffix is omitted from that comparison. A different version in any scope gives `failed` and exit 1. Multiple project scopes can refer to different installations. Confirm which copy the current project uses before changing anything.
+
+A matching record cannot establish file integrity, enablement or the active copy. Blank or unusable PowerOps versions and scopes give `not read`. Earlier releases can report an installed version as `ok` even when it differs. [Check the installed files separately](INSTALL.md#verify-an-agent-client).
 Claude Code documents where the file is and what each install records, not the file's whole shape (the one read was seen with Claude Code 2.1.326), so a record of another shape, over 1 MB, or unreadable shows `not read`, never `not installed`.
 Codex's plugins are not read.
 
@@ -131,7 +138,13 @@ The JSON ([schema](schemas/doctor.schema.json)) has `schemaVersion`, `live` and 
 
 ### Exit codes
 
-`0` when no check is `missing` or `failed`; `1` when one is (`pac` or `az` not on PATH, a failed sign-in); `2` usage error; `3` internal error.
+| Exit | Meaning |
+|---|---|
+| 0 | No check is missing or failed. Read the rows for unchecked items. |
+| 1 | A required executable for a live operation is missing, a recorded PowerOps plugin version differs or a sign-in failed. |
+| 2 | Usage error. |
+| 3 | Internal error. |
+
 `not installed` and `not read` never change the exit code, a failed licence read included.
 `1` doesn't mean PowerOps can't run: the commands that work on files need neither `pac` nor `az`, so read the lines, not only the exit code.
 
@@ -162,17 +175,19 @@ It reads unpacked XML folders (`Other/Solution.xml`), exported zips and the YAML
 
 Canvas app formulas are read from the `Src/*.pa.yaml` files: in the YAML layout from the folder, and in the XML layouts from inside each `.msapp`, in memory (PO014, PO018, PO036).
 An app whose `.msapp` has no `Src` (an older app, until it is resaved in Studio) prints a `note:` line, and so does an `.msapp` that isn't a zip, such as an empty file or a Git LFS pointer, which is not opened; an app whose metadata names a `CanvasApps/<file>.msapp` that the solution doesn't hold, as in a Git folder where canvas packages are kept out of Git, is not read and prints a `note:` line naming the app and the missing package.
+A declared YAML app with no expanded source also gets a note. Editor state alone provides no formulas to check. When a source file is empty or has an unrecognized app, screen or component structure, PowerOps names it in `notChecked` and keeps findings from readable files. A valid screen can have zero formulas.
+When a declared workflow or canvas app lacks matching metadata, `notChecked` names the affected rules. The same applies to a missing workflow category or a cloud flow without a body. A JSON file explicitly named by a workflow but absent on disk still causes exit 3. A reference or table can be used by a component omitted from the export. PowerOps withholds unused-reference and unused-table findings in that case.
 
-- Power Pages components are read from the `powerpagecomponents/` folder of the enhanced data model in a solution, unpacked or in a zip, and not from the `.powerpages-site/` layout (PO019 to PO023).
+- Power Pages components are read from the `powerpagecomponents/` folder and `.powerpages-site/` YAML folders of the enhanced data model in a solution, unpacked or in a zip (PO019 to PO023).
 - Model-driven app modules and site maps are read from the `AppModules/` and `AppModuleSiteMaps/` folders of an unpacked solution and from the same elements of a zip's `customizations.xml`, not from the YAML layout; generative pages (`uxagentprojects/`) are not read yet, so a site map entry for one prints a `note:` line (PO024, PO025).
 - The tables and connectors a code app depends on are read from its canvas app metadata (`CdsDependencies`) in an unpacked folder or a zip, not from the YAML layout (PO026).
-- Security roles and the role maps of app modules are read from the `Roles/` folder of an unpacked solution and from the same elements of a zip's `customizations.xml`, not from the YAML layout (PO032 to PO034).
+- Security roles are read from the `Roles/` folder of an unpacked solution, from `customizations.xml` in a zip, and from `roles/` in the YAML layout during `analyze` and `conform` (PO032 to PO034; in `diff`, YAML `role` and `appModule` files stay uncompared); app module role maps are read from unpacked XML and zips only.
 - One-to-many relationships are read from `Other/Relationships/` of an unpacked folder, a zip's `customizations.xml` and the YAML layout's `entityrelationships/` (PO035).
 
 Copilot Studio agents are read from the `bots/` and `botcomponents/` folders of an unpacked solution or a zip, not from the YAML layout.
 An agent's instructions are read from its single Custom GPT component, or, when it has none, from the `agentSettings.instructions.segments` of its `configuration.json` (the layout of Copilot Studio's new authoring UI); its tools are read from its `TaskDialog` components and, in that layout, its `McpTool` components, and its Work IQ workloads from its `IQCapability` components.
 In an agent's YAML every key is read as a name, so keys that start with `@` or `#` (such as the `"@odata.id"` of a Dataverse tool's output schema) are read; only a key that is not plain text, or is empty, leaves a tool file unread.
-The agent rules read only agents on the standard harness, only their `TaskDialog` tools and Custom GPT instructions, and any other agent prints a `note:` line (PO027 to PO031).
+The agent rules read agents on the standard harness, including both `TaskDialog` and `McpTool` tools and instructions from either a Custom GPT component or `configuration.json`, and print a `note:` line for any other agent or when an `McpTool` has no `authMode` (PO027 to PO031).
 A Copilot Studio workspace in `.mcs.yml` form is read after `pac copilot pack` makes it a solution.
 
 `baseline [path...] [--out <file>]` runs the same analysis and writes the findings it found to a JSON file (default `powerops-baseline.json`).
@@ -238,6 +253,8 @@ A canvas app whose `AppVersion` timestamp changed is reported as republished, si
 A canvas app's meta XML and its source are compared apart: the source is the `Src/*.pa.yaml` files inside its `.msapp` package (or the YAML layout's `Src` folder above), and its digest is compared only when both versions hold readable source.
 When only one version does, the app's formulas are not compared and that is not reported as `definition changed`: a `file` entry `CanvasApps/<app> (source)` in `uncompared` and a `canvas app '<app>' source: only the <old|new> version holds readable .pa.yaml source` line in `notCompared` say so.
 When neither does and a version's metadata names a `CanvasApps/<file>.msapp` package the solution doesn't hold (canvas packages are kept out of Git by default), the same `file` entry, on the side or sides that lack the package, and a `canvas app '<app>' source: neither version holds readable .msapp source` line say so.
+This coverage entry also identifies an app whose package has no source, whose declared YAML source is missing, or whose source file has an unrecognized layout. An added or removed app still has a change row. If that app lacks declared source, the coverage entry names the side that holds the app. A partial set of files supplies no source digest. Check `complete` and `notCompared` even when the exit code is zero.
+An app or workflow still declared in the manifest with no matching metadata produces a `file` gap in `uncompared` for the affected side. It cannot establish an addition or removal of that app or workflow. An absent category or cloud-flow body also leaves a gap. If only one side has the body, the change reports which version lacks it. A true removal drops the declaration and the component together.
 A form whose two versions differ only in `label` descriptions that the managed one leaves empty is not changed when one solution is managed and the other unmanaged: a managed export empties some of them. A label text that changed, a label emptied between two solutions of one flavour, and any other edit are still `definition changed`.
 
 A solution exported as both flavours (`<Managed>2</Managed>` in `Solution.xml`, a folder with `_managed.xml` siblings) is compared in the flavour of its counterpart: its `_managed` files against a managed solution, its unmanaged files against an unmanaged one, and it differs from neither in the managed flag.
@@ -259,7 +276,7 @@ Some changes carry a risk label:
 When `changes` is empty and `notCompared` is non-empty, text and Markdown summarize the run as `no changes in the parts compared; <n> not compared` instead of `no changes`.
 Markdown is cut at a whole row below 60,000 bytes of UTF-8, with a note on how many changes were left out, so it fits in a pull request comment; the cap holds with `--out` too (unlike `analyze --out`, which writes the whole Markdown report), so use `--format json` for the whole list; when it is cut, the changes with a risk other than `same-version` come first, and the not-compared list keeps at most 20 lines and a quarter of the room.
 JSON follows [docs/schemas/diff.schema.json](schemas/diff.schema.json).
-Its `schemaVersion` is 9 (`deploy plan` is at 3, `inventory` at 3, `drift` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, version 4 added the eight structural component kinds, top-level `canonicalizerVersion`, `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes, version 5 moved `canonicalizerVersion` to `2` and added the `uncompared` kind `componentFamily`, version 6 moved `canonicalizerVersion` to `3` so workflow digests encode `Workflow.ModernFlowType`, version 7 moved `canonicalizerVersion` to `4` for canonical JSON float hashing in workflows, version 8 moved `canonicalizerVersion` to `5` to preserve relative order within case-insensitive JSON key collision groups and normalize all-zero mantissas and padded/huge exponents consistently across diff and simulator (workflow digests cover `(StateCode, ModernFlowType, ClientData)` and intentionally exclude display `Name` and `Category`, which remain semantic-field diffs), and version 9 moved `canonicalizerVersion` to `6` to preserve member order of workflow action maps (`properties.definition.actions` and nested action blocks) matching `FlowSimulator`'s ready-action scheduling order while keeping data objects order-insensitive ([Versioning](schemas/README.md#versioning)).
+Its `schemaVersion` is 9 (`deploy plan` is at 5, `inventory` at 3, `drift` at 2, and every other output is at 1): version 2 added `agent` and `agentTool`, version 3 added `same-version`, version 4 added the eight structural component kinds, top-level `canonicalizerVersion`, `complete` (`notCompared.length === 0`), structured `unread` and `uncompared` arrays, and per-change `mode` (`semantic`, `canonical-structured` or `raw-text`) and 64-hex SHA-256 `beforeDigest` / `afterDigest` hashes, version 5 moved `canonicalizerVersion` to `2` and added the `uncompared` kind `componentFamily`, version 6 moved `canonicalizerVersion` to `3` so workflow digests encode `Workflow.ModernFlowType`, version 7 moved `canonicalizerVersion` to `4` for canonical JSON float hashing in workflows, version 8 moved `canonicalizerVersion` to `5` to preserve relative order within case-insensitive JSON key collision groups and normalize all-zero mantissas and padded/huge exponents consistently across diff and simulator (workflow digests cover `(StateCode, ModernFlowType, ClientData)` and intentionally exclude display `Name` and `Category`, which remain semantic-field diffs), and version 9 moved `canonicalizerVersion` to `6` to preserve member order of workflow action maps (`properties.definition.actions` and nested action blocks) matching `FlowSimulator`'s ready-action scheduling order while keeping data objects order-insensitive ([Versioning](schemas/README.md#versioning)).
 
 ### Exit codes
 
@@ -353,7 +370,7 @@ Per solution, in this order:
 - `notClassified`: every other connector, with `tier not classified: check the connector's reference page`. PowerOps ships no connector tier list.
 - `connectors`: each connector id (the last segment of the id, in lower case) with the connection references that name it and its users (flows, canvas apps, custom pages, code apps, agent tools). A flow's connectors come from its connection references and from the `inputs.host.apiId` of its actions and triggers under `/apis/`; another host path, such as the operation group `providers/Microsoft.ProcessSimple/operationGroups/aibuilder`, counts through the connection reference its `connectionName` names, and is a `notRead` sentence when none backs it. A custom connector's ids are gathered under its name. Two ids that print alike after redaction get ` (2)`, ` (3)` ... in the order of the ids before redaction, so no id repeats in `connectors` or `notClassified`.
 - `customConnectors`, `httpActions` (flow, action, type and endpoint: `literal`, `variable` for flow parameters such as environment variables, or `expression`), `requestTriggers` (with their `kind`), `childFlows` (the called flow's name, or a flow not in this solution).
-- `notRead`: what was not read, also printed as `note:` lines on stderr: canvas apps, model-driven apps and agents of a YAML-layout solution, a canvas app whose connections or tables can't be read, a workflow declared in the solution manifest (`type="29"`) with no workflow metadata in the solution (`workflow '<id>' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported`), a workflow whose `Category` element is absent (`workflow '<name>': its Category is absent, so its connectors and drivers are not reported`), a cloud flow whose definition is not present (`cloud flow '<name>': its definition is not present, so its connectors and body-derived drivers are not reported`), a cloud flow whose `ModernFlowType` is neither 0 nor 1 (`flow '<name>' has modern flow type <n>, which is neither a cloud flow nor a Copilot Studio agent flow and whose licensing no source states, so its drivers are not reported`), which fires no driver, a desktop flow action outside a cloud flow, and an action or trigger whose host path is outside `/apis/` with no connection reference behind it.
+- `notRead`: what was not read, also printed as `note:` lines on stderr: canvas apps, model-driven apps and agents of a YAML-layout solution, a canvas app whose connections or tables can't be read, a declared canvas app (`type="300"`) without matching app metadata, a workflow declared in the solution manifest (`type="29"`) with no workflow metadata in the solution (`workflow '<id>' declared in the solution manifest has no workflow metadata in the solution, so its connectors and drivers are not reported`), a workflow whose `Category` element is absent (`workflow '<name>': its Category is absent, so its connectors and drivers are not reported`), a cloud flow whose definition is not present (`cloud flow '<name>': its definition is not present, so its connectors and body-derived drivers are not reported`), a cloud flow whose `ModernFlowType` is neither 0 nor 1 (`flow '<name>' has modern flow type <n>, which is neither a cloud flow nor a Copilot Studio agent flow and whose licensing no source states, so its drivers are not reported`), which fires no driver, a desktop flow action outside a cloud flow, and an action or trigger whose host path is outside `/apis/` with no connection reference behind it.
 
 A missing driver doesn't mean no premium licence is needed: the text and Markdown end with a line that says so.
 
@@ -399,6 +416,7 @@ Policy and connector-group matching runs on raw connector ids before redaction. 
 - **Connectors a policy can't block:** Microsoft lists connectors that a classic data policy can't block, Dataverse and the Microsoft 365 standard ones among them (such as Office 365 Outlook, Office 365 Users, SharePoint, OneDrive for Business, Teams, Excel Online (Business), Approvals, Planner and Power BI) ([Connector classification](https://learn.microsoft.com/power-platform/admin/dlp-connector-classification)). `dlp` holds the 25 connector ids that page names (verified against Learn on 2026-12-02). Under `defaultGroup: "blocked"` such a connector that the policy doesn't list is read as Non-Business, not blocked. A connector the policy names in `blocked` is still blocked: the explicit entry is checked first.
 - **Mistyped policy environments:** a mistyped environment id inside an `"only"` policy's `environments` list makes that policy not apply without warning. Always pass `--environment <id>` and verify snapshot inputs.
 - **Fail-closed offline coverage:** whenever at least one resource or overall gap exists, covered unverified surfaces report `incomplete` rather than `permitted` (unless an applicable policy already returns `prohibited`): `enumeration` not `"complete"`, `advancedConnectorPolicies` not `"none"`, applicable policy `scope: "unknown"`, an unlisted standard connector when `defaultGroup` is `null`, an unlisted custom connector (in that policy's own verdict too), an applicable `unsupported` restriction (such as endpoint filtering or connector action rules), an unreadable connector id, a desktop flow or non-server-side workflow (outside categories 0–4) without readable cloud-flow `ClientData`, an `Http` or `HttpWebhook` flow action or trigger, a `Request` flow trigger, a declared or undeclared custom connector (unlisted custom connectors skip `policy.defaultGroup` offline because snapshots do not expose tenant URL-pattern rules vs environment-level rules), Copilot Studio agents or `agentTool` references, `notRead` items (so YAML-layout solutions always report `incomplete`), or symbolic links skipped inside a solution folder.
+- **Advanced Connector Policies (ACP):** `dlp` accepts both `schemaVersion: 1` (classic Business/Non-business/Blocked connector groups; any snapshot with `advancedConnectorPolicies` set to `present` or `unknown` reports `incomplete`) and `schemaVersion: 2` (adds `acpEnforcementMode` (`none`, `mixed`, `acp-only`, `unknown`), `acpEnumeration`, `environmentGroups`, and ConnectorManagement v1.0 `acpPolicies` with `allowedConnectors`, `allowedActionsMode`, `allowedActions`, and `mcpServerBlocked`). In `mixed` mode both classic and ACP policies apply and the most restrictive result wins; custom connectors stay under classic evaluation rather than ACP allow-lists. Omitted `acpPolicies`, unenumerated `acpEnumeration`, missing `environmentGroups` for an `environment-group` policy, `unknown` scope/action modes, or unsupported ACP restrictions fail closed as `incomplete` (`DlpReport` output stays `schemaVersion: 1`).
 - **Discovery skip rules (`SolutionDiscovery`):** matching `analyze` and `inventory`, symbolic links (reparse points) and inaccessible directories encountered while scanning folders are skipped without appearing in `solutions`, `bin`, `obj`, `.git`, and `node_modules` folders are ignored, folder descent stops once a solution root is found, hitting the 100,000-folder cap exits `3`, and inside a scanned folder a `.zip` without the zip signature or with no root `solution.xml` entry is skipped (whereas an unreadable/over-cap real zip exits `3`, and an explicitly named `.zip` argument is taken as given). Inspect `solutions` (`solution:` lines) to verify every expected solution was loaded.
 - **Unmodeled component types:** readers inspect modeled solution components (cloud flows, canvas/custom-page/code-app metadata, agent `McpTool` references, declared custom connectors, and solution connection references); other solution components are not evaluated.
 
@@ -460,7 +478,7 @@ The import turns the solution's flows off and on again while it runs, so a runni
 
 ### Output
 
-When the import fails, the report holds pac's exit code and pac's own output goes to stderr.
+When the import fails, the report holds pac's exit code if one was returned. Raw tool output stays private. If the runner loses the result, check import history before deciding whether to try again.
 In text mode with `--apply`, the first line is the target environment, printed before the import starts; with `--format json` that line goes to stderr and the report ([docs/schemas/settings-apply.schema.json](schemas/settings-apply.schema.json)) is written at the end.
 
 ### Exit codes
@@ -614,7 +632,7 @@ Friendly names are printed and saved, which is another reason.
 `layers not read` appears for a managed solution whose layer reads were skipped (see the cost below).
 
 When a call fails, the message names the `--env` by position and the read.
-Text forwarded from `pac`, `az` or the Web API goes to stderr only, never to the report or a file, as `  | <line>` lines; each line is stripped of control and format characters (`TextReport.Clean`) and then redacted as `inventory` redacts names (`InventoryReport.Redact`: URLs, GUIDs, long hex runs and email addresses replaced), so an `--env` value or the environment URL it repeats is printed as `[redacted URL]`. `deploy` and `settings apply` forward the same way.
+The CLI keeps the operation and status code where available. It withholds the raw responses from `pac`, `az` and the Web API on both output streams because they can contain private values.
 
 JSON follows [docs/schemas/drift.schema.json](schemas/drift.schema.json), and snapshot files follow [docs/schemas/snapshot.schema.json](schemas/snapshot.schema.json).
 
@@ -674,7 +692,7 @@ Every file directly in the folder (not in subfolders) whose name ends in `.zip`,
 Beside a zip, `<zip name without .zip>.settings.json` (the exact name, at most 1 MB) is its deployment settings file in `pac`'s format, as in `settings validate`.
 A zip or settings file name may hold only letters, digits, `.`, `_` and `-`.
 
-The target is read the way `drift` reads it (one `pac org who`, one `az` token and the same Web API reads for each solution in the folder, except the read of components that are also in another solution, which `deploy plan` does not make; for each other solution a zip depends on, only whether it is installed and its version), so the same limits apply: documented Dataverse hosts only, 5,000 rows per read, and text forwarded from `pac`, `az` and the Web API goes to stderr only.
+The target is read the way `drift` reads it (one `pac org who`, one `az` token and the same Web API reads for each solution in the folder, except the read of components that are also in another solution, which `deploy plan` does not make; for each other solution a zip depends on, only whether it is installed and its version), so the same limits apply: documented Dataverse hosts only, 5,000 rows per read and no raw external diagnostics on either output stream.
 Its target read takes none of the type-name, agent and agent-component reads of `drift`, so its target snapshots, and the plan hashes made from them, are unchanged by them.
 
 The account needs read on every table those reads touch, including the table of each component whose layers are read: in a live run, a role without `prvReadCanvasApp` got no layer rows for a canvas app instead of an error, and the plan exited `3` with "no layer rows".
@@ -693,8 +711,10 @@ These block the plan (exit `1`):
 
 - `cycle` (a dependency cycle among the zips),
 - `missing-dependency` (a required solution that is neither installed in the target nor earlier in the order),
-- `managed-conflict` (a managed zip over an unmanaged install, or the other way round, for any action)
-- and `settings`.
+- `managed-conflict` (a managed zip over an unmanaged install, or the other way round, for any action),
+- `settings`,
+- `table-identity-unknown` (the managed upgrade cannot account for every table by name),
+- and `layers-not-read` (the upgrade lacks complete evidence for the mapped layers).
 
 These are warnings:
 
@@ -703,22 +723,25 @@ These are warnings:
 - `unmanaged-layer`
 - and `agent`.
 
-These are information: `layers-not-read`, `components-not-checked`, `same-version-differs` and `stays`.
+The informational items are `tables-checked`, `components-not-checked`, `same-version-differs` and `stays`.
 
 An `agent` item names each Copilot Studio agent (by its schema name) in a zip whose action is `install` or `upgrade`; a skipped zip gives none.
 The import may leave the agent published in the target: one live run did, and Learn describes publishing as a separate step (*Export and import agents using solutions*, read 2026-11-09).
 So a plan that forbids a published agent there should not be imported until the person has said yes to that and the plan is amended.
 The item does not block, and the summary line then reads `plan ok, but the import holds <n> Copilot Studio agent(s) it may leave published` instead of `plan ok`.
-Its JSON is at `schemaVersion` 3 (the `agent` kind came with version 2, `stays` with 3), and `deploy apply` reads only plan files of version 3, so plan again after an upgrade.
+Deployment plans use `schemaVersion` 5. Regenerate older plans and review them again before using `deploy apply`.
 
 The deletion check applies to the upgrade of a managed zip.
 It names the cloud flows, environment variables and connection references of the target's solution that the zip no longer has, which the upgrade deletes.
-Tables and canvas apps are compared by count only, because the target names them by id: when the target's solution holds more of them than the zip's root components, one item says the upgrade deletes at least that many (a deleted table loses its data).
-Other component types are counted and listed as not checked, so their deletion is not checked.
-For the upgrade of a managed zip, a `components-not-checked` item also names how many tables and how many canvas apps the target's solution holds (one item for each type it holds any of), because their deletion is checked by count only and a table replaced under another name is not seen.
+
+For a managed upgrade, a verified target map links each installed table ID to one full table root and a unique schema name. The planner compares those names with the ZIP without regard to case. For example, replacing A and B with A and C gives a `deletes` warning naming B. The `tables-checked` item counts compared tables and missing names. An equal count alone cannot prove that the same tables remain.
+
+**Current live limitation.** The live reader supplies component IDs. Its table-name mapping has yet to be qualified against full and segmented solutions. A managed upgrade with installed tables therefore blocks with `table-identity-unknown`. Unresolved or segmented roots also block. A reported count difference is only a warning. A deleted table loses its data. There is no flag to supply a trusted name map or override a blocked plan. First installs, skips and unmanaged updates do not require this comparison.
+
+Canvas apps retain a count-only check. A `components-not-checked` item identifies the limitation, including the possibility of a same-count replacement. Other unmodelled component types remain listed as unchecked.
 
 `unmanaged-layer` names components of a managed target solution that have an unmanaged layer, which the import does not override; the live read reads the layers of a managed target solution the way `drift` does (one read for each of its components that is a table, flow, canvas app, environment variable definition or connection reference).
-When that solution has more than 50 such components, no layer is read for it, unmanaged layers are not checked, and the plan says `layers-not-read`.
+More than 50 such components causes the reader to skip all layer reads for that solution. This and any incomplete mapped layer result block an upgrade with `layers-not-read`.
 
 `same-version-differs` applies to a `skip` whose version equals the installed version, compared as numbers; a lower version gets no such item.
 It names each cloud flow (by id; other workflows are not compared), environment variable (by schema name, ignoring case) and connection reference (by logical name, ignoring case) that only the zip or only the target's solution has.
@@ -734,11 +757,11 @@ It covers only these three kinds: tables, canvas apps and every other component 
 That an unmanaged import deletes nothing is documented, not observed in a tenant: Learn's *Upgrade or update a solution* and *Solution concepts* (read 2026-11-12) say that only an upgrade deletes the components a new version lacks.
 Learn does not say whether the solution's own component list keeps the component after the import, so the item says only that the import does not delete it from the target.
 
-`deploy plan` also says which zips no review covers.
+`deploy plan` first checks advisory report coverage. It also checks the [release requirements](#release-checks) before recording a review digest. A diagnostic preview can succeed without that digest. A guarded import cannot.
 It looks for `docs/plans` in the deploy folder and then in each folder above it, no further than the folder that holds `.git`, and takes the first it finds as the repository's.
 It checks only the zips the plan imports; a zip the plan skips is not imported, so it gets no line.
 
-For each of them, in plan order, it prints `warning: <zip>: <sentence>` on stderr unless one plan folder covers the zip: that folder's `plan.md` has a valid sign-off (status `signed-off`, `implementing` or `done`, with the `signed-off-hash` that `powerops plan sign-off` wrote for the current body), and its `verify.md` and `security-solution.md`
+For each ZIP to be imported, the planner looks for a single folder that covers it. Its `plan.md` must have a valid sign-off (status `signed-off`, `implementing` or `done`, with the `signed-off-hash` that `powerops plan sign-off` wrote for the current body), and its `verify.md` and `security-solution.md`
 
 - both exist,
 - both have `state: ready`,
@@ -769,7 +792,7 @@ The sentence is either `no verify.md or security-solution.md under docs/plans re
 - and last, for an otherwise ready report, `<file> has no settings-hash line, but this deployment imports a settings file`, `<file> reviewed no settings file, but this deployment imports one`, `<file>'s settings-hash is not the SHA-256 of this deployment's settings file` or `<file> records a settings-hash, but this deployment imports no settings file`.
 
 With no such `docs/plans` it says nothing about reports, and when that folder can't be read it prints `warning: docs/plans could not be read, so the zips were not matched with review reports`.
-The check reads only those reports: it changes neither the report, the plan file, the hash nor the exit code.
+Advisory coverage alone cannot establish that a check ran. The planner picks the first covering folder in ordinal name order and checks its release evidence. It warns for missing or invalid evidence in a repository with plans. It records a null digest on failure and leaves the planning exit code unchanged.
 
 For a zip that no report records, it also prints `note: <zip>: ...` lines as evidence, never as a cover.
 For each ready report whose `input:` (a folder or a zip under the repository root) is of a solution with the zip's unique name and still has the digest the report recorded, one note says `docs/plans/<name>: reviewed '<input>' (digest current); diff against the zip: <n> changes besides the managed flag; business-rule XAML compared by name, category and state only; this is evidence, not a link` (reviews of one input share a note, which names up to three plan folders and then `and <m> more`; `; diff could not read <m> parts` follows when `diff` left a part unread, and `; <k> parts not compared` follows when `diff` left parts uncompared).
@@ -806,9 +829,12 @@ Failing that, review the zip itself (both roles with the zip as the current solu
 
 ### Output
 
-The plan has a hash (SHA-256, lowercase hex) over its inputs: the target's environment id, each zip's bytes, each settings file's bytes (a change of line ending is a change), the target snapshot of each solution in the folder, and the installed version of each dependency read from the target.
+The plan has a hash (SHA-256, lowercase hex) over its inputs: the target's environment id, each zip's bytes, each settings file's bytes (a change of line ending is a change), each target snapshot, table coverage and identity digest, each ZIP’s review digest or its absence, and the installed version of each dependency read from the target.
 The same inputs give the same hash.
-The hash covers the inputs, not the findings.
+The hash covers these inputs. The planner regenerates the findings on each run.
+Each ZIP input has `tableCoverage` set to `not-required`, `complete` or `unknown`. Only `complete` carries a non-null `tableIdentitySha256`. That digest binds the environment, solution, exact installed snapshot and sorted root identities. No table map is stored in the plan. The existing `snapshotSha256` and drift snapshot format are unchanged.
+
+Each ZIP also has a `reviewSha256`. A digest binds the policy version, selected plan folder, exact signed plan and report bytes, ZIP, settings or explicit absence and the fresh action. A skip or a ZIP without eligible evidence has `null`. The plan hash binds this to the target and other inputs. The hash domain is `powerops deploy plan 3`.
 
 The plan file holds the tool version (`tool`), the hash, the target's friendly name, and `inputs`: for each zip the SHA-256 of the zip, of its settings file and of the target snapshot, and the dependency versions, so a later step can say which input changed.
 It holds no environment id or URL, no folder path, no connection id and no variable value.
@@ -847,56 +873,48 @@ Without `--apply` it is a dry run that writes nothing but the temp folder of the
 `--target` is the environment's id or URL, as `pac --environment` takes it.
 The plan file's `target` is the environment's display name, which `--target` doesn't take: when the read of the target fails on that name, one more error line says so.
 
-`--require-reviews` makes the review check of `deploy plan` a condition, for the dry run as well as for `--apply`.
-It runs after the plan was made again and passed its hash check and is not blocked, on the zips that the fresh plan imports, because the plan file's own actions are not covered by its hash: a plan file edited to mark an uncovered zip `skip` is still refused.
-A report covers a zip as in `deploy plan`: its `solution-hash:` is the zip's SHA-256, or its `deploy-hash:` is and its `solution-hash:` equals the digest of a fresh `pac solution unpack` of the zip, and its `settings-hash:` is the SHA-256 of the zip's settings file (the unpack, its temp folder, its failure sentences and the recovery are described under [`deploy plan`](#deploy-plan)).
+### Release checks
 
-It writes the same `warning:` lines as `deploy plan` (no notes) to stderr, then refuses with exit `1` and status `refused`, before any import, in three cases, each with a `message` that ends in `nothing was imported.`:
+Use `--require-reviews` on the dry run and the import. The MCP tool `deploy_apply`, `deploy gate`, and the [Action](GITHUB-ACTION.md) require this policy. The same rule applies when the CLI receives `--github-run` or a form approval. The manual CLI path without those options is unguarded. Only a person can choose it. Its warnings and caller-provided approval carry no verification guarantee.
 
-- no `docs/plans` at or above the plan file's folder (`no docs/plans folder at or above the plan file's folder, so no review covers the zips; nothing was imported.`),
-- a `docs/plans` that can't be read (`docs/plans could not be read, so the zips were not matched with review reports; nothing was imported.`),
-- and a zip that no plan folder covers (`no review covers <zip>: <sentence>; nothing was imported.` for the first such zip in plan order, with ` (<n> zips in all; the warning lines name each)` before the semicolon when more than one is uncovered).
+1. Before review and sign-off, include exactly one section like this in each solution plan. Copy the contents without the code fence. Keep these names, order and plain list formatting.
 
-A plan that imports nothing, because every zip is a `skip`, passes without looking for `docs/plans`.
-Without the option the same `warning:` lines are written and the run goes on and imports; a folder with no `docs/plans` is silent, as for `deploy plan`.
+   ```markdown
+   ## Release checks
 
-The check reads what the reports say and doesn't prove that a role wrote them, so the form, the person's yes or the GitHub environment's approval stays the authorization.
-The MCP tool `deploy_apply` and `deploy gate` always require the reviews, and the Action does unless its `require-reviews` input is `false` ([the Action](GITHUB-ACTION.md)).
+   - analyze: required
+   - test: required
+   - diff: required
+   - manifest: required
+   - settings validate: required
+   - comparison with the plan: required
+   - live checks: operator (owner checks the target before promotion)
+   ```
 
-The check reads each report's header lines (`state:`, `plan-hash:`, `solution-hash:`, `deploy-hash:` and `settings-hash:`) and the findings under its `### High` heading, and refuses a `ready` report that lists an open High finding ([deploy plan](#deploy-plan) gives the rule).
-It reads no other finding and no check line, so a `ready` report with every check `not verified`, or with an open Medium or Low finding, covers the zip all the same.
-It refuses a folder whose `plan.md` has no valid sign-off, but doesn't read its `review.md` or who signed it.
+2. Use `required` for all checks you need. A signed `not applicable (reason)` is allowed for `test` only without cloud flows, `diff` only on first install and `settings validate` only without a settings file. Only `live checks` can be assigned to the operator. Record the reason. The owner must handle deferred checks separately. No exception counts as a pass.
+3. Obtain a fresh plan review and valid sign-off. The signed plan must say `review: done`. Keep `review.md`, `verify.md` and `security-solution.md` beside `plan.md` under `docs/plans/<name>/`. The first three lines of each report give `plan-hash`, `model` and `fresh-context: yes` in order. The hash must match the signed body. The other two reports continue with `state: ready`, `input`, `solution-hash`, `deploy-hash` and `settings-hash` in order. Use a repository-relative input with forward slashes. The CLI reads its digest again and refuses skipped links in the reviewed folder or fresh unpack. A direct ZIP review can use `deploy-hash: unknown`. A reviewed unpack requires the exact ZIP hash and a matching fresh unpack. For settings, supply the deployed file's SHA-256 or the literal `none`. Keep the reviewed input available.
+4. In `verify.md` write `## Checks` with the same ordered rows. A required result must be exactly `done`. For the policy above the first six outcomes must be `done`. The last may say `- live checks: not verified (assigned to the owner)`. For an allowed inapplicable check, use `not applicable (reason)`. An unverified required check always blocks.
+5. In `security-solution.md` write `## Coverage` with all ten SE entries and eight points in the [security role's order and wording](../skills/powerops-review-security/SKILL.md#review). Use one plain row per item, such as `- SE:06 encryption: evidence encryption control documented in the plan’s Data section`. Each needs concrete evidence with its location, `finding S1` pointing to a resolved finding, or `not applicable (reason)`. Missing or unverified coverage blocks. A direct ZIP review cannot substitute for checks that need unpacked files.
+6. Finish every report with `## Findings`, then `### High`, `### Medium` and `### Low` in order. Write `No findings.` for an empty severity. Otherwise use the role's numbered title and four plain rows for area, finding, suggested fix and resolution. Keep IDs unique. Open High findings and ambiguous sections block. Open Medium and Low findings remain visible to the reviewer. Fenced examples supply no evidence.
+7. Regenerate the saved preview **after** review, with the exact ZIP and settings beside it. The CLI analyzes the ZIP again with no baseline, at the error threshold. Any error or unchecked part blocks guarded promotion. Settings validation and the fresh target comparison still apply. Compare every `reviewSha256` for imports and review the target, hash, actions and warnings before giving approval.
 
-A cover binds the zip, always by its SHA-256 (and for a `deploy-hash:` link also by the digest of its unpack), the plan body, by `plan-hash:`, and the settings file, by `settings-hash:`: both reports' `settings-hash:` must be the SHA-256 of the settings file the deployment imports with the zip.
-`none`, or no `settings-hash:` line (a report written before the line existed), covers only a deployment with no settings file, and `unknown` covers none.
-So a settings file changed after the review is refused even once `deploy plan` has run again, with one of the settings sentences listed under [`deploy plan`](#deploy-plan).
-It doesn't bind:
+A dry run imports nothing. On a missing or changed requirement, the guarded command returns `refused` with exit 1 and no approval receipt. It recomputes the imports, checks the recorded actions against them and verifies the same review digests. A plan containing only genuine skips needs no review. The hook rejects an attempted import of a skipped ZIP. A change during a multi-ZIP import stops subsequent dispatch. Inspect the target before any recovery. There is no rollback or automatic retry.
 
-- the target: no header line names an environment, so reviews are stage-agnostic, and the reports that cover a zip for Test cover the same zip for Prod; the yes to that deployment (the form, the GitHub environment's approval or the person's yes in the session) picks the target;
-- the `powerops` version the review ran with, the version of the role that wrote a report, and when it was written: an old report covers as well as a new one.
-
-Two ready reports also say nothing about what the checks don't read: the Copilot Studio settings a solution doesn't carry ([HANDOFF step 11](HANDOFF.md#the-steps)), the behaviour of a code app's built bundle, and SharePoint lists, which no solution holds.
-Read both reports before the yes, and check those yourself.
-
-A refusal clears by its reason:
-
-- `status draft`, `status approved` or `signed without the tool`: set `status: approved` and run `powerops plan sign-off`; a sign-off of an unchanged body keeps the reports current.
-- `changed since sign-off`: revert the edits, or set `status: approved`, run `powerops plan sign-off` and run both roles again, because the reports were written for the old body.
-- `could not be read` or `malformed header`: run `powerops plan status` on the folder, which names the problem, and fix the file.
-- an open High finding: fix it and run that role again, or a person accepts it and runs `deploy apply` without `--require-reviews`.
-- a `settings-hash` sentence: run both roles again with the settings file the deployment imports, so each report records its hash, or `none` when the request names no settings file because the deployment imports none; or, when the settings file was changed, removed or renamed by mistake, put the reviewed file back beside the zip as `<zip name without .zip>.settings.json`.
+For migration, start from the solution plan, add the release checks, obtain a new review and sign-off and rerun both roles. Regenerate any pre-v5 preview. Repeat review after an input change. A byte change to a report, including line endings, needs a new preview and approval. Do not copy a digest from another preview. The CLI checks recorded outcomes and reruns analysis. It cannot establish authorship, prove the reported model identity or repeat an operator’s live checks.
 
 ### What it does
 
 It refuses before reading the target when the plan file is blocked or was made by another powerops version (exit `1`); the version is what `powerops --version` prints, which for a build from a clone includes its commit, so a build of another commit counts as another version.
-Then it plans again against the target with `deploy plan`'s code, and exits `2` when the target's friendly name is not the plan's, and refuses (exit `1`, nothing imported) when the new plan's hash differs from the file's, naming the first input that changed, or when the new plan is blocked.
+Then it plans again against the target with `deploy plan`'s code, and exits `2` when the target's friendly name is not the plan's, and refuses (exit `1`, nothing imported) when the new plan's hash or any recorded input differs, naming the first input that changed, or when the new plan is blocked.
 
 Otherwise the dry run lists what it would import, and the Copilot Studio agents in those zips, and with `--apply` it runs `pac solution import` for each `install` or `upgrade` in plan order (`--settings-file` when the zip has one, `--stage-and-upgrade` for the upgrade of a managed zip), hashing each file again just before its import.
 When every solution is a `skip`, nothing is imported, and the report says `imported` with the message `Nothing was imported: every solution was skipped.`: nothing changed.
 
 It stops at the first failed import and names the solutions already imported: there is no rollback.
-An import that times out leaves its row `unknown` (it may have finished or still be running, so check the solution's import history in the environment) and still exits `3`.
+A timeout or lost runner response leaves the row `unknown` and exits `3`. A nonzero import exit leaves it `failed`. Both may have changed the environment. Check import history before any retry.
 It can take up to an hour (powerops waits 60 minutes for each import): a client's shell tool may stop waiting for a foreground command sooner (Claude Code's Bash tool waits at most 10 minutes by default, and 2 when no timeout is passed; *Tools reference*, read 2026-11-11), so run it in the background or with a long command timeout and wait for its exit.
+
+The read must identify a nonempty environment ID and match any explicitly requested ID before a token is requested. A second read after import must return the same ID and one snapshot per requested solution. An incomplete, duplicated or unrelated set leaves the `after` values null and exits `3`. A complete snapshot can explicitly show that a solution is missing, which exits `1`.
 
 Once every import went through (`ok`), it reads the target again, once, also when the plan has no flows; a run that imported nothing, or stopped at a failed or timed-out import, reads the target no more.
 That is the full read `deploy plan` makes (each solution's components, flows, environment variables and connection references, up to 50 layer reads per managed solution, and each dependency), so a plan with no flows pays for it too, and when it fails the imports stand and the run exits `3` with status `imported` and a message that starts `The imports succeeded. Reading the target again failed`.
@@ -926,16 +944,16 @@ The agent read changes no `status`, `message`, solution row or exit code.
 
 ### Output
 
-The target's id, its URL, connection ids, setting values and `pac`'s own text never reach the report; `pac`'s output goes to stderr with every line prefixed `  | `.
+The report omits the target ID, target URL, connection IDs, setting values and raw tool diagnostics. External tool output is withheld on both streams. If `--out` becomes unsafe after dispatch, the command exits `3` and prints only the ordered import states and recovery guidance in the error. It leaves the private report out of the log.
 
 The report also records how the run came about, as its caller reports it.
 `executor` is `action` with `--github-run`, `mcp` for the MCP tool `deploy_apply`, else `cli`.
-`approval` is null for a dry run; with `--apply` it is `form` when the MCP form was answered, `action` with the `--github-run` text as its `receipt`, else `cli`.
+`approval` is null for a dry run or guarded refusal. For an authorized `--apply` it is `form` when the MCP form was answered, `action` with the `--github-run` text as its `receipt`, else `cli`.
 `appliedAt` is the UTC time at which an `--apply` run passed its checks and started importing, and null for a dry run or a refusal.
 
 These fields are claims, not proof: none names who approved, and `--github-run` is whatever the caller passes (1 to 500 characters, with no control, format, separator or private-use character; anything else exits `2`), so a report alone can't tell the Action from someone who typed the flag.
 The Action passes its repository, run, attempt and GitHub environment; an auditor opens that run, where GitHub records who approved the job.
-A refused `--apply` run keeps its `approval`, so read `status` and `appliedAt` first.
+A guarded refusal returns `approval: null`. Read `status` and `appliedAt` to see whether an import started.
 A local `--apply` records `cli`, and nothing checks who ran it or whether anyone said yes.
 
 Each solution row ends with `after`: null unless its import is `ok` and the read after the imports ran, else `installed`, `version` (null when it is not four numeric parts, so no other text from the target reaches the report) and `managed` as the target showed them.
@@ -991,6 +1009,7 @@ Everything else blocks:
   - model-apps' `solution-settings.js import`,
   - power-pages' `import-solution` and `deploy-pipeline`,
   - create-site's template import,
+  - `pac pipeline deploy` (the gate cannot bind a pipeline stage to the reviewed ZIP and target),
   - `pac package deploy`,
   - `pac solution upgrade`,
   - `pac pcf push`,
@@ -1017,7 +1036,7 @@ Everything else blocks:
   - an agent's `powerops settings apply --apply`, which checks no review,
   - `powerops deploy apply --apply` without `--require-reviews`,
   - a `pac solution import`, a guarded `deploy apply` or a dry run that is not the whole command, such as `cp evil.zip a.zip; pac solution import ...` or `powerops deploy apply ... | tee out.txt`, because the other command could change the zip, the plan or the reviews,
-  - a command that runs `sh`, `bash`, `eval`, `xargs`, `env`, `sudo`, `pwsh` or another program that runs a command, when its text names `pac` anywhere or holds an import or a route (`sh -c 'pac org who'`, `echo solution list | xargs pac`),
+  - a command that runs `sh`, `bash`, `eval`, `xargs`, `env`, `sudo`, `pwsh`, an interpreter (`python`, `python2`, `python3`, `python2.<n>`, `python3.<n>`, `py`, `perl`, `ruby`, `php`, `lua`, `deno`, `bun`, `bunx`, `nodejs`, `tsx`, `ts-node`, `osascript`, `node` outside a recognized `solution-settings.js` or `manage-agent.bundle.js` call, or `npx` outside a recognized `pa` or `power-apps` call; case-insensitive with `.exe` ignored, and `.cmd` ignored on `npx`, also behind a leading wrapper such as `env python3` or `timeout 10 python3.12` or inside a double-quoted `$(...)` or `` `...` `` command substitution) or another program that runs a command, when its text names `pac` anywhere or holds an import or a route, including quoted, backslash-escaped or backtick-quoted comma-separated argument lists (with an optional `[` or `(` after the comma) such as `["pac","solution","import"]`, `["powerops","deploy","apply"]`, `["powerops","plan","sign-off"]` and `["pa","app","push"]` (`sh -c 'pac org who'`, `echo solution list | xargs pac`),
   - a command that holds an import or a route the gate cannot read, found after quotes, backslashes and brace groups are joined as the shell would join them, so `sol""ution`, `p\ac` and `{imp,}ort` hide nothing (`sh -c`, `eval`, a variable, or a mention such as `grep "pac solution import" docs` or `git commit -m "... pa app push"` or `git commit -m "... msagent agent deploy"`, or one that names the bundle, such as `ls scripts/manage-agent.bundle.js`, or a call holding an import or route marker led by other `NAME=value` words, or `dotnet run -- deploy apply ...`, a dry run with a variable such as `powerops deploy apply "$PLAN" --target <id>`, or `git commit -m "... deploy apply"`),
   - and a Bash command with a `$'...'` word that holds an escape.
 
@@ -1052,6 +1071,40 @@ With the hooks on, the gate blocks an agent's own `powerops settings apply --app
 A pass of an import shows that the call matches the plan file at the given path and the live target.
 It is not a record that anyone reviewed that file, and it is not the user's yes to the import.
 
+## conform
+
+```text
+powerops conform <plan> <solution> [--settings <file>] [--flowtests <dir>] [--format text|json|markdown] [--out <file>] [--require-signed-off]
+```
+
+Supply a plan folder or its plan.md and one unpacked XML solution, exported zip, YAML solution root or solution.yml. For `signed-off`, `implementing` and `done`, a missing, malformed or mismatched body hash yields High C001 before the solution is read. The optional sign-off requirement also checks the date, lifecycle status, review status and contract syntax.
+
+Place one top-level fenced JSON block in the plan body, after the closing frontmatter fence, with at most three leading spaces. A contract fence inside an HTML comment or blockquote is invalid. An example inside a longer code fence is ignored. Property names are case-sensitive. Unknown properties, duplicate keys, nulls, duplicate blocks and contracts above 128 KiB are invalid. A minimal contract contains only schemaVersion set to 1. This is a draft placeholder. A comparison requires a solution name or version, an explicit restriction on extra flows or roles, or at least one component, variable or flow-test requirement. Empty lists, permission to include extras and optional variables without a vault rule impose no requirements on their own. A placeholder stays incomplete even after signing.
+
+For example, save `{"schemaVersion":1,"solution":{"uniqueName":"PowerOpsSeed"}}` in `contract.json`. For the unsigned demo above, run `powerops plan log docs/plans/demo --contract contract.json` and repeat the comparison with the sample solution. A match establishes only its unique name. Check `status`, `findings` and `notChecked` in MCP results too. A returned report can contain incomplete work.
+
+```powerops-contract
+{
+  "schemaVersion": 1,
+  "solution": { "uniqueName": "ServiceDesk", "version": "1.2.0.0", "allowExtraFlows": false },
+  "tables": [{ "logicalName": "svc_ticket", "columns": [{ "logicalName": "svc_notes", "secured": true, "audited": true }] }],
+  "roles": [{ "name": "Reviewer", "privileges": [{ "table": "svc_ticket", "rights": ["Read"], "maxDepth": "Local" }] }],
+  "apps": [{ "uniqueName": "svc_Desk", "allowedRoles": ["Reviewer"] }],
+  "flows": [{ "name": "Notify reviewer", "state": "on", "maxTriggerScope": "Local", "requiredConnectionReferences": ["svc_Mail"] }],
+  "canvasApps": [{ "name": "svc_Queue", "allowedHosts": ["queue.example"] }],
+  "environmentVariables": [{ "schemaName": "svc_MailSecret", "required": true, "vaultOnly": true }],
+  "flowTests": [{ "flow": "Notify reviewer", "requiredCases": ["notify-open-ticket"] }]
+}
+```
+
+- Listed components must exist. Unlisted flows and roles are permitted unless the solution sets `allowExtraFlows` or `allowExtraRoles` to false. Within a role, `allowExtraPrivileges` defaults to false. Within an app, `allowExtraRoles` defaults to false. Role maps accept names and IDs. A role name must resolve to one definition ignoring case. Use a unique role ID in an app map to distinguish same-named roles. Plan authoring can replace a GUID with its `id-` token. Conflicting definitions for one ID, a name that could refer to a different ID, and app map entries with no ID leave the affected check under `notChecked`. An exported role definition without a required ID still fails input validation. A matching managed and unmanaged file pair counts as one source.
+- A privilege specifies either an explicit `name` or a table and standard `rights`. Depth increases from Basic to Local, Deep and Global. Flow `triggerScope` checks exact scope and `maxTriggerScope` caps it. Each accepts a depth name or integer 1 through 4. Contracted flows default to `allowDirectConnections: false`.
+- A column with `audited: true` requires auditing on both the table and the column. An unavailable flag appears under `notChecked`.
+- Canvas host lists apply to package metadata and literal HTTP or HTTPS URLs in formulas. They compare complete host names ignoring case. A `forbiddenHosts` match or a host outside a supplied `allowedHosts` list is a finding. Missing package host evidence is inconclusive unless `allowUnknownPackageHosts` is true for a known app.
+- A vault-only variable requires a solution definition. Its exported type, when present, must be Secret. Each nonempty default, current or deployment settings value must be a Key Vault secret resource ID or vault secret URL. Reports redact literal values. A required setting must have a value. Omitting `--settings` leaves the settings check under `notChecked`.
+- Flow test coverage checks the declared flow and paths relative to `--flowtests`. The optional `file` selects one relative filename. Each required case is a filename with or without the `.flowtest.json` suffix. Run `powerops test` to execute the behavioral assertions.
+- Exit 0 means every contracted check passed. Exit 1 includes findings and incomplete evidence. JSON lists unavailable checks under `notChecked`, including a missing contract or missing input needed for a check. Exit 2 indicates usage or output refusal. Exit 3 indicates unreadable input or an internal error.
+
 ## plan and skills
 
 ### Synopsis
@@ -1059,6 +1112,10 @@ It is not a record that anyone reviewed that file, and it is not the user's yes 
 Plans live in `docs/plans/<name>/plan.md`, with a header between `---` lines (`status`, `review`, `signed-off`, `signed-off-hash`, `environment`, `depth` and `supersedes`).
 
 ```sh
+powerops plan init <path> [--title <text>] [--environment <env>] [--depth quick|standard|deep] [--contract <json-file>] [--force]
+powerops plan log <plan> [--round <round>] --question <text> --answer <text> --by person|agent [--note <text>]
+powerops plan log <plan> --contract <json-file>
+powerops plan sign-off --preview <plan>
 powerops plan status                  # check every docs/plans/*/plan.md under . (offline, read-only; add --format json for machine output; --json is the older spelling, and wins over --format text)
 powerops plan sign-off docs/plans/site-visits   # write status, date and body hash into the header
 powerops plan facts                   # environment and solution names as JSON; read-only, needs pac signed in, prints names only
@@ -1069,8 +1126,17 @@ What the planning skills do, and how to install them as a plugin: [Planning skil
 
 ### What it does
 
+Use `plan init` to create a draft with review `none` and a decision journal. Replacing the plan requires `--force`. An existing journal is preserved. `plan log` appends a decision under Log or replaces the contract. Reopen a signed plan as a draft and remove `signed-off-hash` before using `plan init --force` or replacing its contract. Authoring scrubs URLs, GUIDs and emails. Sign-off preview prints the current SHA-256, readiness, contract, steps, settings and write journal counts without editing files. A sole `None` or `- None` under either question heading counts as zero. The status report's `next` action, command, reason and blockers describe the next planning or build step.
+
+On Linux, concurrent `plan init`, `plan log` and `plan sign-off` writers use an exclusive lock on the local plan directory. Use the same tool build for every writer. If the directory cannot be locked, the change is refused. Avoid editing or moving the folder during the operation. Other editors can ignore the lock. See [concurrent editing](solutions/plan-conformance.md#concurrent-editing-from-an-isolated-linux-process).
+
 `plan status` takes a repo folder (the default is `.`), a plan folder or a `plan.md`.
-Only a folder directly inside a `docs/plans` folder counts as a plan folder; any other folder is a repo folder, even when it holds a `plan.md` of its own, so a `plan.md` at the repo root does not hide the plans under `docs/plans`.
+A standalone plan folder can be anywhere. When a repository also contains `docs/plans`, discovery checks the plans there. Pass the root plan file explicitly to check it.
+A target under `docs/plans/<name>` must contain its own `plan.md`. A missing file in that folder produces a diagnostic and exit 1. A repository search with no plans exits 0. In JSON mode both print an empty list and send the diagnostic to stderr.
+
+The `next` field suggests a step. A draft with no unresolved checks or questions needs approval before a review. An approved plan needs a current review or an explicit skip before the tool suggests sign-off. A stale review on a signed plan calls for reopening the draft, removing the old sign-off date and hash, and seeking approval again. A person decides how to address open High findings. Status guidance leaves the sign-off command's warning behavior unchanged.
+
+When a plan declares a contract, the suggested conformance command includes any required settings and flow-test inputs. It checks coverage only. Run `powerops test` separately to execute assertions. A completed report pair needs ready reports bound to the current plan and the same checked build with zero open High findings. This status does not authorize deployment.
 
 `plan status` checks the header, that a signed-off plan still matches its recorded hash, that the review is done (with `review.md`) or skipped, and that no file in the plan folder holds a URL, GUID, email or personal environment name, the default name of a Developer environment (`Jane Doe's Environment` or `Jane Doe's (1) environment`; the lower-case form is caught on an `environment:` line; in prose, a lower-case word before `'s` is not read as a name; add `<!-- plan-status: allow -->` to a line to allow it).
 The name is never printed.
@@ -1101,7 +1167,7 @@ An approved plan whose sketches predate them gets their problems as warnings and
 The text line of a plan reads `<path>: <status>, review <review>, <n> open questions, <m> admin questions`, and when a `signed-off`, `implementing` or `done` plan fails its sign-off check, `<status>` on the text line is marked `<status> (not valid: changed since sign-off)` or `<status> (not valid: signed without the tool)`. The JSON keeps `status` as the header's word, `signedOff` as the header's date (saying nothing about validity), and adds `signOff` (`valid`, `none`, `changed`, `without-tool` or `unread`), along with `openQuestions` and `adminQuestions`, each counting the list items under its own heading (`## Open questions`, `## Questions for your admin`).
 
 `plan status` also lists the reports in each plan folder: `review.md`, `security-solution.md` and `verify.md`, in that order, when present.
-In the JSON, `reports` holds one entry for each, with `file`, `state`, `stale`, `input`, `solutionHash` and `solutionStale`, and is empty when there is none.
+In the JSON, `reports` holds one entry for each, with `file`, `state`, `stale`, `input`, `solutionHash`, `solutionStale` and `openHigh`, and is empty when there is none.
 The text output prints one line for each: `report <file>: state <state>, stale (plan) <true|false|null>` (the line of `review.md` has no `state` when the file has no `state:` line), and for `security-solution.md` and `verify.md` also `, input '<path>'` (or `, input null`), `, solution-hash <value>` and `, stale (solution) <true|false|unknown>`.
 
 `state` is the value of the `state:` line in the report's first six lines, or null when there is none (`review.md` has none).
@@ -1122,7 +1188,7 @@ It is null (`unknown` in the text) when nothing was compared:
 
 - always for `review.md`;
 - with no warning when `input` is null or `solutionHash` is `unknown`, as for a report written before these lines existed, or when the solution is not there, as for a build output a clone doesn't hold;
-- and with a warning that says why when the plan folder is not in `docs/plans`, a name on the way to the solution is a symbolic link, or the solution can't be read (a file that isn't a `.zip`, over one of `manifest`'s caps, or, on Windows, a name such as `CON` or one that ends in `.` or a space, which is not opened).
+- and with a warning that says why when the plan folder is not in `docs/plans`, a name on the way to the solution is a symbolic link, a link was skipped inside the solution, or the solution can't be read (a file that isn't a `.zip`, over one of `manifest`'s caps, or, on Windows, a name such as `CON` or one that ends in `.` or a space, which is not opened).
 
 `input` is matched as written, so on Linux its case must match the folder's; only line endings are evened out, as in `manifest`, and each solution is read once per plan.
 As `manifest` says, the solution's own folder is the one to name: a folder that also holds the plan folder gets a new digest whenever a report is written there.
@@ -1142,7 +1208,7 @@ Neither changes the exit code.
 
 ### Exit codes
 
-Exit codes: `0` clean, `1` violations or a refused sign-off, `2` usage error or malformed header, `3` internal error.
+Exit codes: `0` clean, `1` violations, a missing plan in a targeted plan folder or a refused sign-off, `2` usage error or malformed header, `3` internal error.
 
 ### Agents
 
@@ -1158,6 +1224,11 @@ Agents: run `plan facts` only when the environment `pac` is signed in to is one 
 
 A tool input is refused, with an `error:` line and nothing run, when a string holds a control character or an unpaired surrogate or is longer than 4,096 characters (counted in code points), or when `paths` has more than 50 entries or `envs` more than 10.
 Each tool's input schema in `tools/list` states these caps as `maxLength` and `maxItems`.
+
+When a CLI command exits 1 with a report, the ordinary tool response can have `isError` false. Always read the report. A malformed plan header returns an error and can still include JSON. An empty result, an unreadable response or a missing report supplies no evidence.
+
+For `plan_status`, require the expected plan path and body hash. Read `violations`, `warnings`, `signOff` and the individual reports. Removing a required review can leave `signOff` at `valid` and add a violation. A stale report can produce only a warning. Check the current review itself for independence and unresolved findings before any protected decision. See [reading a status report](USE-WITH-AGENTS.md#reading-a-status-report).
+
 An input line that is not JSON gets a JSON-RPC error with code `-32700` and `id` `null`, and the server reads the next line.
 Besides the tools of the commands above, `dlp` and `manifest` return the JSON of `dlp --format json` (without `--out`) and `manifest --format json`; both read only files.
 The tool `deploy_apply` always passes `--require-reviews`, for its dry run, the dry run before its form and the import, so a report that turns `blocked` while the form is open stops the import; it has no way to turn the check off.

@@ -1,5 +1,7 @@
 # Example: promote a solution from Dev to Test
 
+> **Do not enable either deployment workflow as copied.** The example Action references select an earlier source revision. The stronger [release checks](../COMMANDS.md#release-checks) are missing at that SHA. An older workflow can allow an import that fails the current policy. The [Action version notes](../GITHUB-ACTION.md) explain how to check both the workflow revision and its CLI package.
+
 [promote-dev-to-test.yml](promote-dev-to-test.yml) promotes the solution `ContosoApp` from a Dev environment to a Test environment with a plan that is reviewed in the pull request. Read this page first: the workflow moves a solution into an environment, and some of its choices are about who can do that.
 
 How it runs:
@@ -37,7 +39,7 @@ Also:
 - Turn on "Prevent self-review" on the `test` environment, so the person who pushed cannot approve their own apply. With one GitHub account for you and an agent, that setting refuses every approval of a run that account started, yours too: give the agent an account of its own that is not a reviewer, and keep your own credential away from it, because a reviewer's credential can approve the waiting job through the REST API.
 - Turn off "Allow administrators to bypass configured protection rules" on `test`: by default an administrator can deploy without an approval.
 - The apply job declares `environment: test` and `id-token: write`, and its `path` is the folder of `plan-file`: the action refuses an apply that lacks either, and refuses a dry run whose `path` is another folder. The ephemeral recipe's apply follows the same rules, and a test checks both workflows.
-- Both apply steps set `require-reviews: 'false'`, each for its own reason. `promote-dev-to-test.yml` exports the zip in the workflow, so no review report under `docs/plans` can record it. `ephemeral-pr.yml` imports the zips committed in `deploy/`, and the recipe holds no review reports for them; once the `verify.md` and `security-solution.md` of one plan folder cover those zips, drop the line there. The approval is the required reviewers of each workflow's GitHub environment: `test` for the promotion, `ephemeral` for the per-PR recipe.
+- The templates request reviews. The code at the selected revision determines what that request enforces. Keep deployment disabled until both Action pins support v5, the exact reviewed artifacts are available inside the checkout and the [signed release checks](../COMMANDS.md#release-checks) pass. Re-exporting in CI changes the bytes. A fresh export needs new evidence, a regenerated preview and a new approval. The sample environment protection remains required.
 - Make the `plan` job a required status check. Otherwise a PR can be merged with no plan for its last commit, and `find` fails.
 - Run flow tests in their own workflow, as in the Action's [merge gate](../GITHUB-ACTION.md#merge-gate-flow-tests), not in the `plan` job: its `path` is Dev's export, so the test report in the job summary would show values from it, and the job is skipped on fork PRs. The merge-gate workflow tests the committed solution.
 
@@ -117,7 +119,7 @@ A `--target` that names another environment than the plan's, including a renamed
 
 ## DLP and licences
 
-Test's data loss prevention policy must allow the solution's connectors together, or the import can succeed and the flows stay off. In a Managed Environment, the people who run the flows need premium licences. A premium connector in a flow owned by an application user needs a Process or per-flow licence. These are questions for your admin.
+Test's data loss prevention policy must allow the solution's connectors together, or the import can succeed and the flows stay off. When Test uses Advanced Connector Policies (ACP), check connector allow-lists, connector action/endpoint filtering, and MCP server blocking too (classic connector-group checks alone do not catch single-action blocks or ACP-only rules). In a Managed Environment, the people who run the flows need premium licences. A premium connector in a flow owned by an application user needs a Process or per-flow licence. These are questions for your admin.
 
 ## The window before each import, and no rollback
 
@@ -135,11 +137,11 @@ After the `apply` job has imported the solution into Test, and before you promot
 
 Microsoft's deprecation schedule for unmanaged developer environments ([Important changes (deprecations) coming](https://learn.microsoft.com/power-platform/important-changes-coming), [Power Apps Developer Plan](https://learn.microsoft.com/power-platform/developer/plan), [Licensing requirements for Managed Environments](https://learn.microsoft.com/power-platform/admin/managed-environment-licensing), checked 2026-11-22; see `ECO-0006` and `ECO-0022` in [docs/ecosystem/changes.md](../ecosystem/changes.md)):
 
-- **2026-11-15**: new unmanaged developer environments can no longer be created.
-- **2026-12-15**: suspension of existing unmanaged developer environments starts.
+- **2026-11-15** (now in effect): new unmanaged developer environments can no longer be created.
+- **2026-12-15** (imminent deadline): suspension of existing unmanaged developer environments starts.
 - **2027-01-15**: deletion of unmanaged developer environments starts.
 
-To keep a personal or team Dev environment running past **2026-12-15**:
+To convert an unmanaged Dev environment before **2026-12-15** or keep a Managed Developer Environment running past it:
 
 1. **Enable Managed Environments before 2026-12-15**: turn Managed Environments on for the developer environment in the Power Platform admin center or with `pac admin set-governance-config --environment <environment id> --protection-level Standard` (neither path was run by PowerOps against a Developer environment).
 2. **Confirm licensing**: running apps and flows in a Managed Developer Environment requires a **premium licence** on top of the Power Apps Developer Plan (`ECO-0022`).
@@ -251,7 +253,7 @@ A deleted environment is soft-deleted and can be recovered for 7 days (Learn: "H
 
 ## DLP
 
-A new environment falls under the tenant's DLP policies. A policy can suspend a flow, and `deploy apply` then reports a flow that is not in its expected state. The recipe runs no tests in the environment.
+A new environment falls under the tenant's DLP policies. A policy can suspend a flow, and `deploy apply` then reports a flow that is not in its expected state. Where Advanced Connector Policies (ACP) apply, flows and MCP servers can also be blocked at the single-action, endpoint, or server level (custom and HTTP connectors remain under classic policies unless moved). The recipe runs no tests in the environment.
 
 ## What the recipe checks, and what it does not
 
@@ -294,5 +296,5 @@ The offline tests (`tests/PowerOps.Cli.Tests/EphemeralScriptTests.cs` and `Examp
 
 - May a GitHub app be registered as a Power Platform management application (it then acts like a Power Platform administrator), and in which tenant should it run?
 - Who may create environments in the tenant (the "Control environment creation" setting), how much capacity is free, and who pays for it?
-- Which DLP policies apply to a new environment?
+- Which classic DLP or Advanced Connector Policies (ACP) apply to a new environment?
 - Does the application user, as the owner of the imported flows, need a Process or per-flow licence?

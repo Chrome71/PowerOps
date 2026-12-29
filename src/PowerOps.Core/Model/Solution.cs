@@ -41,8 +41,17 @@ public sealed record Solution(
     /// <summary>The canvas apps (name, then the package path) whose metadata names a `CanvasApps/&lt;file&gt;.msapp` the solution doesn't hold, in the layouts that open packages; empty otherwise (M96).</summary>
     public IReadOnlyList<(string Name, string Path)> CanvasAppsWithoutPackage { get; init; } = [];
 
-    /// <summary>The metadata `Name`s (trimmed, `(unnamed)` when empty) of <see cref="CanvasAppsWithoutPackage"/>, as diff keys canvas apps.</summary>
+    /// <summary>The metadata names of apps with missing packages, as keyed by diff.</summary>
     internal IReadOnlyList<string> CanvasAppsWithoutPackageKeys { get; init; } = [];
+
+    /// <summary>Names read from YAML metadata. That layout does not populate the full XML CanvasApps inventory.</summary>
+    internal IReadOnlyList<string> YamlCanvasAppNames { get; init; } = [];
+
+    /// <summary>Other missing or unrecognized canvas source. A null file means the package is already in CanvasAppsWithoutSource.</summary>
+    internal IReadOnlyList<(string? Key, string Name, string? File)> CanvasSourceGaps { get; init; } = [];
+
+    /// <summary>Declared paths in YAML <c>solutioncomponents.yml</c> that match zero files on disk (which <c>pac solution pack</c> silently drops).</summary>
+    public IReadOnlyList<string> MissingComponentPaths { get; init; } = [];
 
     /// <summary>The model-driven app modules of `AppModules/` or the `customizations.xml` `AppModules` element; empty when the solution has none.</summary>
     public IReadOnlyList<AppModule> AppModules { get; init; } = AppModules ?? [];
@@ -58,6 +67,9 @@ public sealed record Solution(
 
     /// <summary>The security roles of `Roles/*.xml` or the `customizations.xml` `Roles` element; empty when the solution has none.</summary>
     public IReadOnlyList<Role> Roles { get; init; } = Roles ?? [];
+
+    // Keep conflicting source definitions for conformance. Existing readers expose one role per ID.
+    internal IReadOnlyList<Role> DuplicateRoles { get; init; } = [];
 
     /// <summary>The navigation properties of the exported one-to-many relationships, in read order; empty when the solution has none (M79).</summary>
     public IReadOnlyList<NavigationProperty> NavigationProperties { get; init; } = [];
@@ -97,6 +109,24 @@ public sealed record Solution(
 
     /// <summary>The diffed component kinds this solution's layout does not read (`role`, `appModule` and `agent` for the YAML layout), so an empty list of them means "not read", not "none".</summary>
     public IReadOnlyList<string> UnreadFamilies { get; init; } = [];
+
+    /// <summary>
+    /// The tables of `Entities/*/Entity.xml` (ordinal path order) then the customizations file's `Entities/Entity`, or of the YAML layout's `entities/*/entity.yml`;
+    /// an `Entity` without an `EntityInfo/entity` element gives none. Empty when the solution has none (C1).
+    /// </summary>
+    public IReadOnlyList<TableInfo> TableDetails { get; init; } = [];
+
+    /// <summary>
+    /// The field (column) security profiles of `FieldSecurityProfiles/*.xml`, `Other/FieldSecurityProfiles.xml` and the customizations file's `FieldSecurityProfiles` element,
+    /// or of the YAML layout's `fieldsecurityprofiles/`, read once per normalized id from the first file that holds it; empty when the solution has none (C1).
+    /// </summary>
+    public IReadOnlyList<FieldSecurityProfile> FieldSecurityProfiles { get; init; } = [];
+
+    /// <summary>
+    /// The hosts named by the `Properties.json` and `References/DataSources.json` of each canvas app package (an `.msapp`, or the YAML layout's unpacked `&lt;name&gt;_DocumentUri/` folder),
+    /// distinct and sorted ordinal by app, package, entry, host and property; empty when no package names one (C1).
+    /// </summary>
+    public IReadOnlyList<CanvasPackageHost> CanvasPackageHosts { get; init; } = [];
 }
 
 /// <summary>The managed flavour of a Both folder's structural sets; `Unread` replaces the form and view items of <see cref="Solution.Unread"/> when it is used.</summary>
@@ -107,6 +137,69 @@ public sealed record ManagedVariant(
     IReadOnlyList<SiteMap> SiteMaps,
     IReadOnlyList<Role> Roles,
     IReadOnlyList<UnreadItem> Unread);
+
+/// <summary>
+/// One privilege of a security role: `Name` is the trimmed `name` of its `RolePrivilege` element, `Level` the trimmed `level` (`Basic`, `Local`, `Deep` or `Global` in exports),
+/// null when the attribute is missing or empty. The level is kept as written; <c>SecurityRoles.Depth</c> reads it.
+/// </summary>
+public sealed record RolePrivilege(string Name, string? Level);
+
+/// <summary>
+/// A column of a table: `Name` is its `LogicalName` (else its `Name` element, else the lowercased `PhysicalName` attribute), as field security profiles name it.
+/// `IsSecured` and `IsAuditEnabled` are true for `1` or `true`, false for `0` or `false` (ignoring case), and null when the element is missing or holds anything else.
+/// </summary>
+public sealed record ColumnInfo(string Name, bool? IsSecured, bool? IsAuditEnabled)
+{
+    /// <summary>The `PhysicalName` attribute of its `attribute` element (the schema name), null when missing or empty.</summary>
+    public string? PhysicalName { get; init; }
+}
+
+/// <summary>
+/// A table: `Name` is the `Name` attribute of its `EntityInfo/entity` element (else the `Entity/Name` text), `EntitySetName` its `EntitySetName`, null when missing.
+/// `IsAuditEnabled` is the table's own `IsAuditEnabled` (read as <see cref="ColumnInfo"/> reads it). `Columns` are its `attributes/attribute` elements in file order
+/// (then, in the YAML layout, its `attributes/*.yml` files in ordinal path order); an attribute with no name is skipped. `Columns` is null when the export omits them
+/// (no `attributes` element, and in the YAML layout no `attributes: []` key and no `attributes/` folder either), so a partial export is not read as a table with no columns;
+/// it is empty when an `attributes` element (or `attributes: []`, or the folder) is there but names no column. `File` is the file that holds the table.
+/// </summary>
+public sealed record TableInfo(string Name, string? EntitySetName, bool? IsAuditEnabled, IReadOnlyList<ColumnInfo>? Columns, string File);
+
+/// <summary>
+/// One column permission of a field security profile, from a `FieldPermission` (child elements, as exports write it) or a `Permission` (attributes) element.
+/// `EntityName` and `AttributeName` are trimmed ("" when missing). `CanRead`, `CanCreate` and `CanUpdate` are the platform's values: 4 allowed, 0 not allowed
+/// (`Allowed` and `NotAllowed` are read as 4 and 0), another integer as written, and null when missing or not an integer.
+/// </summary>
+public sealed record FieldPermission(string EntityName, string AttributeName, int? CanRead, int? CanCreate, int? CanUpdate)
+{
+    /// <summary>The `CanReadUnmasked` value, read as <see cref="CanRead"/> is; null when missing.</summary>
+    public int? CanReadUnmasked { get; init; }
+
+    /// <summary>True when the value is 4 (allowed), false when 0 (not allowed), null otherwise.</summary>
+    public static bool? Allowed(int? value) => value switch { 4 => true, 0 => false, _ => null };
+}
+
+/// <summary>A field security profile: `Id` is its normalized `fieldsecurityprofileid`, `Name` its trimmed `name`, `Permissions` its column permissions in file order.</summary>
+public sealed record FieldSecurityProfile(string Id, string Name, IReadOnlyList<FieldPermission> Permissions, string File);
+
+/// <summary>
+/// One trigger of a cloud flow's `properties.definition.triggers`: `Name` is its key; `Type` and `Kind` its `type` and `kind`; `OperationId` its `inputs.host.operationId`.
+/// `EntityName`, `Message` and `Scope` are the Dataverse `inputs.parameters` `subscriptionRequest/entityname`, `subscriptionRequest/message` and `subscriptionRequest/scope`
+/// (an integer or a string holding one; scope 1 User, 2 Business Unit, 3 Parent: Child Business Unit, 4 Organization). Each is null when absent or of another type.
+/// </summary>
+public sealed record FlowTriggerInfo(string Name, string? Type, string? Kind, string? OperationId, string? EntityName, int? Message, int? Scope);
+
+/// <summary>
+/// One entry of a cloud flow's `properties.connectionReferences`: `Key` is its key, `ApiName` its `api.name`, `ConnectionReferenceLogicalName` its `connection.connectionReferenceLogicalName`
+/// (a solution-aware connection reference). `DirectConnectionName` is the connection it names directly, which is bound to its maker: `connection.connectionName`, else `connection.name`,
+/// else a top-level `connectionName`, and null when the entry names a connection reference. `RuntimeSource` is its `runtimeSource`. Each is null when absent or not text.
+/// </summary>
+public sealed record FlowConnectionBinding(string Key, string? ApiName, string? ConnectionReferenceLogicalName, string? DirectConnectionName, string? RuntimeSource);
+
+/// <summary>
+/// A host named in a canvas app package: `App` is the app's name (as <see cref="CanvasFormula.App"/>), `PackageFile` the `.msapp` path (or the YAML layout's `_DocumentUri` folder),
+/// `Entry` the entry that names it (`Properties.json` or `References/DataSources.json`, as the package spells it), `Host` the lowercased host name (no scheme, port, path, query or credentials)
+/// and `Property` the JSON path of the value, its keys and array indexes joined by `/` (a key that holds JSON text continues into it).
+/// </summary>
+public sealed record CanvasPackageHost(string App, string PackageFile, string Entry, string Host, string Property);
 
 /// <summary>
 /// One navigation property of one exported one-to-many relationship (a relationship read twice gives its rows twice). `Table` is the table it belongs to, as the relationship names it;
@@ -152,7 +245,17 @@ public sealed record CanvasFormula(string App, string Control, string Property, 
 /// `PrimaryEntity` is the `PrimaryEntity` text, null when missing, empty or `none` (cloud flows export `none`); a business rule (category 2) acts on that table (M74).
 /// `ModernFlowType` is the `ModernFlowType` integer (0 a Power Automate flow, 1 a Copilot Studio agent flow, 2 a Microsoft 365 Copilot agent flow), null when absent; non-integer values throw InvalidDataException.
 /// </summary>
-public sealed record Workflow(string Id, string Name, int? Category, int? StateCode, string File, string? ClientData, string? PrimaryEntity = null, int? ModernFlowType = null);
+public sealed record Workflow(string Id, string Name, int? Category, int? StateCode, string File, string? ClientData, string? PrimaryEntity = null, int? ModernFlowType = null)
+{
+    /// <summary>The triggers of a cloud flow (category 5) whose `ClientData` is a JSON object, in definition order; empty otherwise, or when the JSON is malformed (C1).</summary>
+    public IReadOnlyList<FlowTriggerInfo> Triggers { get; init; } = [];
+
+    /// <summary>
+    /// The `properties.connectionReferences` entries of a cloud flow (category 5) whose `ClientData` is a JSON object, in definition order; empty otherwise, or when the JSON is malformed (C1).
+    /// The workflows that name one definition file hold the same read-only lists, read once.
+    /// </summary>
+    public IReadOnlyList<FlowConnectionBinding> ConnectionBindings { get; init; } = [];
+}
 
 /// <summary>One Power Pages component: `Id` is normalized, `Active` is true unless `statecode` is other than 0, and `Content` is the component's `content` JSON object (empty when it has none).</summary>
 public sealed record PowerPageComponent(string Id, int Type, string Name, string? SiteId, bool Active, JsonElement Content, string File);
@@ -162,6 +265,8 @@ public sealed record AppModule(string UniqueName, IReadOnlyList<string> SiteMaps
 {
     /// <summary>The normalized ids of the roles in its `AppModuleRoleMaps` (role template ids or role ids), empty ones skipped; empty when it has no role map.</summary>
     public IReadOnlyList<string> Roles { get; init; } = [];
+
+    internal bool MissingRoleId { get; init; }
 
     /// <summary>The `schemaName`s of its type-1 (table) components, empty ones skipped; read by PO034, not compared by diff (its digests cover them).</summary>
     public IReadOnlyList<string> Tables { get; init; } = [];
@@ -176,6 +281,9 @@ public sealed record AppModule(string UniqueName, IReadOnlyList<string> SiteMaps
 /// <summary>A security role: `Id` is normalized, `Name` trimmed, `Privileges` the trimmed names of its `RolePrivilege` elements in file order, null when the role has no `RolePrivileges` element. `File` is its `Roles/&lt;name&gt;.xml` or the `customizations.xml`.</summary>
 public sealed record Role(string Id, string Name, IReadOnlyList<string>? Privileges, string File)
 {
+    /// <summary>The same `RolePrivilege` elements as <see cref="Privileges"/>, in the same order, each with its depth `level`; null exactly when <see cref="Privileges"/> is (C1).</summary>
+    public IReadOnlyList<RolePrivilege>? PrivilegeDetails { get; init; }
+
     /// <summary>Ordered `(Name, Level)` pairs of `RolePrivilege` elements (preserving duplicates for diff key rejection; absent levels map to `"(none)"`).</summary>
     public IReadOnlyList<(string Name, string Level)> PrivilegeLevels { get; init; } = [];
 

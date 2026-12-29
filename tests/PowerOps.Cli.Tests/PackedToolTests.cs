@@ -60,6 +60,19 @@ public class PackedToolTests
             Assert.True(skills.Code == 0, skills.Out + skills.Err);
             Assert.True(File.Exists(Path.Combine(repo, ".agents", "skills", "powerops-plan", "SKILL.md")));
 
+            var plan = Path.Combine(temp, "plan");
+            Assert.Equal(0, Run(exe, ["plan", "init", plan]).Code);
+            var solution = Path.Combine(fixtures, "powerops-seed", "v1");
+            var placeholder = Run(exe, ["conform", plan, solution, "--format", "json"]);
+            Assert.Equal(1, placeholder.Code);
+            using var report = JsonDocument.Parse(placeholder.Out);
+            Assert.Equal("incomplete", report.RootElement.GetProperty("status").GetString());
+            Assert.Single(report.RootElement.GetProperty("notChecked").EnumerateArray());
+
+            var contract = Path.Combine(temp, "contract.json");
+            File.WriteAllText(contract, """{"schemaVersion":1,"solution":{"uniqueName":"PowerOpsSeed"}}""");
+            Assert.Equal(0, Run(exe, ["plan", "log", plan, "--contract", contract]).Code);
+            Assert.Equal(0, Run(exe, ["conform", plan, solution]).Code);
             Mcp(exe, version);
         }
         finally
@@ -118,7 +131,7 @@ public class PackedToolTests
             using var init = JsonDocument.Parse(initialize);
             Assert.Equal(version, init.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString());
             using var list = JsonDocument.Parse(tools);
-            Assert.Equal(15, list.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+            Assert.Equal(16, list.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
             using var parse = JsonDocument.Parse(parseError);
             Assert.Equal(-32700, parse.RootElement.GetProperty("error").GetProperty("code").GetInt32());
             Assert.Equal(JsonValueKind.Null, parse.RootElement.GetProperty("id").ValueKind);

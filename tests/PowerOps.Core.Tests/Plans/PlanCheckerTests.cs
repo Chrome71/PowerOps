@@ -698,7 +698,7 @@ public class PlanCheckerTests : IDisposable
     private static string Finding(string resolution, string id = "V1") =>
         $"#### {id}. A title\n- Area: the check\n- Finding: what is wrong\n- Suggested fix: what to change\n{resolution}\n";
 
-    private int OpenHigh(string text, string name = "verify.md")
+    private int? OpenHigh(string text, string name = "verify.md")
     {
         Write(Plan());
         Report(name, $"state: ready\nplan-hash: {Hash}\n\n" + text);
@@ -1166,6 +1166,24 @@ public class PlanCheckerTests : IDisposable
     }
 
     private PlanReportFile VerifyReport() => Assert.Single(Check().Reports, r => r.File == "verify.md");
+
+    [Fact]
+    public void Skipping_a_link_inside_the_solution_cannot_make_a_partial_digest_current()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "symbolic links need a privilege on Windows");
+        Write(Plan());
+        var solution = Solution();
+        var digest = Digest(solution);
+        _t.Write("outside", "private canary");
+        File.CreateSymbolicLink(Path.Combine(solution, "file.xml"), Path.Combine(_t.Path, "outside"));
+        Report("verify.md", Six(hash: digest));
+
+        var result = Check();
+
+        Assert.Null(Assert.Single(result.Reports).SolutionStale);
+        Assert.Contains("symbolic link", Assert.Single(result.Warnings));
+        Assert.DoesNotContain("outside", result.Warnings[0]);
+    }
 
     [Fact]
     public void A_folder_with_the_recorded_digest_is_fresh_and_a_changed_one_is_stale_with_a_warning()

@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__pac_cli__solution_import|mcp__pac_cli__pages_upload|mcp__pac_cli__pages_upload_code_site|mcp__pac_cli__copilot_publish|mcp__pac_cli__model_genpage_upload|mcp__pac_cli__app_management_install_application_package|mcp__pac__solution_import|mcp__pac__pages_upload|mcp__pac__pages_upload_code_site|mcp__pac__copilot_publish|mcp__pac__model_genpage_upload|mcp__pac__app_management_install_application_package",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 600,
+            "command": "powerops deploy gate \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/deploy/powerops-plan.json\" || exit 2"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 600,
+            "command": "powerops deploy gate \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/deploy/powerops-plan.json\" || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -27,6 +27,16 @@ public class DriftParsersTests
         Assert.Equal((Guid.Parse(env == "dev" ? "00000000-0000-0000-0000-0000000000a1" : "00000000-0000-0000-0000-0000000000a2"), "1.0.0.0", managed), s);
     }
 
+    [Theory]
+    [InlineData("""{"value":[],"@odata.nextLink":"SENTINEL"}""")]
+    [InlineData("""{"value":[],"@Microsoft.Dynamics.CRM.morerecords":"false"}""")]
+    [InlineData("""{"value":[{"componenttype":1}],"value":[]}""")]
+    public void Partial_or_ambiguous_membership_is_never_a_proven_empty_target(string json)
+    {
+        var error = Assert.Throws<InvalidDataException>(() => DriftParsers.Components(json));
+        Assert.DoesNotContain("SENTINEL", error.Message);
+    }
+
     [Fact]
     public void More_than_one_solution_row_is_rejected()
     {

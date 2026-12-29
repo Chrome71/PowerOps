@@ -13,7 +13,7 @@ inputs:
     description: Baseline file made with `powerops baseline`; findings in it are ignored. Empty means no baseline.
     default: ''
   redact:
-    description: "'false' adds `--show-values` to every `analyze` run and to the PR diff, so URLs in findings and environment variable defaults are shown in the job summary, annotations, code scanning, the job log and the comment. Any other value hides them. Default 'true'."
+    description: "'false' adds `--show-values` to every `analyze` run and to the PR diff, so URLs in findings and environment variable defaults are shown in the job summary, annotations, code scanning, the job log and the comment. It also publishes detailed flow test values and messages. Any other value hides those details. Default 'true'."
     default: 'true'
   tests:
     description: Folder of *.flowtest.json files, relative to the workspace, to run with `powerops test` against the solutions under path. Empty means no tests. It needs no tenant and no secret, so it also runs on fork pull requests.
@@ -37,7 +37,7 @@ inputs:
     description: Plan file written by an earlier `deploy plan` (its folder holds the zips and settings files). When set, the action runs `powerops deploy apply` against target instead of planning; target is required. pac and az must be signed in by earlier steps. path must be this file's folder.
     default: ''
   require-reviews:
-    description: "With plan-file, anything but 'false' adds --require-reviews: the apply and its dry run are refused unless both review reports of one plan folder cover each imported zip. The plan file's folder must be in the checkout that holds docs/plans. Set 'false' only for zips no role can review, such as an export made in the workflow."
+    description: "With plan-file, --require-reviews is mandatory. Setting 'false' refuses the run. Regenerate the preview with signed release checks and current reports under docs/plans."
     default: 'true'
   apply:
     description: With plan-file, 'true' imports the reviewed plan (`--apply`); anything else is a dry run that imports nothing. 'true' needs the `id-token` write permission and a job that declares a GitHub environment, or the job stops before anything is imported.
@@ -61,8 +61,8 @@ runs:
       shell: bash
       working-directory: ${{ github.action_path }}
       env:
-        PO_RELEASE: '0.1.0'
-        PO_RELEASE_SHA256: '6b38bde80e9c584bb939116b44295447e7c7e28e536ce6d44fa0734c73a6dab0'
+        PO_RELEASE: '1.0.0'
+        PO_RELEASE_SHA256: 'd6d8ad0d5f67632cf0f95140dd1ec37a1871012911a308f4d7318f0e79106ee2'
       run: bash "$GITHUB_ACTION_PATH/action/install.sh"
 
     # The report steps use --fail-on none so every report is written. They continue on error so that a crash
@@ -117,6 +117,7 @@ runs:
         PO_DLL: ${{ steps.powerops.outputs.dll }}
         PO_PATH: ${{ inputs.path }}
         PO_TESTS: ${{ inputs.tests }}
+        PO_REDACT: ${{ inputs.redact }}
       run: bash "$GITHUB_ACTION_PATH/action/test.sh"
 
     - name: Deploy plan
@@ -139,6 +140,7 @@ runs:
         PO_PATH: ${{ inputs.path }}
         PO_PLAN_FILE: ${{ inputs.plan-file }}
         PO_APPLY: ${{ inputs.apply }}
+        PO_REQUIRE_REVIEWS: ${{ inputs.require-reviews }}
       run: bash "$GITHUB_ACTION_PATH/action/check-apply.sh"
 
     # With plan-file set the import runs here, so the real fail-on gates it: a failure stops the job before Deploy apply.

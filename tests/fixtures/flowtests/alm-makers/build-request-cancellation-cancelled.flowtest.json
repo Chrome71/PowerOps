@@ -18,8 +18,15 @@
   "assertions": [
     { "kind": "runStatus", "equals": "Succeeded" },
     { "kind": "inputs", "action": "List_records", "path": ["parameters", "$filter"], "equals": "_cat_project_value eq '00000000-0000-0000-0000-000000000001'" },
+    { "kind": "inputs", "action": "List_records", "path": ["parameters", "entityName"], "equals": "cat_buildrequests" },
+    { "kind": "inputs", "action": "List_records", "path": ["parameters", "$orderby"], "equals": "createdon desc" },
+    { "kind": "inputs", "action": "List_records", "path": ["parameters", "$top"], "equals": 1 },
+    { "kind": "actionStatus", "action": "Update_Build_Request_to_Cancelled", "call": 0, "equals": "Succeeded" },
     { "kind": "inputs", "action": "Update_Build_Request_to_Cancelled", "call": 0, "path": ["parameters", "recordId"], "equals": "00000000-0000-0000-0000-000000000002" },
+    { "kind": "inputs", "action": "Update_Build_Request_to_Cancelled", "call": 0, "path": ["parameters", "entityName"], "equals": "cat_buildrequests" },
+    { "kind": "inputs", "action": "Update_Build_Request_to_Cancelled", "call": 0, "path": ["parameters", "item/cat_buildstatus"], "equals": 809060006 },
     { "kind": "actionStatus", "action": "Delete_Environment", "call": 0, "equals": "Succeeded" },
+    { "kind": "inputs", "action": "Delete_Environment", "call": 0, "path": ["parameters", "api-version"], "equals": "2018-10-01" },
     { "kind": "inputs", "action": "Delete_Environment", "call": 0, "path": ["parameters", "environment"], "equals": "00000000-0000-0000-0000-000000000003" }
   ]
 }

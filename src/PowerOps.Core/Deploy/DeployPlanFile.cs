@@ -7,7 +7,17 @@ using PowerOps.Core.Output;
 namespace PowerOps.Core.Deploy;
 
 /// <summary>The fields of a plan file that <c>deploy apply</c> uses.</summary>
-public sealed record ReviewedPlan(int SchemaVersion, string Tool, string Hash, string Target, bool Blocked, PlanInputs Inputs);
+public sealed record ReviewedPlan(int SchemaVersion, string Tool, string Hash, string Target, bool Blocked, PlanInputs Inputs)
+{
+    public IReadOnlyList<PreviewStep> Steps { get; init; } = [];
+}
+
+/// <summary>A claim to compare against the fresh plan, never an instruction to execute.</summary>
+public sealed record PreviewStep(int Order, string Zip, string Solution, string Action, string Version, bool Managed, string? Settings)
+{
+    public static PreviewStep From(PlannedSolution step) =>
+        new(step.Order, step.Zip, step.Solution, step.Action, step.Version, step.Managed, step.Settings);
+}
 
 /// <summary>What reading a plan file gave: the plan, or (for a file of another schema version or powerops version) the refusal message and no plan.</summary>
 public sealed record PlanFileRead(ReviewedPlan? Plan, string? Refusal);
@@ -47,7 +57,7 @@ public static partial class DeployPlanFile
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(json);
+            doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
         }
         catch (JsonException e)
         {
@@ -85,10 +95,28 @@ public static partial class DeployPlanFile
             {
                 var settings = Nullable(z, "settings", path) is { } s ? SafeText(s, $"{path}.settings") : null;
                 var settingsHash = Nullable(z, "settingsSha256", path) is { } h ? Check(h, $"{path}.settingsSha256") : null;
+                var coverage = Prop(z, "tableCoverage", JsonValueKind.String, $"{path}.tableCoverage").GetString()!;
+                if (coverage is not (DeployTables.NotRequired or DeployTables.Complete or DeployTables.Unknown))
+                {
+                    throw Bad($"{path}.tableCoverage is unknown");
+                }
+
+                var identity = Nullable(z, "tableIdentitySha256", path);
+                if ((identity is not null) != (coverage == DeployTables.Complete))
+                {
+                    throw Bad($"{path}.tableIdentitySha256 does not match tableCoverage");
+                }
+
+                if (identity is not null)
+                {
+                    Check(identity, $"{path}.tableIdentitySha256");
+                }
+
+                var review = Nullable(z, "reviewSha256", path) is { } proof ? Check(proof, $"{path}.reviewSha256") : null;
                 return settings is null == settingsHash is null
                     ? new ZipInput(
                         SafeText(Prop(z, "zip", JsonValueKind.String, $"{path}.zip").GetString()!, $"{path}.zip"),
-                        Hex(z, "zipSha256", $"{path}.zipSha256"), settings, settingsHash, Hex(z, "snapshotSha256", $"{path}.snapshotSha256"))
+                        Hex(z, "zipSha256", $"{path}.zipSha256"), settings, settingsHash, Hex(z, "snapshotSha256", $"{path}.snapshotSha256"), coverage, identity, review)
                     : throw Bad($"{path}.settings and {path}.settingsSha256 are not both set or both null");
             });
             var dependencies = Items(inputs, "dependencies", "inputs.dependencies", (d, path) =>
@@ -101,7 +129,16 @@ public static partial class DeployPlanFile
             NoDuplicates(zips.Select(z => z.Zip), "inputs.zips[].zip");
             NoDuplicates(zips.Select(z => z.Settings).OfType<string>(), "inputs.zips[].settings");
             NoDuplicates(dependencies.Select(d => d.Name), "inputs.dependencies[].name");
-            return new PlanFileRead(new ReviewedPlan(version, fileTool, hash, target, blocked, new PlanInputs(zips, dependencies)), null);
+            var steps = Items(root, "solutions", "solutions", (step, path) =>
+            {
+                string Value(string key) => Prop(step, key, JsonValueKind.String, $"{path}.{key}").GetString()!;
+                var order = Prop(step, "order", JsonValueKind.Number, $"{path}.order").TryGetInt32(out var n)
+                    ? n : throw Bad($"{path}.order is not an integer");
+                var managed = step.TryGetProperty("managed", out var m) && m.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? m.GetBoolean() : throw Bad($"{path}.managed is missing or has the wrong type");
+                return new PreviewStep(order, Value("zip"), Value("solution"), Value("action"), Value("version"), managed, Nullable(step, "settings", path));
+            });
+            return new PlanFileRead(new ReviewedPlan(version, fileTool, hash, target, blocked, new PlanInputs(zips, dependencies)) { Steps = steps }, null);
         }
     }
 

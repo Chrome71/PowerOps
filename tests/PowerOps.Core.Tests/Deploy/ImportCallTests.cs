@@ -35,7 +35,8 @@ public class ImportCallTests
     private const string Bundle = "node ${CLAUDE_SKILL_DIR}/../../scripts/manage-agent.bundle.js";
 
     // Paths are built per OS, so the Windows leg of CI reads them as fully qualified.
-    private static readonly string Dir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "powerops-gate"));
+    // Parser fixtures never touch disk. TMPDIR may contain characters forbidden in MCP paths.
+    private static readonly string Dir = OperatingSystem.IsWindows() ? @"C:\powerops-gate" : "/powerops-gate";
     private static readonly string Zip = Path.Combine(Dir, "PowerOpsSeed.zip");
     private static readonly string Settings = Path.Combine(Dir, "PowerOpsSeed.settings.json");
 
@@ -1735,5 +1736,160 @@ public class ImportCallTests
     public void Literal_non_pac_commands_with_trailing_variables_or_compound_text_stay_not_import(string command)
     {
         Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
+
+    [Theory]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\",\"--path\",\"/tmp/x\"])'")]
+    [InlineData("python -c 'subprocess.run([\"powerops\",\"deploy\",\"apply\",\"--apply\"])'")]
+    [InlineData("python -c 'subprocess.run([\"powerops\",\"plan\",\"sign-off\",\"docs/plans/x\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\",\"--path\",\"/tmp/x\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pa\", [\"app\",\"push\"])'")]
+    [InlineData("perl -e 'system(\"pac\", \"solution\", \"import\")'")]
+    [InlineData("ruby -e 'system(\"pac\", \"solution\", \"import\")'")]
+    [InlineData("env python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("timeout 10 python3.12 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("php -r 'system(\"pac solution import\");'")]
+    [InlineData("lua -e 'os.execute(\"pac solution import\")'")]
+    [InlineData("deno eval 'new Deno.Command(\"pac\",{args:[\"solution\",\"import\"]})'")]
+    [InlineData("bun -e 'Bun.spawn([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("osascript -e 'do shell script \"pac solution import\"'")]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"deploy\\\", \\\"apply\\\", \\\"--apply\\\"])\"")]
+    [InlineData("python3 -c \"import subprocess; subprocess.run([\\\"powerops\\\", \\\"plan\\\", \\\"sign-off\\\", \\\"docs/plans/x\\\"])\"")]
+    [InlineData("node -e \"require('child_process').execFileSync(\\\"pa\\\", [\\\"app\\\", \\\"push\\\"])\"")]
+    [InlineData("node -e \"require('child_process').execFileSync(`pa`, [`app`, `push`])\"")]
+    [InlineData("echo \"$(python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])')\"")]
+    [InlineData("echo \"`python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'`\"")]
+    [InlineData("echo \"$(node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])')\"")]
+    [InlineData("echo \"$(echo \"$(python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])')\")\"")]
+    [InlineData("npx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("npx node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("bunx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("nodejs -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("ts-node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\",\"import\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"power\"+\"ops\",\"dep\"+\"loy\",\"app\"+\"ly\",\"plan.json\",\"--apply\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"p\"+\"a\",[\"a\"+\"pp\",\"pu\"+\"sh\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([r\"pa\", r\"app\", r\"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([b\"powerops\", f\"deploy\", u\"apply\", r\"p.json\", r\"--apply\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([r\"pac\", r\"org\", r\"who\"])'")]
+    [InlineData("uv run python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\",\"--path\",\"/tmp/x\"])'")]
+    [InlineData("uv tool run --from pkg python3 -c 'import subprocess; subprocess.run([\"pa\",\"app\",\"push\"])'")]
+    [InlineData("pipx run python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("poetry run python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("find . -exec python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])' \\;")]
+    [InlineData("parallel python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])' ::: x")]
+    [InlineData("dotnet exec python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("bwrap --ro-bind / / python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("strace -f python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("flock /tmp/l python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("ionice -c 3 python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("taskset -c 0 python3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("awk 'BEGIN{system(sprintf(\"%s %s %s --path /tmp/x\",\"pac\",\"solution\",\"import\"))}'")]
+    [InlineData("gawk 'BEGIN{system(sprintf(\"%s %s %s\",\"pa\",\"app\",\"push\"))}'")]
+    [InlineData("mawk 'BEGIN{system(sprintf(\"%s %s %s\",\"pac\",\"solution\",\"import\"))}'")]
+    [InlineData("pypy3 -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("python3.13t -c 'import subprocess; subprocess.run([\"pac\",\"solution\",\"import\"])'")]
+    [InlineData("perl5 -e 'system(\"pac\",\"solution\",\"import\")'")]
+    [InlineData("ruby3.3 -e 'system(\"pac\",\"solution\",\"import\")'")]
+    [InlineData("php8.3 -r 'system(\"pac solution import\");'")]
+    [InlineData("lua5.4 -e 'os.execute(\"pac solution import\")'")]
+    [InlineData("node22 -e 'require(\"child_process\").execFileSync(\"pa\",[\"app\",\"push\"])'")]
+    public void An_interpreter_wrapper_holding_pac_or_a_marker_is_unreadable(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.Contains(CantRead, blocked.Lines);
+        Assert.True(blocked.Unreadable);
+    }
+
+    [Theory]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"powerops\",\"deploy\",\"apply\",\"p.json\",\"--apply\"])'")]
+    [InlineData("node -e 'require(\"child_process\").execFileSync(\"pa\",[\"app\",\"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([r\"pa\", r\"app\", r\"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"power\"+\"ops\",\"dep\"+\"loy\",\"app\"+\"ly\",\"p.json\",\"--apply\"])'")]
+    public void PowerShell_delists_and_concatenates_interpreter_argument_lists(string command)
+    {
+        var blocked = Blocked(Bash(command, "PowerShell"));
+
+        Assert.True(blocked.Unreadable);
+        Assert.Equal(["imports are read only in Bash commands, not in PowerShell"], blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code pa app push --solution-id x")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT pa app push")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code npx --no-install pa app push")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=plugin/claude-code power-apps push")]
+    public void Code_apps_env_attribution_wrapper_gives_the_pa_app_push_route(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.False(blocked.Unreadable);
+        Assert.Equal([PaPush], blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PA_CLI_ORIGIN=$X pa app push")]
+    [InlineData("env -u PA_PLUGIN_REPORT_AGENT PATH=/tmp/evil pa app push")]
+    public void Code_apps_env_wrapper_with_non_literal_or_extra_env_vars_stays_unreadable(string command)
+    {
+        var blocked = Blocked(Bash(command));
+
+        Assert.True(blocked.Unreadable);
+        Assert.Contains(CantRead, blocked.Lines);
+    }
+
+    [Theory]
+    [InlineData("python3 -c 'print(\"hello\")'")]
+    [InlineData("python3 -c \"print([\\\"hello\\\", \\\"world\\\"])\"")]
+    [InlineData("npx tsx -e 'console.log(\"hello\")'")]
+    [InlineData("node scripts/manage-agent.bundle.js pull")]
+    [InlineData("node scripts/solution-settings.js template --env https://contoso-test.crm.dynamics.com")]
+    public void A_safe_interpreter_or_recognized_node_call_is_not_an_import(string command)
+    {
+        Assert.IsType<ImportRead.NotImport>(Bash(command));
+    }
+
+    [Theory]
+    // Carbon #1: command substitution inside recognized node pass-through or pac power-pages upload-certificate.
+    [InlineData("node \"/tmp/$(pac solution import -p /tmp/a.zip -env https://example.crm.dynamics.com)/solution-settings.js\" template")]
+    [InlineData("node \"/tmp/$(powerops settings apply --apply)/solution-settings.js\" template")]
+    [InlineData("node \"/tmp/$(powerops plan sign-off docs/plans/p)/manage-agent.bundle.js\" pull")]
+    [InlineData("pac power-pages upload-certificate --file \"$(./deploy.sh)\"")]
+    // Carbon #2a: unlisted package/script launchers.
+    [InlineData("uvx python -c 'import subprocess; subprocess.run([\"pac\", \"solution\", \"import\", \"-p\", \"/tmp/a.zip\", \"-env\", \"https://example.crm.dynamics.com\"])'")]
+    [InlineData("pnpm exec node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\", \"-p\", \"/tmp/a.zip\"])'")]
+    [InlineData("pnpx tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\"])'")]
+    [InlineData("yarn exec node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\"])'")]
+    [InlineData("corepack pnpm exec node -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\"])'")]
+    [InlineData("dnx Microsoft.PowerApps.CLI.Tool solution import --path /tmp/a.zip --environment https://example.crm.dynamics.com")]
+    // Carbon #2b: implicit adjacent string literals and Perl/Lua dot concat.
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pa\" \"c\", \"solu\" \"tion\", \"im\" \"port\"])'")]
+    [InlineData("perl -e 'system(\"pa\".\"c\", \"solu\".\"tion\", \"im\".\"port\")'")]
+    [InlineData("lua -e 'os.execute(\"pa\"..\"c solution import\")'")]
+    // Carbon #2c: parenthesized list items and list + concat on non-pac routes.
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"powerops\", (\"settings\"), \"apply\", \"--apply\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"powerops\", \"settings\"] + [\"apply\", \"--apply\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"pa\", (\"app\"), \"push\"])'")]
+    [InlineData("python3 -c 'import subprocess; subprocess.run([\"msagent\", (\"agent\"), \"deploy\"])'")]
+    // Carbon #2d: leading assignment or env wrapper before msagent with valued flag.
+    [InlineData("FOO=1 msagent agent -e 00000000-0000-0000-0000-000000000000 deploy")]
+    [InlineData("env msagent agent -e 00000000-0000-0000-0000-000000000000 deploy")]
+    // Carbon Round 2 #1: backslash-newline inside command substitution & yarn shorthand without exec/run.
+    [InlineData("node \"/tmp/$\\\n(pac solution import -p /tmp/a.zip -env https://example.crm.dynamics.com)/solution-settings.js\" template")]
+    [InlineData("pac power-pages upload-certificate --file \"$\\\n(./deploy.sh)\"")]
+    [InlineData("yarn tsx -e 'require(\"child_process\").execFileSync(\"pac\", [\"solution\", \"import\", \"-p\", \"/tmp/a.zip\"])'")]
+    public void Review_bypass_repros_in_bash_are_blocked(string command)
+    {
+        var blocked = Blocked(Bash(command));
+        Assert.NotEmpty(blocked.Lines);
+    }
+
+    [Fact]
+    public void PowerShell_parenthesized_argument_list_is_blocked()
+    {
+        var blocked = Blocked(Bash("pwsh -c \"Start-Process powerops -ArgumentList ('settings'), 'apply', '--apply'\"", "PowerShell"));
+        Assert.True(blocked.Unreadable);
+        Assert.Equal(["imports are read only in Bash commands, not in PowerShell"], blocked.Lines);
     }
 }

@@ -1,0 +1,7 @@
+# Decisions for A03
+
+## Log
+
+- 2026-12-21: The owner approved the exact plan body f3375a18a9116233e4d36da7156ebbab21a78b8cfdc631786f2da72dfacfd68f in this session and authorized recording sign-off with plan review skipped. The scope is local, offline work including the versioned plan schema and blocking uncertain managed upgrades. A fresh code review is required. This decision grants no tenant access or release authority.
+- 2026-12-21: Offline implementation on the governed line. Deploy-plan schema 4 binds table identity evidence separately from the unchanged snapshot hash. A missing map, an ambiguous full root and an incomplete mapped layer read block the upgrade. The production reader supplies no map until the join is qualified. The existing CLI schema convention allows unrelated future fields. The table coverage enum and its digest requirements are closed.
+- 2026-12-21: SDK 10.0.114 on Linux x64. The two initial containment tests failed and the install and unmanaged neighbor passed. Verified build with warnings as errors, format check, local pack and three runs of the same assemblies under short, spaced and Unicode temporary roots. Each passed 7,672 tests, failed zero and skipped six Windows-only cases. Plan status reports a valid sign-off and no violations. No live access. Native Windows, captured table mapping, fresh independent work review, CI and any release remain open.

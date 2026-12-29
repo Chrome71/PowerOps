@@ -2,7 +2,7 @@ using PowerOps.Core.Model;
 
 namespace PowerOps.Core.Rules;
 
-public sealed class PO030ToolMakerConnection : IRule
+public sealed class PO030ToolMakerConnection : IRule, INotChecked
 {
     public string Id => "PO030";
 
@@ -16,4 +16,6 @@ public sealed class PO030ToolMakerConnection : IRule
         Agents.Placed(solution).SelectMany(a => Agents.Tools(a)
             .Where(t => string.Equals(t.Mode, "Maker", StringComparison.OrdinalIgnoreCase))
             .Select(t => new Finding(Id, Severity, $"Tool '{t.SchemaName}' of agent '{a.SchemaName}' uses the maker's credentials, so every user acts with the maker's permissions.", t.File, t.SchemaName)));
+
+    public IEnumerable<string> NotChecked(Solution solution) => Agents.McpToolAuthNotes(solution);
 }

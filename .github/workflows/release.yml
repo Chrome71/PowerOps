@@ -82,7 +82,7 @@ jobs:
         run: |
           printed="$(./powerops-win-x64.exe --version | tr -d '\r')"
           [ "$printed" = "$VERSION" ] || { echo "::error::powerops-win-x64.exe prints $printed, not $VERSION"; exit 1; }
-          unzip -q powerops-sample.zip -d sample
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath powerops-sample.zip -DestinationPath sample -Force"
           ./powerops-win-x64.exe analyze sample/powerops-sample/solution --fail-on none
 
   publish:

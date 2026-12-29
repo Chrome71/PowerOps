@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Chrome71/PowerOps/main/docs/schemas/conform.schema.json",
+  "title": "powerops conform --format json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "planTampered",
+    "status",
+    "findings",
+    "notChecked"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "planTampered": {
+      "type": "boolean"
+    },
+    "status": {
+      "enum": [
+        "conforms",
+        "non-conforming",
+        "incomplete"
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "severity",
+          "category",
+          "subject",
+          "expected",
+          "observed",
+          "locator",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "High",
+              "Medium",
+              "Low"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "observed": {
+            "type": "string"
+          },
+          "locator": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notChecked": {
+      "type": "array",
+      "description": "Contracted checks for which readable evidence was unavailable. Any item prevents exit 0.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "locator",
+          "reason"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "locator": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

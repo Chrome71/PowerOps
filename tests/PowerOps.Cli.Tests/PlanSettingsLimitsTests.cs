@@ -47,7 +47,7 @@ public sealed class PlanSettingsLimitsTests : IDisposable
         ["R-7 plan status: review.md is a link to /dev/zero"] = t => t.Link("review.md", "/dev/zero").Status(0, "out", "  warning: {p}/review.md: a symbolic link, not read"),
         ["R-7 plan sign-off: file of 1 MB and a byte is skipped with a warning"] = t => t.Pad("big.txt", MB + 1).SignOff(0, "err", "warning: {p}/big.txt: larger than 1 MB, not read"),
         ["R-7 plan sign-off: link to /dev/zero is skipped"] = t => t.Link("zero.txt", "/dev/zero").SignOff(0, "out", "signed off "),
-        ["R-7 plan sign-off: plan.md is a link to /dev/zero"] = t => t.PlanLink("/dev/zero").SignOff(3, "err", "error: {P}" + Path.DirectorySeparatorChar + "plan.md: " + SymbolicLink),
+        ["R-7 plan sign-off: plan.md is a link to /dev/zero"] = t => t.PlanLink("/dev/zero").SignOff(2, "err", "error: {P}" + Path.DirectorySeparatorChar + "plan.md: is a symbolic link; symbolic links are not written."),
         ["R-7 plan sign-off: plan.md of 1 MB and a byte"] = t => t.PlanOfLength(MB + 1).SignOff(3, "err", "error: {P}" + Path.DirectorySeparatorChar + "plan.md: larger than 1 MB."),
 
         // Review of M26: text that is not UTF-8, links above the plan folders, one bad plan.md, names with line breaks

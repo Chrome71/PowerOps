@@ -7,6 +7,7 @@
   "assertions": [
     { "kind": "runStatus", "equals": "Succeeded" },
     { "kind": "actionStatus", "action": "Terminate", "equals": "Succeeded" },
-    { "kind": "actionStatus", "action": "List_records", "equals": "Skipped" }
+    { "kind": "actionStatus", "action": "List_records", "equals": "Skipped" },
+    { "kind": "actionStatus", "action": "Apply_to_each", "equals": "Skipped" }
   ]
 }

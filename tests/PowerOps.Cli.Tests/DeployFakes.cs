@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using PowerOps.Core.Deploy;
@@ -58,6 +59,8 @@ public abstract class DeployTestBase : IDisposable
 
         public Guid Id { get; init; } = TargetId;
 
+        public Func<DeployTarget, DeployTarget> Tables { get; init; } = DeployFixtures.SeedTables;
+
         public int Calls { get; private set; }
 
         public List<string[]> Solutions { get; } = [];
@@ -72,10 +75,10 @@ public abstract class DeployTestBase : IDisposable
             }
 
             var snaps = Calls > 1 && After is not null ? After : Snaps;
-            return new DeployTarget(
+            return Tables(new DeployTarget(
                 Name, Id,
                 [.. solutions.Select(s => snaps.TryGetValue(s, out var snap) ? snap : new Snapshot(Name, s, false, null, null, true, [], [], [], []))],
-                dependencies.ToDictionary(d => d, d => Deps.GetValueOrDefault(d)));
+                dependencies.ToDictionary(d => d, d => Deps.GetValueOrDefault(d))));
         }
     }
 
@@ -92,6 +95,8 @@ public abstract class DeployTestBase : IDisposable
 
         /// <summary>The folder a <c>solution unpack</c> copies into its <c>--folder</c>; null writes no file.</summary>
         public string? UnpackFrom { get; init; }
+
+        public Action<string>? AfterUnpack { get; init; }
 
         /// <summary>Answers an unpack, given its timeout, instead of the copy; null means the copy and exit 0.</summary>
         public Func<TimeSpan, PacResult?>? UnpackAnswer { get; init; }
@@ -127,6 +132,7 @@ public abstract class DeployTestBase : IDisposable
                     File.Copy(file, to);
                 }
 
+                AfterUnpack?.Invoke(folder);
                 return new PacResult(true, false, 0, $"{UnpackOutput} {folder}\n", UnpackOutput);
             }
 
@@ -187,9 +193,9 @@ public abstract class DeployTestBase : IDisposable
     }
 
     // Writes the plan file with `deploy plan --save`, as the action does, beside the zips.
-    protected string MakePlan(FakeTarget? fake = null)
+    protected string MakePlan(FakeTarget? fake = null, FakePac? preview = null)
     {
-        var r = Run(fake ?? SeedTarget(), new FakePac(), "deploy", "plan", Folder, "--target", TargetValue, "--save", PlanFile);
+        var r = Run(fake ?? SeedTarget(), preview ?? new FakePac(), "deploy", "plan", Folder, "--target", TargetValue, "--save", PlanFile);
         Assert.True(r.Code is 0 or 1, r.Err);
         return PlanFile;
     }
@@ -233,6 +239,7 @@ public abstract class DeployTestBase : IDisposable
 
         var xml = Path.Combine(dir, "Other", "Solution.xml");
         File.WriteAllText(xml, File.ReadAllText(xml).Replace("<Managed>0</Managed>", "<Managed>1</Managed>").Replace("<Version>1.0.0.0</Version>", "<Version>1.0.0.1</Version>"));
+        AddCanvasSource(dir);
         SolutionZip.Create(dir, Path.Combine(folder, "PowerOpsSeed.zip"));
         if (settings)
         {
@@ -254,31 +261,64 @@ public abstract class DeployTestBase : IDisposable
     // ---- review reports ----------------------------------------------------------------------------------------
 
     // A valid sign-off (M114): the signed-off-hash is the body hash of the same text, so plan status passes it too.
-    protected static readonly string ReviewedPlanText = $"---\nstatus: signed-off\nreview: skipped\nsigned-off: 2026-01-01\nsigned-off-hash: {PlanDocument.Parse("---\n---\n# Plan\n").BodyHash}\nenvironment: null\n---\n# Plan\n";
-
-    /// <summary>
-    /// Writes <c>docs/plans/&lt;plan&gt;/plan.md</c> under <paramref name="repo"/> (the test's root by default, which the walk up from <see cref="Folder"/> reaches)
-    /// and both review reports for <paramref name="input"/>, a zip or an unpacked folder under the repo: <c>state: ready</c>, the plan's hash,
-    /// the input's path relative to the repo, and its digest (a zip's SHA-256) as the solution-hash. When the deployed zip (<paramref name="deployZip"/>, else <paramref name="input"/>)
-    /// has a <c>&lt;name&gt;.settings.json</c> beside it, the reports record that file's SHA-256 as their settings-hash (M96), as the roles do. Returns the plan folder.
-    /// </summary>
-    protected string Reviewed(string input, string? repo = null, string plan = "m", string? deployZip = null)
+    // Keep the copied GPT instructions attached when a presentation test changes the bot's schema name.
+    internal static void AgentInstructions(string root, string name)
     {
-        repo ??= _root;
+        var source = Path.Combine(root, "botcomponents", "demo_Helper.gpt.default");
+        var dest = Directory.CreateDirectory(Path.Combine(root, "botcomponents", name + ".gpt.default")).FullName;
+        File.Copy(Path.Combine(source, "data"), Path.Combine(dest, "data"));
+        var component = File.ReadAllText(Path.Combine(source, "botcomponent.xml"));
+        File.WriteAllText(Path.Combine(dest, "botcomponent.xml"), component.Replace("demo_Helper", name));
+    }
+
+    internal static void AddCanvasSource(string dir) =>
+        SolutionZip.Msapp(Path.Combine(dir, "CanvasApps", "pops_workitems_2af60_DocumentUri.msapp"), ("Src/App.pa.yaml", "App:\n  Properties:\n    OnStart: =true\n"));
+
+    internal const string Checks = """
+        - analyze: done
+        - test: done
+        - diff: done
+        - manifest: done
+        - settings validate: done
+        - comparison with the plan: done
+        - live checks: done
+        """;
+
+    internal const string Findings = "## Findings\n\n### High\n\nNo findings.\n\n### Medium\n\nNo findings.\n\n### Low\n\nNo findings.\n";
+
+    private static readonly string[] Security =
+    [
+        "SE:01 security baseline", "SE:02 secure development lifecycle and threat modeling", "SE:03 data classification",
+        "SE:04 segmentation and perimeters", "SE:05 identity and access management", "SE:06 encryption",
+        "SE:07 application secrets", "SE:08 monitoring and threat detection", "SE:09 security testing", "SE:10 incident response",
+        "data policies", "security roles", "app users", "sharing", "connection references", "secrets in environment variables",
+        "column security", "Power Pages table permissions and web roles"
+    ];
+
+    internal static string Signed(string body) => $"---\nstatus: signed-off\nreview: done\nsigned-off: 2026-01-01\nsigned-off-hash: {PlanDocument.Parse("---\n---\n" + body).BodyHash}\nenvironment: null\n---\n{body}";
+    internal static readonly string ReviewedPlanText = Signed("# Plan\n\n## Release checks\n\n" + Checks.Replace(": done", ": required") + "\n");
+
+    protected string Reviewed(string input, string? repo = null, string plan = "m", string? deployZip = null) =>
+        WriteReviews(repo ?? _root, input, plan, deployZip);
+
+    internal static string WriteReviews(string repo, string input, string plan, string? deployZip = null)
+    {
         var folder = Directory.CreateDirectory(Path.Combine(repo, "docs", "plans", plan)).FullName;
         File.WriteAllText(Path.Combine(folder, "plan.md"), ReviewedPlanText);
-        var deploy = deployZip is null ? "" : $"deploy-hash: {Core.Readers.Manifest.Read(deployZip).Digest}\n";
-        var head = $"state: ready\nplan-hash: {PlanDocument.Parse(ReviewedPlanText).BodyHash}\ninput: {Path.GetRelativePath(repo, input).Replace('\\', '/')}\nsolution-hash: {Core.Readers.Manifest.Read(input).Digest}\n{deploy}{SettingsLine(deployZip ?? input)}\n# Report\n";
-        File.WriteAllText(Path.Combine(folder, "verify.md"), head);
-        File.WriteAllText(Path.Combine(folder, "security-solution.md"), head);
+        var reviewed = $"plan-hash: {PlanDocument.Parse(ReviewedPlanText).BodyHash}\nmodel: test\nfresh-context: yes\n";
+        File.WriteAllText(Path.Combine(folder, "review.md"), reviewed + "\n" + Findings);
+        var deploy = deployZip is null ? "unknown" : Core.Readers.Manifest.Read(deployZip).Digest;
+        var head = reviewed + $"state: ready\ninput: {Path.GetRelativePath(repo, input).Replace('\\', '/')}\nsolution-hash: {Core.Readers.Manifest.Read(input).Digest}\ndeploy-hash: {deploy}\n{SettingsLine(deployZip ?? input)}\n";
+        File.WriteAllText(Path.Combine(folder, "verify.md"), head + "## Checks\n\n" + Checks + "\n\n" + Findings);
+        var coverage = string.Join("\n", Security.Select(key => $"- {key}: evidence policy recorded in the fixture plan"));
+        File.WriteAllText(Path.Combine(folder, "security-solution.md"), head + "## Coverage\n\n" + coverage + "\n\n" + Findings);
         return folder;
     }
 
-    /// <summary>The settings-hash line of the reports for <paramref name="zip"/>: the SHA-256 of the settings file beside it, or no line when it has none.</summary>
     internal static string SettingsLine(string zip)
     {
         var settings = Path.Combine(Path.GetDirectoryName(zip)!, Path.GetFileNameWithoutExtension(zip) + ".settings.json");
-        return File.Exists(settings) ? $"settings-hash: {DeployPlan.Sha256Hex(File.ReadAllBytes(settings))}\n" : "";
+        return File.Exists(settings) ? $"settings-hash: {DeployPlan.Sha256Hex(File.ReadAllBytes(settings))}\n" : "settings-hash: none\n";
     }
 
     /// <summary>The cases M114 refuses on a folder <see cref="Reviewed"/> wrote: five plans with no valid sign-off and a ready verify.md that lists an open High.</summary>
@@ -295,10 +335,10 @@ public abstract class DeployTestBase : IDisposable
         switch (kind)
         {
             case "draft":
-                File.WriteAllText(plan, "---\nstatus: draft\nreview: pending\nenvironment: null\n---\n# Plan\n");
+                Edit(plan, "status: signed-off", "status: draft");
                 return "plan.md has no valid sign-off (status draft)";
             case "approved":
-                File.WriteAllText(plan, "---\nstatus: approved\nreview: skipped\nenvironment: null\n---\n# Plan\n");
+                Edit(plan, "status: signed-off", "status: approved");
                 return "plan.md has no valid sign-off (status approved)";
             case "malformed":
                 Edit(plan, "status: signed-off", "status: nonsense");
@@ -324,9 +364,12 @@ public abstract class DeployTestBase : IDisposable
                 Assert.Equal("not-verified", kind);
                 foreach (var report in new[] { "verify.md", "security-solution.md" })
                 {
-                    File.AppendAllText(
-                        Path.Combine(folder, report),
-                        "\n## Checks\n\n- analyze: not verified (no time)\n- test: not verified (no time)\n- diff: not verified (no time)\n\n## Findings\n\n### High\n\nNo findings.\n\n### Medium\n\n#### V1. A Medium\n- Area: diff\n- Finding: what is wrong\n- Suggested fix: what to change\n- Resolution: open\n\n### Low\n\nNo findings.\n");
+                    var file = Path.Combine(folder, report);
+                    var id = report == "verify.md" ? "V1" : "S1";
+                    var changed = File.ReadAllText(file).Replace(": done", ": not verified (no time)")
+                        .Replace("evidence policy recorded in the fixture plan", "not verified (no time)")
+                        .Replace("### Medium\n\nNo findings.", $"### Medium\n\n#### {id}. A Medium\n- Area: diff\n- Finding: what is wrong\n- Suggested fix: what to change\n- Resolution: open");
+                    File.WriteAllText(file, changed);
                 }
 
                 return null;
@@ -378,5 +421,38 @@ public abstract class DeployTestBase : IDisposable
         SmallZip(Folder, "A");
         SmallZip(Folder, "B", requires: ["A (1.0)"]);
         SmallZip(Folder, "C", requires: ["B (1.0)"]);
+    }
+}
+
+// Synthetic supplement for the seed only. These labels are independent of the ZIP under test.
+// Testing the real saved snapshot by itself still has to block where a name map is required.
+internal static class DeployFixtures
+{
+    internal static readonly Guid SeedTable = Guid.Parse("00000000-0000-0000-0000-0000000000d1");
+    internal static readonly Guid SolutionId = Guid.Parse("00000000-0000-0000-0000-0000000000f1");
+
+    internal static DeployTarget SeedTables(DeployTarget target)
+    {
+        var snap = target.Solutions.SingleOrDefault(s => s.Solution == "PowerOpsSeed" && s.Managed == true);
+        if (snap is null || !snap.Components.Any(c => c.Type == 1 && c.Id == SeedTable))
+        {
+            return target;
+        }
+
+        var membership = LiveFakes.Ok(JsonSerializer.Serialize(new
+        {
+            value = new[] { new {
+            componenttype = 1, solutionid = SolutionId, objectid = SeedTable,
+            solutioncomponentid = "00000000-0000-0000-0000-0000000000c1", rootsolutioncomponentid = (string?)null, rootcomponentbehavior = 0
+        } }
+        }));
+        var metadata = LiveFakes.Ok(JsonSerializer.Serialize(new
+        {
+            value = new[] {
+            new { MetadataId = SeedTable, SchemaName = "pops_WorkItem", LogicalName = "pops_workitem" }
+        }
+        }));
+        var map = DriftLiveReader.ProjectTables(target.Id, SolutionId, snap, membership, metadata);
+        return map is null ? target : target with { TableMaps = [map] };
     }
 }

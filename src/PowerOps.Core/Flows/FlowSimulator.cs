@@ -52,7 +52,7 @@ public static class FlowSimulator
         public FlowRunOutcome Outcome { get; } = outcome;
     }
 
-    private sealed record ActionInfo(string Name, string Type, JsonObject Definition, IReadOnlyList<string> Loops);
+    private sealed record ActionInfo(string Name, string Type, JsonObject Definition, IReadOnlyList<string> Loops, long UntilCount);
 
     /// <summary>One level of the running loops: a Foreach (with its item), an Until, or a Query's current item (Loop is null).</summary>
     private sealed record Frame(string? Loop, JsonNode? Item, bool HasItem);
@@ -78,6 +78,9 @@ public static class FlowSimulator
             ["ParseJson"] = ["content"],
         };
 
+        private sealed record BlockOrder(Dictionary<string, Dictionary<string, string[]>> After, List<string> Names);
+
+        private readonly Dictionary<JsonObject, BlockOrder> _blocks = [];
         private readonly Dictionary<string, ActionInfo> _actions = [];
         private readonly Dictionary<string, List<ActionCall>> _calls = [];
         private readonly List<string> _order = [];
@@ -95,7 +98,8 @@ public static class FlowSimulator
         {
             try
             {
-                var actions = Field<JsonObject>(definition, "actions", "The flow");
+                var actions = Field<JsonObject>(definition, "actions", "The flow")
+                    ?? throw new RunStop(FlowRunOutcome.Unsupported, "The flow has no 'actions' object.");
                 Index(actions, []);
                 CheckMocks();
                 if (TriggerSkipsRun())
@@ -265,16 +269,26 @@ public static class FlowSimulator
 
         private static bool TakesMock(ActionInfo action) => MockedTypes.Contains(action.Type) || StaticResultOn(action.Definition);
 
-        private void Index(JsonObject? block, IReadOnlyList<string> loops, int depth = 0)
+        private void Index(JsonObject block, IReadOnlyList<string> loops, int depth = 0)
         {
-            foreach (var (name, node) in block ?? new JsonObject())
+            foreach (var (name, node) in block)
             {
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, "An action has a blank name.");
+                }
+
                 if (node is not JsonObject action)
                 {
                     throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' is not an object.");
                 }
 
-                var type = Str(action["type"]) ?? "";
+                var type = Str(action["type"]);
+                if (string.IsNullOrWhiteSpace(type))
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has no valid 'type' string.");
+                }
+
                 if (string.Equals(type, "InitializeVariable", StringComparison.OrdinalIgnoreCase) && depth > 0)
                 {
                     // https://learn.microsoft.com/en-us/power-automate/create-variable-store-values: global/top level only.
@@ -290,7 +304,18 @@ public static class FlowSimulator
                     throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' ({type}) has no 'actions' object.");
                 }
 
-                if (!_actions.TryAdd(name, new ActionInfo(name, type, action, loops)))
+                if (type is "If" or "Until" && action["expression"] is null)
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' ({type}) has no 'expression'.");
+                }
+
+                if (type == "Foreach" && action["foreach"] is null)
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' (Foreach) has no 'foreach' input.");
+                }
+
+                var untilCount = type == "Until" ? ReadUntilCount(action, name) : 0;
+                if (!_actions.TryAdd(name, new ActionInfo(name, type, action, loops, untilCount)))
                 {
                     throw new RunStop(FlowRunOutcome.Unsupported, $"The flow has two actions named '{name}'.");
                 }
@@ -361,6 +386,9 @@ public static class FlowSimulator
                     Index(inner, type is "Foreach" or "Until" ? [.. loops, name] : loops, depth + 1);
                 }
             }
+
+            // Resolve dependencies even for blocks a trigger, mock, branch or Terminate will skip.
+            _blocks.Add(block, OrderBlock(block));
         }
 
         private void CheckMocks()
@@ -593,12 +621,10 @@ public static class FlowSimulator
             }
         }
 
-        /// <summary>Runs a block of actions and returns its status.</summary>
-        private string RunBlock(JsonObject? block)
+        private static BlockOrder OrderBlock(JsonObject block)
         {
-            block ??= [];
             var after = block.ToDictionary(p => p.Key, p => ReadRunAfter(block, p.Key, (JsonObject)p.Value!));
-            var done = new Dictionary<string, string>();
+            var order = new List<string>(block.Count);
 
             // Kahn's algorithm: the ready set is ordered by definition index, so the first ready action in definition order still goes first.
             var names = block.Select(p => p.Key).ToList();
@@ -614,11 +640,46 @@ public static class FlowSimulator
             }
 
             var ready = new SortedSet<int>(Enumerable.Range(0, names.Count).Where(i => unmetCount[i] == 0));
-            var timeoutOnly = new HashSet<string>();
-            while (!_ended && ready.Count > 0)
+            while (ready.Count > 0)
             {
-                var next = names[ready.Min];
-                ready.Remove(ready.Min);
+                var next = ready.Min;
+                ready.Remove(next);
+                order.Add(names[next]);
+                foreach (var dependent in dependents[next])
+                {
+                    if (--unmetCount[dependent] == 0)
+                    {
+                        ready.Add(dependent);
+                    }
+                }
+            }
+
+            if (order.Count != names.Count)
+            {
+                var pending = names.Where((_, i) => unmetCount[i] > 0);
+                throw new RunStop(FlowRunOutcome.Unsupported, $"The runAfter of {string.Join(", ", pending.Select(n => $"'{n}'"))} forms a cycle.");
+            }
+
+            return new BlockOrder(after, order);
+        }
+
+        /// <summary>Runs a block of actions and returns its status.</summary>
+        private string RunBlock(JsonObject? block)
+        {
+            if (block is null)
+            {
+                return "Succeeded";
+            }
+
+            var (after, order) = _blocks[block];
+            var done = new Dictionary<string, string>();
+            var timeoutOnly = new HashSet<string>();
+            foreach (var next in order)
+            {
+                if (_ended)
+                {
+                    break;
+                }
 
                 // Learn doesn't say whether a container that failed only through a timeout is Failed or TimedOut, so a handler must list both.
                 if (after[next].OrderBy(p => p.Key, StringComparer.Ordinal).FirstOrDefault(p => timeoutOnly.Contains(p.Key) && p.Value.Contains("Failed") != p.Value.Contains("TimedOut")) is { Key: { } container, Value: { } statuses })
@@ -641,25 +702,14 @@ public static class FlowSimulator
                     SkipAction(next, (JsonObject)block[next]!, RunAfterNotMet(unmet.Key, unmet.Value, done[unmet.Key]));
                     done[next] = "Skipped";
                 }
+            }
 
-                foreach (var dependent in dependents[index[next]])
+            if (_ended)
+            {
+                foreach (var (name, action) in block.Where(p => !done.ContainsKey(p.Key)))
                 {
-                    if (--unmetCount[dependent] == 0)
-                    {
-                        ready.Add(dependent);
-                    }
+                    SkipAction(name, (JsonObject)action!, null);
                 }
-            }
-
-            var pending = block.Where(p => !done.ContainsKey(p.Key)).ToList();
-            if (!_ended && pending.Count > 0)
-            {
-                throw new RunStop(FlowRunOutcome.Unsupported, $"The runAfter of {string.Join(", ", pending.Select(p => $"'{p.Key}'"))} forms a cycle.");
-            }
-
-            foreach (var (name, action) in pending)
-            {
-                SkipAction(name, (JsonObject)action!, null);
             }
 
             // An action that ended Failed or TimedOut is handled when an action of the block that ran (not Skipped) lists that same status for it.
@@ -680,6 +730,11 @@ public static class FlowSimulator
                 }
 
                 var list = (statuses as JsonArray ?? throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has 'runAfter' for '{predecessor}' that is not an array of statuses.")).Select(Str).ToArray();
+                if (list.Length == 0)
+                {
+                    throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' lists no 'runAfter' status for '{predecessor}'.");
+                }
+
                 foreach (var status in list.Where(s => s is null || !Statuses.Contains(s)))
                 {
                     throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has the runAfter status '{status}' for '{predecessor}'; use Succeeded, Failed, Skipped or TimedOut.");
@@ -1021,13 +1076,22 @@ public static class FlowSimulator
             return Status(Contained(failed ? "Failed" : timedOut ? "TimedOut" : "Succeeded"));
         }
 
+        private static long ReadUntilCount(JsonObject action, string name)
+        {
+            if (Field<JsonObject>(action, "limit", $"Action '{name}'") is not { } limit || !limit.ContainsKey("count"))
+            {
+                return 60;
+            }
+
+            return ExpressionFunctions.TryLong(limit["count"], out var count) && count >= 0
+                ? count
+                : throw new RunStop(FlowRunOutcome.Unsupported, $"Action '{name}' has 'limit.count' that is not a non-negative integer.");
+        }
+
         private ActionCall Until(ActionInfo action)
         {
-            var limit = Field<JsonObject>(action.Definition, "limit", $"Action '{action.Name}'") is { } l && l.ContainsKey("count")
-                ? ExpressionFunctions.TryLong(l["count"], out var count) ? count : throw new UnsupportedException("its 'limit.count' is not an integer.")
-                : 60;
             var status = "Succeeded";
-            for (long i = 0; i < limit && !_ended; i++)
+            for (long i = 0; i < action.UntilCount && !_ended; i++)
             {
                 Tick();
                 _frames.Add(new Frame(action.Name, null, false));

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 5,
   "tool": "<tool>",
   "plannedBy": null,
   "target": "Contoso Test",
@@ -12,7 +12,10 @@
         "zipSha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "settings": "PowerOpsSeed.settings.json",
         "settingsSha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "tableCoverage": "complete",
+        "tableIdentitySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "reviewSha256": null
       }
     ],
     "dependencies": []
@@ -60,10 +63,10 @@
     },
     {
       "solution": "PowerOpsSeed",
-      "kind": "components-not-checked",
+      "kind": "tables-checked",
       "severity": "info",
       "subject": "1 table(s)",
-      "message": "The target solution holds 1 table(s); the zip names them by schema name and the target by id, so their deletion is checked by count only and one replaced under another name is not seen."
+      "message": "Compared installed table identities with the zip. Missing from the zip: 0."
     }
   ]
 }

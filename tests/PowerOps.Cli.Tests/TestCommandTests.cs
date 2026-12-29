@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text;
 
 using PowerOps.Tests.Shared;
@@ -54,6 +55,95 @@ public class TestCommandTests : IDisposable
     private const string Assertions = """[{"kind":"runStatus","equals":"Succeeded"}]""";
 
     // Passing
+
+    [Theory]
+    [InlineData("solution")]
+    [InlineData("tests")]
+    [InlineData("directory")]
+    [InlineData("file")]
+    public void A_link_cannot_silently_select_or_reduce_the_suite(string kind)
+    {
+        var tests = CopyOf(SeedTests, "cases");
+        var solution = Seed;
+        var outside = Folder("outside");
+        var untrusted = Path.Combine(outside, "private.flowtest.json");
+        File.WriteAllText(untrusted, "private-marker");
+        var link = Path.Combine(_temp, "linked");
+        switch (kind)
+        {
+            case "solution":
+                Links.Create(link, Seed, folder: true);
+                solution = link + Path.DirectorySeparatorChar;
+                break;
+            case "tests":
+                Links.Create(link, tests, folder: true);
+                tests = link + Path.DirectorySeparatorChar;
+                break;
+            case "directory":
+                Links.Create(Path.Combine(tests, "other"), outside, folder: true);
+                break;
+            case "file":
+                Links.Create(Path.Combine(tests, "more.FLOWTEST.JSON"), untrusted);
+                break;
+        }
+
+        RefuseIncomplete(solution, tests, "link");
+    }
+
+    private void RefuseIncomplete(string solution, string tests, string reason)
+    {
+        var report = Path.Combine(_temp, "prior.json");
+        File.WriteAllText(report, "keep");
+        var (code, stdout, stderr) = Run(solution, "--tests", tests, "--format", "json", "--out", report);
+        Assert.Equal(3, code);
+        Assert.Empty(stdout);
+        Assert.Contains(reason, stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("private-marker", stderr);
+        Assert.Equal("keep", File.ReadAllText(report));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [UnsupportedOSPlatform("windows")]
+    public void A_directory_we_cannot_list_makes_discovery_incomplete(bool underTests)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The mode-zero permission check needs a Unix filesystem.");
+
+        var cases = CopyOf(SeedTests, "cases");
+        var scan = Folder("scan");
+        CopyOf(Seed, Path.Combine("scan", "sol"));
+        var path = Directory.CreateDirectory(Path.Combine(underTests ? cases : scan, "private")).FullName;
+        var mode = File.GetUnixFileMode(path);
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.None);
+            try
+            {
+                Directory.GetFileSystemEntries(path);
+                Assert.Skip("This account can list mode-zero directories.");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                RefuseIncomplete(scan, cases, "read");
+            }
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, mode);
+        }
+    }
+
+    [Fact]
+    public void Build_directory_links_are_still_excluded_from_discovery()
+    {
+        var cases = CopyOf(SeedTests, "cases");
+        Links.Create(Path.Combine(cases, "node_modules"), SeedTests, folder: true);
+        var (code, output, error) = Run(Seed, "--tests", cases);
+        Assert.Equal(0, code);
+        Assert.Empty(error);
+        Assert.Contains("2 tests: 2 passed", output);
+    }
 
     [Fact]
     public void The_seed_tests_pass()
@@ -198,7 +288,24 @@ public class TestCommandTests : IDisposable
         Assert.Contains("FAIL build-request-cancellation-cancelled.flowtest.json: BuildRequestCancellation", output);
         Assert.Contains("  assertion 1, inputs of List_records at [\"parameters\",\"$filter\"]: ", output);
         Assert.Contains("PASS build-request-cancellation-other-status.flowtest.json", output);
-        Assert.Contains("5 tests: 4 passed, 1 failed, 0 unmocked, 0 unsupported", output);
+        Assert.Contains("FAIL build-request-cancellation-without-environment.flowtest.json", output);
+        Assert.Contains("6 tests: 4 passed, 2 failed, 0 unmocked, 0 unsupported", output);
+    }
+
+    [Theory]
+    [InlineData("809060006", "809060001", "FAIL", "item/cat_buildstatus")]
+    [InlineData("greater", "greaterOrEquals", "UNMOCKED", "Delete_Environment")]
+    public void The_cancellation_tests_detect_a_wrong_write_or_an_empty_environment_delete(string before, string after, string result, string signal)
+    {
+        var alm = CopyOf(Alm, "alm");
+        Edit(alm, "BuildRequestCancellation-*.json", text => text.Replace(before, after, StringComparison.Ordinal));
+
+        var (code, output, err) = Run(alm, "--tests", AlmTests);
+
+        Assert.Equal(1, code);
+        Assert.Empty(err);
+        Assert.Contains($"{result} build-request-cancellation-without-environment.flowtest.json", output);
+        Assert.Contains(signal, output);
     }
 
     [Fact]

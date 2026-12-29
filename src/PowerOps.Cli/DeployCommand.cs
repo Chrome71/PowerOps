@@ -16,7 +16,7 @@ public static class DeployCommand
 {
     private const int UsageError = 2;
     private const int InternalError = 3;
-    private const long MaxSettingsBytes = 1024 * 1024;
+    internal const long MaxSettingsBytes = 1024 * 1024;
     private const string SettingsSuffix = ".settings.json";
 
     /// <summary>Half of both clients' default hook timeout of 600 seconds.</summary>
@@ -40,7 +40,7 @@ public static class DeployCommand
         Func<string, Guid, IReadOnlyList<string>, IReadOnlyList<(string SchemaName, bool PublishedOn)>>? deployAgents = null)
     {
         var folder = new Argument<string>("folder") { Description = "A folder of exported solution zips, each with an optional <zip name>.settings.json beside it." };
-        var targetOption = new Option<string?>("--target") { Description = "The environment to plan against (an id or URL, as pac --environment). Never printed." };
+        var targetOption = new Option<string?>("--target") { Description = "Required. The environment to plan against (an id or URL, as pac --environment). Never printed." };
         var save = new Option<string?>("--save") { Description = "Also write the JSON report (the plan file) here, whatever --format is." };
         var format = new Option<string>("--format") { Description = "Report format.", DefaultValueFactory = _ => "text" };
         format.AcceptOnlyFromAmong("text", "json", "markdown");
@@ -61,13 +61,13 @@ public static class DeployCommand
         Func<string, Guid, IReadOnlyList<string>, IReadOnlyList<(string SchemaName, bool PublishedOn)>>? deployAgents)
     {
         var planFile = new Argument<string>("plan-file") { Description = "A plan file written by deploy plan --save. The zips and settings files are read from its folder." };
-        var targetOption = new Option<string?>("--target") { Description = "The environment the plan was made for (an id or URL, as pac --environment). The plan file's target is the environment's display name, which this doesn't take. Never printed." };
+        var targetOption = new Option<string?>("--target") { Description = "Required. The environment the plan was made for (an id or URL, as pac --environment). The plan file's target is the environment's display name, which this doesn't take. Never printed." };
         var apply = new Option<bool>("--apply") { Description = "Import the solutions. Without it the command is a dry run that writes nothing but a temp folder for a zip's pac solution unpack, which is then deleted." };
         var format = new Option<string>("--format") { Description = "Report format.", DefaultValueFactory = _ => "text" };
         format.AcceptOnlyFromAmong("text", "json");
         var outFile = new Option<string?>("--out") { Description = "Write the report here instead of stdout." };
         var githubRun = new Option<string?>("--github-run") { Description = "For the GitHub Action: its run, attempt and environment (1 to 500 characters, no control or format character). Recorded as the report's executor action and, with --apply, as the approval's receipt; not checked." };
-        var requireReviews = new Option<bool>("--require-reviews") { Description = "Refuse, before any import, unless for each zip the plan imports one plan folder under docs/plans holds a verify.md and a security-solution.md, from a plan with a valid sign-off, that are both ready, were written for the plan's current hash, list no open High finding, record that zip's SHA-256 as their solution-hash, or as their deploy-hash with a solution-hash that equals the digest of the zip's pac solution unpack, and record the SHA-256 of the zip's settings file as their settings-hash (none, or no settings-hash line, when the zip has no settings file). Without it the same check only warns." };
+        var requireReviews = new Option<bool>("--require-reviews") { Description = "Require signed release checks, fresh review, verification and security evidence bound to the saved preview, and a complete ZIP analysis before any import. Without this option the manual CLI path is unguarded." };
         var command = new Command("apply", "Plan again against the target, refuse when an input of the plan changed since the review (a zip, a settings file, the target environment, its solution state or a dependency's version), then import the zips in plan order through pac (only with --apply).")
         {
             planFile, targetOption, apply, format, outFile, githubRun, requireReviews,
@@ -92,12 +92,18 @@ public static class DeployCommand
         return root;
     }
 
+    private sealed record Proofs
+    {
+        public Dictionary<string, string?> Digests { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Func<bool>> Current { get; } = new(StringComparer.Ordinal);
+    }
+
     // Writes `warning: <zip>: <sentence>` for each imported zip, in plan order, that no plan folder's two reports cover (and with `evidence`, its `note:` lines,
     // and a `note:` for a zip whose covering folder links both reports through their deploy-hash).
     // Returns null when every one is covered, else the refusal message of --require-reviews. With no docs/plans nothing is written.
     // `left` is the time the gate has left, null outside it.
     private static string? WarnUnreviewed(
-        string folder, IReadOnlyList<DeployZip> zips, IReadOnlyList<ImportStep> imports, TextWriter error, bool evidence, Func<IReadOnlyList<string>, TimeSpan, PacResult> pac, Func<TimeSpan>? left)
+        string folder, Prepared prepared, IReadOnlyList<ImportStep> imports, Proofs? proofs, TextWriter error, bool evidence, Func<IReadOnlyList<string>, TimeSpan, PacResult> pac, Func<TimeSpan>? left)
     {
         const string NoPlans = "no docs/plans folder at or above the plan file's folder, so no review covers the zips; nothing was imported.";
         if (PlansRoot(folder) is not { } root)
@@ -123,10 +129,30 @@ public static class DeployCommand
         }
 
         // A zip is unpacked only when a report names it as its deploy-hash, so plans without such a report call no pac.
-        var checks = imports.Select(i => zips.First(z => z.File == i.Zip))
-            .Select(z => (Zip: z, Unpack: DeployReviews.NeedsUnpack(plans, z.Sha256) ? Unpack(Path.Combine(folder, z.File), z.Solution.Managed, pac, left) : null))
-            .Select(c => (c.Zip, c.Unpack, Problem: DeployReviews.Problem(plans, c.Zip.Sha256, c.Unpack, c.Zip.SettingsSha256)))
-            .ToList();
+        var checks = imports.Select(step =>
+        {
+            var zip = prepared.Zips.First(z => z.File == step.Zip);
+            var unpack = DeployReviews.NeedsUnpack(plans, zip.Sha256) ? Unpack(Path.Combine(folder, zip.File), zip.Solution.Managed, pac, left) : null;
+            var problem = DeployReviews.Problem(plans, zip.Sha256, unpack, zip.SettingsSha256);
+            if (proofs is not null && problem is null)
+            {
+                var cover = DeployReviews.Cover(plans, zip.Sha256, unpack, zip.SettingsSha256)!;
+                var action = prepared.Plan.Solutions.Single(s => s.Zip == zip.File).Action;
+                ReleaseCheck Review() => DeployRelease.Check(root, cover.Plan, zip, unpack, action);
+                var review = Review();
+                if (review.Sha256 is { } hash)
+                {
+                    proofs.Digests.Add(zip.File, hash);
+                    proofs.Current.Add(zip.File, () => Review().Sha256 == hash);
+                }
+                else
+                {
+                    problem = $"docs/plans/{cover.Plan}: {review.Problem}";
+                }
+            }
+
+            return (Zip: zip, Unpack: unpack, Problem: problem);
+        }).ToList();
         var open = checks.Where(c => c.Problem is not null).Select(c => (c.Zip, c.Problem)).ToList();
         var notes = evidence && open.Count > 0 ? DeployReviews.Evidence(root, plans, [.. open.Select(o => o.Zip)]) : null;
         foreach (var (zip, unpack, problem) in checks)
@@ -175,6 +201,11 @@ public static class DeployCommand
             var unpacked = Path.Combine(temp, "solution");
             // The zip's own type: pac refuses a managed zip unpacked as Unmanaged.
             var result = pac(["solution", "unpack", "--zipfile", Path.GetFullPath(zip), "--folder", unpacked, "--packagetype", managed ? "Managed" : "Unmanaged"], timeout);
+            if (result.Refused)
+            {
+                return new ZipUnpack(null, result.Stderr);
+            }
+
             if (!result.Started)
             {
                 return new ZipUnpack(null, "pac was not found");
@@ -191,8 +222,9 @@ public static class DeployCommand
             }
 
             // An unpack with no file would hash as empty input, which a report could claim.
-            var manifest = Manifest.Read(unpacked);
-            return manifest.Files.Count == 0 ? new ZipUnpack(null, Unreadable) : new ZipUnpack(manifest.Digest, null);
+            var skipped = new List<string>();
+            var manifest = Manifest.Read(unpacked, skipped);
+            return manifest.Files.Count == 0 || skipped.Count != 0 ? new ZipUnpack(null, Unreadable) : new ZipUnpack(manifest.Digest, null);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
@@ -230,7 +262,7 @@ public static class DeployCommand
         }
 
         // The zips and settings files of the folder, listed before the refusals and before the target read; a report written into the folder is not one of them.
-        var inputs = FolderInputs(folder);
+        var inputs = FolderInputs(folder, save is not null || outFile is not null);
         foreach (var (name, value) in new[] { ("--save", save), ("--out", outFile) })
         {
             if (value is not null && Directory.Exists(value))
@@ -257,8 +289,10 @@ public static class DeployCommand
         }
 
         var result = prepared.Plan;
-        // Advisory here: changes neither the plan nor the exit code.
-        WarnUnreviewed(folder, prepared.Zips, DeployApply.Imports(result, prepared.Zips), error, evidence: true, pac, left: null);
+        // A diagnostic preview may still be saved. Only eligible reviews earn a digest.
+        var proofs = new Proofs();
+        WarnUnreviewed(folder, prepared, DeployApply.Imports(result, prepared.Zips), proofs, error, evidence: true, pac, left: null);
+        result = DeployPlan.WithReviews(result, prepared.Target.Id, proofs.Digests);
 
         // deploy apply reads the zips from the plan file's own folder (as at ReadyPlan); the line names no path, and the file is still written.
         // shortcut: two spellings through a linked folder are compared as text; resolve both as SafeWrite does if that is ever needed.
@@ -305,6 +339,8 @@ public static class DeployCommand
     }
 
     // The plan file read of `deploy apply` and of the MCP tool deploy_apply, under the same rules; null after an error line.
+    internal static string? PreviewHash(string planFile) => HashRegularFile(planFile, MaxSettingsBytes);
+
     internal static PlanFileRead? ReadPlanFile(string planFile, string tool, TextWriter error)
     {
         try
@@ -357,7 +393,7 @@ public static class DeployCommand
         [.. plan.Solutions.Select(s => new AppliedSolution(s.Order, s.Solution, s.Zip, s.Action, import(s), null))];
 
     /// <summary>What the dry run of <c>deploy apply</c> found when nothing stops the import: the plan against the target now, and the imports and flows it holds.</summary>
-    private sealed record Ready(string Folder, ReviewedPlan Reviewed, Prepared Now, IReadOnlyList<ImportStep> Imports, IReadOnlyList<FlowRef> FlowRefs);
+    private sealed record Ready(string Folder, ReviewedPlan Reviewed, Prepared Now, IReadOnlyList<ImportStep> Imports, IReadOnlyList<FlowRef> FlowRefs, Proofs? Proofs, string? FileHash);
 
     /// <summary>How the dry run stopped: the exit code and, when <paramref name="Name"/> is not null, the report that <c>deploy apply</c> writes for it. With a null name only error lines were written.</summary>
     private sealed record Stopped(int Code, string? Name = null, string Hash = "", string Status = "", string? Message = null, IReadOnlyList<AppliedSolution>? Solutions = null);
@@ -376,6 +412,7 @@ public static class DeployCommand
         }
 
         var folder = Path.GetDirectoryName(Path.GetFullPath(planFile))!;
+        var fileHash = requireReviews ? PreviewHash(planFile) : null;
         if (ReadPlanFile(planFile, tool, error) is not { } reviewedRead)
         {
             return (null, new Stopped(InternalError));
@@ -397,16 +434,21 @@ public static class DeployCommand
             return (null, new Stopped(code));
         }
 
-        var plan = now.Plan;
+        // Reconstruct the reviewed hash before any unpack. The recorded digests are untrusted until
+        // the second comparison below binds them to freshly checked reports and the actual imports.
+        var saved = reviewed.Inputs.Zips.ToDictionary(z => z.Zip, z => z.ReviewSha256, StringComparer.Ordinal);
+        var plan = DeployPlan.WithReviews(now.Plan, now.Target.Id, saved);
+        now = now with { Plan = plan };
         if (!string.Equals(plan.Target, reviewed.Target, StringComparison.Ordinal))
         {
             error.WriteLine($"error: the plan was made for {Clean(reviewed.Target)}, --target is {Clean(plan.Target)}; nothing was imported");
             return (null, new Stopped(UsageError));
         }
 
-        if (plan.Hash != reviewed.Hash)
+        var changed = DeployApply.ChangedInput(reviewed.Inputs, plan.Inputs);
+        if (plan.Hash != reviewed.Hash || changed is not null)
         {
-            var why = DeployApply.ChangedInput(reviewed.Inputs, plan.Inputs) ?? DeployApply.InputsEqualMessage;
+            var why = changed ?? DeployApply.InputsEqualMessage;
             return (null, new Stopped(1, plan.Target, reviewed.Hash, ApplyStatus.Refused, $"{why}; nothing was imported. Plan again and review the new plan.", Rows(plan, _ => ImportStatus.NotRun)));
         }
 
@@ -434,12 +476,30 @@ public static class DeployCommand
         }
 
         // After the re-plan: only the fresh plan says which zips are imported, since the plan file's actions are not covered by its hash. With no import nothing is looked for.
-        if (imports.Count > 0 && WarnUnreviewed(folder, now.Zips, imports, error, evidence: false, pac, left) is { } unreviewed && requireReviews)
+        var proofs = requireReviews ? new Proofs() : null;
+        if (imports.Count > 0 && WarnUnreviewed(folder, now, imports, proofs, error, evidence: false, pac, left) is { } unreviewed && requireReviews)
         {
             return (null, new Stopped(1, plan.Target, reviewed.Hash, ApplyStatus.Refused, unreviewed, Rows(plan, _ => ImportStatus.NotRun)));
         }
 
-        return (new Ready(folder, reviewed, now, imports, flowRefs), null);
+        if (proofs is not null)
+        {
+            if (!reviewed.Steps.OrderBy(s => s.Order).SequenceEqual(plan.Solutions.Select(PreviewStep.From)))
+            {
+                return (null, new Stopped(1, plan.Target, reviewed.Hash, ApplyStatus.Refused,
+                    "the recorded import actions differ from the fresh plan; nothing was imported. Regenerate the preview.", Rows(plan, _ => ImportStatus.NotRun)));
+            }
+
+            var verified = DeployPlan.WithReviews(plan, now.Target.Id, proofs.Digests);
+            var stale = DeployApply.ChangedInput(reviewed.Inputs, verified.Inputs);
+            if (stale is not null || verified.Hash != reviewed.Hash || Changed(planFile, fileHash, MaxSettingsBytes))
+            {
+                return (null, new Stopped(1, plan.Target, reviewed.Hash, ApplyStatus.Refused,
+                    $"{stale ?? "the preview changed during verification"}; nothing was imported. Regenerate the preview after review.", Rows(plan, _ => ImportStatus.NotRun)));
+            }
+        }
+
+        return (new Ready(folder, reviewed, now, imports, flowRefs, proofs, fileHash), null);
     }
 
     private static int Apply(
@@ -451,7 +511,7 @@ public static class DeployCommand
         var problems = new List<string>();
         // The plan file and the zips and settings files beside it, which DryRun reads.
         // A plan file that does not exist is a usage problem below; its folder is not read (GetFullPath throws on an empty path).
-        string[] inputs = File.Exists(planFile) ? [planFile, .. FolderInputs(Path.GetDirectoryName(Path.GetFullPath(planFile)) ?? "")] : [];
+        string[] inputs = File.Exists(planFile) ? [planFile, .. FolderInputs(Path.GetDirectoryName(Path.GetFullPath(planFile)) ?? "", outFile is not null)] : [];
         PlanFileProblems(planFile, target, problems);
         // The value is not echoed: it lands in a report.
         if (githubRun is not null && (githubRun.Length is 0 or > 500 || githubRun.EnumerateRunes().Any(r => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.PrivateUse)))
@@ -479,6 +539,8 @@ public static class DeployCommand
 
         var tool = AnalyzeCommand.ToolVersion();
         var progress = format == "json" ? error : output;
+        // A claimed automation route cannot fall back to the manual CLI path by dropping a flag.
+        var guarded = requireReviews || githubRun is not null || approvedHash is not null || mcp;
 
         // As the caller reports it. `form` is true only for the in-process entry that passes the approved hash.
         var executor = githubRun is not null ? ApplyExecutor.Action : mcp ? ApplyExecutor.Mcp : ApplyExecutor.Cli;
@@ -492,7 +554,7 @@ public static class DeployCommand
         int Finish(int code, string name, string hash, string status, string? message, IReadOnlyList<AppliedSolution> solutions, IReadOnlyList<AppliedFlow> flows, IReadOnlyList<AppliedAgent>? agents = null)
         {
             var report = new StringWriter();
-            var result = new DeployApplyResult(tool, apply, name, hash, status, message, appliedAt, executor, approval, solutions, flows, agents ?? [], agentsReadAt);
+            var result = new DeployApplyResult(tool, apply, name, hash, status, message, appliedAt, executor, guarded && status == ApplyStatus.Refused ? null : approval, solutions, flows, agents ?? [], agentsReadAt);
             if (format == "json")
             {
                 DeployApplyReport.WriteJson(result, report);
@@ -504,7 +566,17 @@ public static class DeployCommand
 
             if (outFile is not null)
             {
-                SafeWrite.WriteText(outFile, report.ToString(), inputs);
+                try
+                {
+                    SafeWrite.WriteText(outFile, report.ToString(), inputs);
+                }
+                catch (Exception ex) when (appliedAt is not null && ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    // The output path can change after preflight. Never redirect the private report to a job log.
+                    var rows = string.Join(", ", solutions.Select(s => $"{s.Order}={s.Import}"));
+                    error.WriteLine($"error: could not save the recovery report. Import states in plan order are {Clean(rows)}. Check the target's import history before trying again.");
+                    return InternalError;
+                }
             }
             else
             {
@@ -514,13 +586,13 @@ public static class DeployCommand
             return code;
         }
 
-        var (ready, stop) = DryRun(planFile, target, problems, tool, error, read, requireReviews, pac, approvedHash, hintPlanTarget: true);
+        var (ready, stop) = DryRun(planFile, target, problems, tool, error, read, guarded, pac, approvedHash, hintPlanTarget: true);
         if (stop is not null)
         {
             return stop.Name is null ? stop.Code : Finish(stop.Code, stop.Name, stop.Hash, stop.Status, stop.Message, stop.Solutions!, []);
         }
 
-        var (folder, reviewed, now, imports, flowRefs) = ready!;
+        var (folder, reviewed, now, imports, flowRefs, proofs, fileHash) = ready!;
         var plan = now.Plan;
 
         var planned = flowRefs.Select(f => new AppliedFlow(f.Solution, f.Flow.Name, f.Flow.ExpectedState, null)).ToList();
@@ -539,11 +611,11 @@ public static class DeployCommand
         progress.Write(SettingsApplyReport.Header(Clean(plan.Target)));
         var state = new Dictionary<int, string>();
         int? pacExit = null;
-        (string Text, bool TimedOut)? failure = null;
+        (string Text, bool Unknown)? failure = null;
         foreach (var step in imports)
         {
             failure = Import(step);
-            state[step.Order] = failure is null ? ImportStatus.Ok : failure.Value.TimedOut ? ImportStatus.Unknown : ImportStatus.Failed;
+            state[step.Order] = failure is null ? ImportStatus.Ok : failure.Value.Unknown ? ImportStatus.Unknown : ImportStatus.Failed;
             if (failure is not null)
             {
                 break;
@@ -559,9 +631,10 @@ public static class DeployCommand
         if (failure is not null)
         {
             var did = imports.Where(i => state.GetValueOrDefault(i.Order) == ImportStatus.Ok).Select(i => i.Solution).ToList();
-            var after = failure.Value.TimedOut
+            var after = failure.Value.Unknown
                 ? did.Count == 0 ? "No import before it finished." : $"Imported before it: {string.Join(", ", did)}."
-                : did.Count == 0 ? "Nothing was imported." : $"Imported: {string.Join(", ", did)}.";
+                : did.Count > 0 ? $"Imported: {string.Join(", ", did)}."
+                : pacExit.HasValue ? "No earlier import finished." : "Nothing was imported.";
             return Finish(InternalError, plan.Target, reviewed.Hash, ApplyStatus.Failed, $"{failure.Value.Text} There is no rollback. {after}", Done(), [], ReadAgents());
         }
 
@@ -574,15 +647,16 @@ public static class DeployCommand
         try
         {
             second = read(target!, [.. now.Zips.Select(z => z.Solution.UniqueName)], DeployPlan.TargetDependencies(now.Zips.Select(z => z.Solution)));
+            if (second.Id != now.Target.Id)
+            {
+                throw new DriftReadException("the read-back environment id differs from the import target.");
+            }
+
+            CheckSnapshots(second, now.Zips);
         }
         catch (Exception ex)
         {
             // Whatever the read throws, the imports stand and the report must still be written; only powerops' own read message is quoted.
-            if (ex is DriftReadException drift)
-            {
-                Forward(error, drift.Forwarded);
-            }
-
             var why = ex is DriftReadException d ? $": {d.Message}" : ".";
             return Finish(InternalError, plan.Target, reviewed.Hash, ApplyStatus.Imported, $"The imports succeeded. Reading the target again failed{why}", Done(), planned, ReadAgents());
         }
@@ -612,18 +686,13 @@ public static class DeployCommand
             }
             catch (Exception ex)
             {
-                if (ex is DriftReadException drift)
-                {
-                    Forward(error, drift.Forwarded);
-                }
-
                 error.WriteLine($"warning: the agent read-back failed: {(ex is DriftReadException d ? Clean(d.Message) : "failed.")}");
                 return [.. DeployApply.AgentsAfter(expected, null)];
             }
         }
 
-        // The failure message of one import (and whether it timed out), or null when it went through; hashes both files again first.
-        (string Text, bool TimedOut)? Import(ImportStep step)
+        // The failure message and whether the outcome is unknown. Check each file again before dispatch.
+        (string Text, bool Unknown)? Import(ImportStep step)
         {
             var input = plan.Inputs.Zips.First(z => z.Zip == step.Zip);
             var zip = Path.Combine(folder, step.Zip);
@@ -634,9 +703,24 @@ public static class DeployCommand
                 return ($"{changed} changed after the re-plan read it, so it was not imported.", false);
             }
 
+            if (proofs is not null && (Changed(planFile, fileHash, MaxSettingsBytes) || !proofs.Current[step.Zip]()))
+            {
+                return ($"The preview or review evidence for {Clean(step.Zip)} changed after verification. This import did not start.", false);
+            }
+
             progress.WriteLine($"importing {step.Order} {Clean(step.Solution)} ({Clean(step.Zip)})");
             progress.Flush();
-            var result = pac(SettingsCommand.ImportArguments(now.Target.Id.ToString("D"), zip, settings, step.StageAndUpgrade), SettingsCommand.ImportTimeout);
+            var args = SettingsCommand.ImportArguments(now.Target.Id.ToString("D"), zip, settings, step.StageAndUpgrade);
+            if (SettingsCommand.RunImport(pac, args) is not { } result)
+            {
+                return (SettingsCommand.ImportUnknown, true);
+            }
+
+            if (result.Refused)
+            {
+                return ($"{result.Stderr}. This import did not start.", false);
+            }
+
             if (!result.Started)
             {
                 return ("pac was not found on PATH.", false);
@@ -649,10 +733,8 @@ public static class DeployCommand
 
             if (result.ExitCode != 0)
             {
-                Forward(error, result.Stdout);
-                Forward(error, result.Stderr);
                 pacExit = result.ExitCode;
-                return ($"The import failed (pac exit code {result.ExitCode}); pac's output is on stderr.", false);
+                return (SettingsCommand.ImportFailure(result.ExitCode), false);
             }
 
             progress.WriteLine($"imported {Clean(step.Solution)}");
@@ -879,11 +961,13 @@ public static class DeployCommand
 
     // The SHA-256 of a regular file, or null when it does not exist, is a symbolic link, is not a seekable file (a FIFO), is over the cap or cannot be read.
     // The bytes read must equal the length it reports and be followed by the end of the file, so a device such as /dev/zero (seekable, length 0) is refused too.
-    private static string? HashRegularFile(string path, long maxBytes)
+    internal static bool IsSymlink(string path) => new FileInfo(path).LinkTarget is not null;
+
+    internal static string? HashRegularFile(string path, long maxBytes)
     {
         try
         {
-            if (new FileInfo(path).LinkTarget is not null)
+            if (IsSymlink(path))
             {
                 return null;
             }
@@ -911,14 +995,15 @@ public static class DeployCommand
     }
 
     // True when the file's SHA-256 is not `expected`, or it cannot be read, or it is now over the cap the first read had.
-    private static bool Changed(string path, string? expected, long maxBytes) => HashRegularFile(path, maxBytes) is not { } hash || hash != expected;
+    internal static bool Changed(string path, string? expected, long maxBytes) => HashRegularFile(path, maxBytes) is not { } hash || hash != expected;
 
-    // Another tool's text goes to stderr with every line prefixed, so no line can start with "error:" or "::"; its URLs, ids and addresses are redacted, as a CI log may be public.
-    internal static void Forward(TextWriter error, string? text)
+    // A missing snapshot is a failed read. A valid snapshot can explicitly report that the solution is absent.
+    private static void CheckSnapshots(DeployTarget target, IReadOnlyList<DeployZip> zips)
     {
-        if (!string.IsNullOrEmpty(text))
+        var expected = zips.Select(z => z.Solution.UniqueName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (target.Solutions.Count != expected.Count || target.Solutions.Any(s => !expected.Remove(s.Solution)))
         {
-            text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList().ForEach(l => error.WriteLine("  | " + TextReport.CleanRedacted(l)));
+            throw new DriftReadException("the target did not return one snapshot per requested solution.");
         }
     }
 
@@ -972,6 +1057,8 @@ public static class DeployCommand
             // Build checks every zip (unique name, version, flow ids, settings file) before any read, against a target that holds none of them.
             DeployPlan.Build(loaded, new DeployTarget("", Guid.Empty, [.. loaded.Select(z => new Snapshot("", z.Solution.UniqueName, false, null, null, true, [], [], [], []))], new Dictionary<string, string?>()));
             got = read(target!, [.. loaded.Select(z => z.Solution.UniqueName)], DeployPlan.TargetDependencies(loaded.Select(z => z.Solution)));
+            DriftLiveReader.CheckTargetId(target!, got.Id);
+            CheckSnapshots(got, loaded);
         }
         catch (InvalidDataException ex)
         {
@@ -982,7 +1069,6 @@ public static class DeployCommand
         catch (DriftReadException ex)
         {
             error.WriteLine($"error: --target: {Clean(ex.Message)}");
-            Forward(error, ex.Forwarded);
             if (planTarget is not null && string.Equals(target, planTarget, StringComparison.OrdinalIgnoreCase))
             {
                 error.WriteLine($"error: --target takes the environment's id or URL, as pac --environment does; '{Clean(planTarget)}' is the plan's display name for it");
@@ -1007,10 +1093,32 @@ public static class DeployCommand
         return new Prepared(result, loaded, got);
     }
 
-    // The zips and settings files directly in the folder, as ListZips picks them; none when it is not a folder.
-    private static string[] FolderInputs(string folder) => !Directory.Exists(folder)
-        ? []
-        : [.. Directory.EnumerateFiles(folder).Where(f => f.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || f.EndsWith(SettingsSuffix, StringComparison.OrdinalIgnoreCase))];
+    // Output paths must not overwrite the reports or signed policy that authorized a run.
+    private static string[] FolderInputs(string folder, bool protectReports)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        var inputs = Directory.EnumerateFiles(folder).Where(f => f.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            || f.EndsWith(SettingsSuffix, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (protectReports && PlansRoot(folder) is { } root && PlanChecker.InputPath(root, "docs/plans") is { } plans)
+        {
+            foreach (var sub in Directory.EnumerateDirectories(plans))
+            {
+                foreach (var file in new[] { "plan.md", "review.md", "verify.md", "security-solution.md" })
+                {
+                    if (PlanChecker.InputPath(root, $"docs/plans/{Path.GetFileName(sub)}/{file}") is { } path)
+                    {
+                        inputs.Add(path);
+                    }
+                }
+            }
+        }
+
+        return [.. inputs];
+    }
 
     // The folder's zips in ordinal order; problems are added for every file name, case or link that breaks the rules.
     private static List<(string Name, string Path)> ListZips(string folder, List<string> problems)

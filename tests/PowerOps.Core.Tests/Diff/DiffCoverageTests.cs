@@ -651,6 +651,71 @@ public class DiffCoverageTests
         Assert.Equal([Note], SolutionDiff.Compare(loaded, loaded).NotCompared);
     }
 
+    [Theory]
+    [InlineData(true, "new", ChangeKind.Added)]
+    [InlineData(false, "old", ChangeKind.Removed)]
+    public void An_unmatched_app_with_a_missing_package_reports_the_app_and_its_missing_source(bool adding, string side, ChangeKind kind)
+    {
+        using var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest());
+        var empty = Load(t.Path);
+        t.Write("CanvasApps/a.meta.xml", "<CanvasApp><Name> demo_App </Name><DisplayName>Demo</DisplayName><DocumentUri>/CanvasApps/a.msapp</DocumentUri></CanvasApp>");
+        var missing = Load(t.Path);
+
+        var result = adding ? SolutionDiff.Compare(empty, missing) : SolutionDiff.Compare(missing, empty);
+
+        Assert.False(result.Complete);
+        var change = Assert.Single(result.Changes);
+        Assert.Equal((kind, "canvasApp", "demo_App"), (change.Kind, change.Component, change.Key));
+        Assert.Equal([new UncomparedEntry("file", "CanvasApps/demo_App (source)", side, 1)], result.Uncompared);
+        Assert.Contains("demo_App", Assert.Single(result.NotCompared));
+        Assert.Contains(side, Assert.Single(result.NotCompared));
+        Assert.True(SolutionDiff.Compare(empty, Canvas("1", "source")).Complete);
+    }
+
+    [Theory]
+    [InlineData("pointer")]
+    [InlineData("header")]
+    [InlineData("editor")]
+    public void A_package_with_no_app_source_names_its_app_as_well_as_the_uncompared_binary(string kind)
+    {
+        using var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("CanvasApps/demo.meta.xml", "<CanvasApp><Name> demo_app </Name><DisplayName>Demo</DisplayName><DocumentUri>/CanvasApps/a.msapp</DocumentUri></CanvasApp>");
+        if (kind == "pointer")
+        {
+            t.Write("CanvasApps/a.msapp", "version https://git-lfs.github.com/spec/v1");
+        }
+        else
+        {
+            SolutionZip.Msapp(Path.Combine(t.Path, "CanvasApps", "a.msapp"),
+                kind == "header" ? ("Header.json", "{}") : ("Src/_EditorState.pa.yaml", "EditorState: 1"));
+        }
+
+        var app = Load(t.Path);
+        var result = SolutionDiff.Compare(app, app);
+
+        Assert.False(result.Complete);
+        Assert.Empty(result.Changes);
+        Assert.Contains(new UncomparedEntry("file", "CanvasApps/demo_app (source)", "both", 1), result.Uncompared);
+        Assert.Contains(result.Uncompared, e => e.Source == "CanvasApps/");
+        Assert.Equal(["CanvasApps/a.msapp"], app.CanvasAppsWithoutSource);
+    }
+
+    [Fact]
+    public void A_damaged_package_member_keeps_formula_findings_but_no_partial_digest()
+    {
+        using var t = new TempFolder().Write("Other/Solution.xml", SolutionXml.Manifest())
+            .Write("CanvasApps/demo.meta.xml", "<CanvasApp><Name>app</Name><DocumentUri>/CanvasApps/a.msapp</DocumentUri></CanvasApp>");
+        SolutionZip.Msapp(Path.Combine(t.Path, "CanvasApps", "a.msapp"),
+            ("Src/App.pa.yaml", "App:\n  Properties:\n    OnStart: =ForAll(items, Patch(items, ThisRecord))\n"),
+            ("Src/Broken.pa.yaml", "Screens: invalid"));
+
+        var app = Load(t.Path);
+        Assert.Contains(PowerOps.Core.Rules.Analyzer.Run(app), f => f.RuleId == "PO018");
+        Assert.Contains(PowerOps.Core.Rules.Analyzer.NotChecked(app), n => n.Contains("Src/Broken.pa.yaml"));
+        Assert.Empty(app.CanvasSourceDigests);
+        Assert.Contains(new UncomparedEntry("file", "CanvasApps/app (source)", "both", 1), SolutionDiff.Compare(app, app).Uncompared);
+    }
+
     private static string LabelForm(params string[] descriptions) =>
         $"<forms><systemform><formid>{{{G1}}}</formid><form><tabs><tab>{string.Concat(descriptions.Select(d => $"<labels><label description=\"{d}\" languagecode=\"1033\" /></labels>"))}</tab></tabs></form></systemform></forms>";
 

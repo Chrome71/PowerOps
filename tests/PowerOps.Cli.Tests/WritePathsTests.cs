@@ -681,7 +681,7 @@ public class WritePathsTests : IDisposable
     }
 
     [Fact]
-    public void Plan_sign_off_through_a_linked_plan_md_still_exits_3_and_leaves_the_file_behind_it()
+    public void Plan_sign_off_refuses_a_linked_plan_md_before_work_and_preserves_its_target()
     {
         var victim = Put("victim.md", Approved);
         var folder = PlanFolder();
@@ -689,9 +689,9 @@ public class WritePathsTests : IDisposable
 
         var (code, output, error) = Run("plan", "sign-off", folder);
 
-        Assert.Equal(3, code);
+        Assert.Equal(2, code);
         Assert.Equal("", output);
-        Assert.Contains("symbolic links are not read.", error);
+        Assert.Contains("symbolic links are not written.", error);
         Assert.Equal(Approved, File.ReadAllText(victim));
     }
 

@@ -9,13 +9,17 @@ using PowerOps.Core.Settings;
 namespace PowerOps.Core.Deploy;
 
 /// <summary>What the target read gave: its friendly name, environment id, one snapshot per zip solution (matched by unique name, ignoring case) and the installed version (null when absent) of each other dependency.</summary>
-public sealed record DeployTarget(string Name, Guid Id, IReadOnlyList<Snapshot> Solutions, IReadOnlyDictionary<string, string?> Dependencies);
+public sealed record DeployTarget(string Name, Guid Id, IReadOnlyList<Snapshot> Solutions, IReadOnlyDictionary<string, string?> Dependencies)
+{
+    public IReadOnlyList<DeployTableMap> TableMaps { get; init; } = [];
+}
 
 /// <summary>One zip of the folder: its file name (no path), the SHA-256 hex of its bytes, its model and its settings file (name, SHA-256 hex of its bytes, text) or nulls.</summary>
 public sealed record DeployZip(string File, string Sha256, Solution Solution, string? SettingsFile, string? SettingsSha256, string? SettingsText);
 
 /// <summary>One zip in the plan file's <c>inputs</c>.</summary>
-public sealed record ZipInput(string Zip, string ZipSha256, string? Settings, string? SettingsSha256, string SnapshotSha256);
+public sealed record ZipInput(string Zip, string ZipSha256, string? Settings, string? SettingsSha256, string SnapshotSha256,
+    string TableCoverage = DeployTables.NotRequired, string? TableIdentitySha256 = null, string? ReviewSha256 = null);
 
 /// <summary>One dependency in the plan file's <c>inputs</c>: the lowercase unique name and the installed version, null when not installed.</summary>
 public sealed record DependencyInput(string Name, string? Version);
@@ -62,6 +66,8 @@ public static class PlanKind
     public const string Settings = "settings";
     public const string Deletes = "deletes";
     public const string UnmanagedLayer = "unmanaged-layer";
+    public const string TableIdentityUnknown = "table-identity-unknown";
+    public const string TablesChecked = "tables-checked";
     public const string LayersNotRead = "layers-not-read";
     public const string ComponentsNotChecked = "components-not-checked";
     public const string SameVersionDiffers = "same-version-differs";
@@ -74,12 +80,12 @@ public static class PlanKind
     /// <summary>All kinds in report order.</summary>
     public static readonly string[] Order =
     [
-        Cycle, MissingDependency, DependencyNotChecked, ManagedConflict, Settings, Deletes, UnmanagedLayer, LayersNotRead, ComponentsNotChecked, SameVersionDiffers, Agent, Stays,
+        Cycle, MissingDependency, DependencyNotChecked, ManagedConflict, Settings, Deletes, UnmanagedLayer, LayersNotRead, TableIdentityUnknown, TablesChecked, ComponentsNotChecked, SameVersionDiffers, Agent, Stays,
     ];
 
     internal static string SeverityOf(string kind) => kind switch
     {
-        Cycle or MissingDependency or ManagedConflict or Settings => PlanSeverity.Block,
+        Cycle or MissingDependency or ManagedConflict or Settings or LayersNotRead or TableIdentityUnknown => PlanSeverity.Block,
         DependencyNotChecked or Deletes or UnmanagedLayer or Agent => PlanSeverity.Warning,
         _ => PlanSeverity.Info,
     };
@@ -92,7 +98,7 @@ public static class DeployPlan
     private const int TableType = 1;
     private const int CanvasAppType = 300;
 
-    private sealed record Entry(DeployZip Zip, Snapshot Snap, string Action, (string[] Names, string[] NotChecked) Deps, IReadOnlyList<(Workflow Flow, Guid Id)> Flows, bool SameVersion);
+    private sealed record Entry(DeployZip Zip, Snapshot Snap, string Action, (string[] Names, string[] NotChecked) Deps, IReadOnlyList<(Workflow Flow, Guid Id)> Flows, bool SameVersion, string SnapshotHash, DeployTables Tables);
 
     /// <summary>"Name (1.0.2.77)" becomes "Name"; null for no value or a blank one.</summary>
     public static string? RequiredSolution(string? attribute)
@@ -124,13 +130,13 @@ public static class DeployPlan
 
     /// <summary>The text the plan hash is taken of.</summary>
     /// <exception cref="InvalidDataException">A zip has no snapshot in the target read.</exception>
-    internal static string HashText(IReadOnlyList<DeployZip> zips, DeployTarget target) => Render(target.Id, Inputs(zips, target));
+    internal static string HashText(IReadOnlyList<DeployZip> zips, DeployTarget target) => Render(target.Id, Inputs(zips.Select(z => Prepare(z, target)), target));
 
     /// <exception cref="InvalidDataException">A zip's unique name or version, the target's version of it or a cloud flow id is unusable; the message names the zip file and never a value.</exception>
     public static DeployPlanResult Build(IReadOnlyList<DeployZip> zips, DeployTarget target)
     {
         var entries = zips.OrderBy(z => z.File, StringComparer.Ordinal).Select(z => Prepare(z, target)).ToList();
-        var inputs = Inputs(zips, target);
+        var inputs = Inputs(entries, target);
         var ordered = Order(entries);
         var left = ordered.Left.Select(e => e.Zip.Solution.UniqueName).ToList();
         var byName = entries.ToDictionary(e => e.Zip.Solution.UniqueName, StringComparer.OrdinalIgnoreCase);
@@ -246,7 +252,9 @@ public static class DeployPlan
         var flows = FlowState.CloudFlows(solution)
             .Select(f => (Flow: f, Id: Guid.TryParse(f.Id, out var id) ? id : throw Bad(zip, "a cloud flow's id is not a GUID")))
             .ToList();
-        return new Entry(zip, snap, action, Dependencies(solution), flows, same);
+        var snapshotHash = Sha256Hex(Encoding.UTF8.GetBytes(SnapshotFile.Write(snap)));
+        return new Entry(zip, snap, action, Dependencies(solution), flows, same, snapshotHash,
+            DeployTables.Compare(target, snap, snapshotHash, solution, action));
     }
 
     private static void AddSettings(Entry e, Action<string, string, string> add)
@@ -311,9 +319,10 @@ public static class DeployPlan
                 add(PlanKind.UnmanagedLayer, flowNames.TryGetValue(c.Id, out var n) ? n : Component(c.Type, c.Id), "An unmanaged layer stays on top of the imported change.");
             }
 
-            if (!snap.LayersRead)
+            var references = snap.References.Select(r => r.Id).ToHashSet();
+            if (!snap.LayersRead || snap.Components.Any(c => c.UnmanagedLayer is null && (DriftQueries.LayerName(c.Type) is not null || references.Contains(c.Id))))
             {
-                add(PlanKind.LayersNotRead, solution.UniqueName, "The target's layers were not read, so unmanaged layers are not checked.");
+                add(PlanKind.LayersNotRead, solution.UniqueName, "The target's layer read is incomplete. Unmanaged layers cannot be ruled out.");
             }
         }
 
@@ -347,25 +356,37 @@ public static class DeployPlan
             return;
         }
 
-        // The zip names tables and canvas apps by schema name and the target by id, so only the counts compare (a lower bound).
-        foreach (var (type, noun, effect) in new[]
+        var tables = e.Tables;
+        if (tables.Coverage == DeployTables.Unknown)
         {
-            (TableType, "table(s)", "a deleted table loses its data"),
-            (CanvasAppType, "canvas app(s)", "the managed upgrade removes canvas apps the zip no longer has"),
-        })
-        {
-            var held = snap.Components.Count(c => c.Type == type);
-            if (held > 0)
+            add(PlanKind.TableIdentityUnknown, $"{tables.Held} table(s)", $"{tables.Problem} Table deletion risk is unknown. Review a new plan with complete identity evidence.");
+            var difference = tables.Held - solution.RootComponents.Count(c => c.Type == "1");
+            if (difference > 0)
             {
-                add(PlanKind.ComponentsNotChecked, $"{held} {noun}",
-                    $"The target solution holds {held} {noun}; the zip names them by schema name and the target by id, so their deletion is checked by count only and one replaced under another name is not seen.");
+                add(PlanKind.Deletes, $"{difference} table(s)", "The target has more table memberships than the zip has roots. This is a count difference only. A deleted table loses its data.");
             }
+        }
+        else if (tables.Coverage == DeployTables.Complete)
+        {
+            add(PlanKind.TablesChecked, $"{tables.Held} table(s)", $"Compared installed table identities with the zip. Missing from the zip: {tables.Missing.Length}.");
+            foreach (var missing in tables.Missing)
+            {
+                add(PlanKind.Deletes, missing, "The managed upgrade may delete this table because the zip no longer names it. A deleted table loses its data.");
+            }
+        }
 
-            var gone = held - solution.RootComponents.Count(c => c.Type == type.ToString(CultureInfo.InvariantCulture));
-            if (gone > 0)
-            {
-                add(PlanKind.Deletes, $"{gone} {noun}", $"The upgrade deletes at least {gone} of them; {effect}.");
-            }
+        // Canvas apps still have only counts. Never use them as evidence about table identities.
+        var apps = snap.Components.Count(c => c.Type == CanvasAppType);
+        if (apps > 0)
+        {
+            add(PlanKind.ComponentsNotChecked, $"{apps} canvas app(s)",
+                $"The target solution holds {apps} canvas app(s); the zip names them by schema name and the target by id, so their deletion is checked by count only and one replaced under another name is not seen.");
+        }
+
+        var gone = apps - solution.RootComponents.Count(c => c.Type == "300");
+        if (gone > 0)
+        {
+            add(PlanKind.Deletes, $"{gone} canvas app(s)", $"The upgrade deletes at least {gone} of them; the managed upgrade removes canvas apps the zip no longer has.");
         }
 
         var referenceIds = snap.References.Select(r => r.Id).ToHashSet();
@@ -419,9 +440,9 @@ public static class DeployPlan
         return (names.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), notChecked.Distinct(StringComparer.Ordinal).ToArray());
     }
 
-    private static PlanInputs Inputs(IReadOnlyList<DeployZip> zips, DeployTarget target) => new(
-        zips.OrderBy(z => z.File, StringComparer.Ordinal)
-            .Select(z => new ZipInput(z.File, z.Sha256, z.SettingsFile, z.SettingsSha256, Sha256Hex(Encoding.UTF8.GetBytes(SnapshotFile.Write(SnapshotOf(z, target))))))
+    private static PlanInputs Inputs(IEnumerable<Entry> entries, DeployTarget target) => new(
+        entries.OrderBy(e => e.Zip.File, StringComparer.Ordinal)
+            .Select(e => new ZipInput(e.Zip.File, e.Zip.Sha256, e.Zip.SettingsFile, e.Zip.SettingsSha256, e.SnapshotHash, e.Tables.Coverage, e.Tables.Digest))
             .ToList(),
         target.Dependencies
             .GroupBy(d => d.Key.ToLowerInvariant())
@@ -429,14 +450,26 @@ public static class DeployPlan
             .OrderBy(d => d.Name, StringComparer.Ordinal)
             .ToList());
 
+    /// <summary>Bind the review of each imported zip to the preview. A null digest cannot authorize a guarded import.</summary>
+    public static DeployPlanResult WithReviews(DeployPlanResult plan, Guid targetId, IReadOnlyDictionary<string, string?> digests)
+    {
+        var inputs = plan.Inputs with
+        {
+            Zips = plan.Inputs.Zips.Select(z => z with { ReviewSha256 = digests.GetValueOrDefault(z.Zip) }).ToList()
+        };
+        return plan with { Inputs = inputs, Hash = Sha256Hex(Encoding.UTF8.GetBytes(Render(targetId, inputs))) };
+    }
+
     private static string Render(Guid targetId, PlanInputs inputs)
     {
-        var text = new StringBuilder("powerops deploy plan 1\n").Append("target ").Append(targetId.ToString("D")).Append('\n');
+        var text = new StringBuilder("powerops deploy plan 3\n").Append("target ").Append(targetId.ToString("D")).Append('\n');
         foreach (var z in inputs.Zips)
         {
             text.Append($"zip {z.Zip} {z.ZipSha256}\n")
                 .Append(z.Settings is null ? "settings none\n" : $"settings {z.Settings} {z.SettingsSha256}\n")
-                .Append($"snapshot {z.SnapshotSha256}\n");
+                .Append($"snapshot {z.SnapshotSha256}\n")
+                .Append($"tables {z.TableCoverage} {z.TableIdentitySha256 ?? "none"}\n")
+                .Append($"review {z.ReviewSha256 ?? "none"}\n");
         }
 
         foreach (var d in inputs.Dependencies)

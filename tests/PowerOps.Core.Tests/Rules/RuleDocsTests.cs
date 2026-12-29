@@ -11,6 +11,12 @@ public partial class RuleDocsTests
     [GeneratedRegex(@"^Sources: .*\]\(https://[^)]+\).* verified: (\d{4}-\d{2}-\d{2})$", RegexOptions.Multiline)]
     private static partial Regex SourcesLine();
 
+    [GeneratedRegex(@"^## .+$", RegexOptions.Multiline)]
+    private static partial Regex H2Heading();
+
+    private static readonly string[] ExpectedSections =
+        ["## What it finds", "## Why it matters", "## How to fix", "## Sources", "## Suppress"];
+
     [Fact]
     public void Every_rule_has_a_docs_page()
     {
@@ -54,6 +60,23 @@ public partial class RuleDocsTests
             var text = File.ReadAllText(Path.Combine(Golden.RepoRoot, "docs", "rules", rule.Id + ".md"));
 
             Assert.Contains("not checked", text, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void Every_rule_doc_has_the_required_heading_order_and_matching_severity()
+    {
+        foreach (var rule in Analyzer.Rules)
+        {
+            var text = File.ReadAllText(Path.Combine(Golden.RepoRoot, "docs", "rules", rule.Id + ".md")).Replace("\r\n", "\n");
+            var lines = text.Split('\n');
+            var firstNonEmpty = lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)) ?? "";
+            var expectedSeverity = $"Severity: {rule.Severity.ToString().ToLowerInvariant()}";
+            var headings = H2Heading().Matches(text).Select(m => m.Value).ToArray();
+
+            Assert.StartsWith($"# {rule.Id}: ", firstNonEmpty, StringComparison.Ordinal);
+            Assert.Contains(expectedSeverity, lines);
+            Assert.Equal(ExpectedSections, headings);
         }
     }
 }

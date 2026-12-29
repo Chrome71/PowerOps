@@ -1,0 +1,19 @@
+{
+  "$kind": "BotConfiguration",
+  "recognizer": {
+    "$kind": "GenerativeAIRecognizer"
+  },
+  "settings": {
+    "GenerativeActionsEnabled": false
+  },
+  "agentSettings": {
+    "instructions": {
+      "segments": [
+        {
+          "$kind": "TextSegment",
+          "text": "Help users find published documentation."
+        }
+      ]
+    }
+  }
+}

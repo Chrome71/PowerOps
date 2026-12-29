@@ -1,6 +1,6 @@
 ## PowerOps analyze
 
-**31 solutions, 0 errors, 78 warnings**
+**32 solutions, 1 error, 79 warnings**
 
 ### tests/fixtures/agents/dataverse-tools: PowerOpsAgentTools 1.0.0.0
 
@@ -8,6 +8,18 @@
 |---|---|---|---|---|
 | warning | [PO030](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO030.md) | botcomponents/demo\_Helper.action.MicrosoftDataverse-UpdateRow/data | Tool 'demo\_Helper.action.MicrosoftDataverse-UpdateRow' of agent 'demo\_Helper' uses the maker's credentials, so every user acts with the maker's permissions. | Set the tool to use end-user credentials, unless every user may act with the maker's permissions or a trigger calls the tool. |
 | warning | [PO034](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO034.md) | Roles/Service desk.xml | Role 'Service desk' has Create and Write on 'SharePointData', which no component PowerOps reads in the solution uses, so it may grant more than the solution needs. | Check whether the role's users need to create or write that table, and remove those privileges from the role if they don't. |
+
+### tests/fixtures/agents/mcptool-ui: PowerOpsMcpToolAgent 1.0.0.0
+
+| Severity | Rule | File | Message | Fix |
+|---|---|---|---|---|
+| error | [PO027](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO027.md) | botcomponents/demo\_McpAgent.tool.Docs/data | Agent 'demo\_McpAgent' has MCP server 'demo\_McpAgent.tool.Docs', but its generative orchestration is off, which MCP needs. | Turn on generative orchestration for the agent, or remove the MCP server. |
+| warning | [PO030](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO030.md) | botcomponents/demo\_McpAgent.tool.Docs/data | Tool 'demo\_McpAgent.tool.Docs' of agent 'demo\_McpAgent' uses the maker's credentials, so every user acts with the maker's permissions. | Set the tool to use end-user credentials, unless every user may act with the maker's permissions or a trigger calls the tool. |
+
+Not checked:
+
+- PO028 not checked for agent 'demo\_McpAgent': it has no readable instructions in a single Custom GPT component or configuration.json.
+- PO031 not checked for agent 'demo\_McpAgent': it has at least one MCP server, and the exports read here don't list the tools an MCP server publishes.
 
 ### tests/fixtures/agents/new-ui/v1-no-learn-tool.zip: PowerOpsLiveAgent 1.0.0.0
 
@@ -71,6 +83,11 @@ Not checked:
 | warning | [PO016](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO016.md) | Workflows/WorkflowCompleteNotification-518F39D7-F4E5-EA11-A817-000D3A56B702.json | Flow 'WorkflowCompleteNotification' has 72 actions and a nesting depth of 4. | Move self-contained parts of the flow into child flows, and reduce nested scopes, conditions and loops. |
 | warning | [PO037](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md) | Workflows/CreateProject-0405E906-DAE1-EA11-A813-000D3A56B702.json | Flow 'CreateProject' has a failure handler 'Compose' that tells no one, so the run may end as succeeded. | End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed. |
 | warning | [PO037](https://github.com/Chrome71/PowerOps/blob/main/docs/rules/PO037.md) | Workflows/DeployToStage-692CD95A-C0E2-EA11-A813-000D3A1ABE26.json | Flow 'DeployToStage' has a failure handler 'Set\_variable' that tells no one, so the run may end as succeeded. | End the failure path with a Terminate action set to Failed, or send the failure to someone, so a failed run is noticed. |
+
+Not checked:
+
+- PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat\_powerappsgithubalm\_742d6': its manifest entry has no matching app metadata.
+- PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat\_poweropsadmin\_3c171': its manifest entry has no matching app metadata.
 
 ### tests/fixtures/alm-sample: ALMAcceleratorSampleSolution 0.0.0.0
 

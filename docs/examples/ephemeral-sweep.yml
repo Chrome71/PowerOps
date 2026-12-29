@@ -54,7 +54,7 @@ jobs:
 
       - name: Install pac
         run: |
-          dotnet tool install --global Microsoft.PowerApps.CLI.Tool --version "$PAC_VERSION"
+          dotnet tool install --global Microsoft.PowerApps.CLI.Tool --version "$PAC_VERSION" --source https://api.nuget.org/v3/index.json --ignore-failed-sources
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
       - name: Sign in pac to the tenant

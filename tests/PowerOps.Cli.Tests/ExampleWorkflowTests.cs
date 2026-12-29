@@ -120,11 +120,11 @@ public sealed partial class ExampleWorkflowTests
     [InlineData("promote-dev-to-test.yml")]
     [InlineData("ephemeral-pr.yml")]
     [InlineData("ephemeral-sweep.yml")]
-    public void Every_plan_file_step_sets_require_reviews_explicitly_to_false(string file)
+    public void Every_plan_file_step_explicitly_requires_reviews(string file)
     {
         var applySteps = StepsOf(Load(file)).Where(s => s.With.ContainsKey("plan-file")).ToList();
 
-        Assert.All(applySteps, s => Assert.Equal("false", s.With.GetValueOrDefault("require-reviews")));
+        Assert.All(applySteps, s => Assert.Equal("true", s.With.GetValueOrDefault("require-reviews")));
         if (file != "ephemeral-sweep.yml")
         {
             Assert.NotEmpty(applySteps);

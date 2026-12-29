@@ -15,6 +15,7 @@ public class OutputSchemaTests
     // Golden file name prefix -> schema file. A new JSON golden must be added here (or the test fails).
     private static readonly (string Prefix, string Schema)[] Map =
     [
+        ("conform", "conform.schema.json"),
         ("analyze-", "analyze.schema.json"),
         ("deploy-apply", "deploy-apply.schema.json"),
         ("deploy-plan", "deploy-plan.schema.json"),
@@ -52,11 +53,29 @@ public class OutputSchemaTests
         Map.FirstOrDefault(m => golden.StartsWith(m.Prefix, StringComparison.Ordinal)).Schema
         ?? throw new Xunit.Sdk.XunitException($"tests/golden/{golden} has no schema; add one in docs/schemas/ and map it in OutputSchemaTests.");
 
-    // Cached: parsing registers the schema's $id globally, and a second parse of the same $id throws.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, JsonSchema> Loaded = new();
+    // GetOrAdd can invoke its factory on several threads. Only the winning Lazy may register the schema's global $id.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<JsonSchema>> Loaded = new();
 
     internal static JsonSchema Load(string schema) =>
-        Loaded.GetOrAdd(schema, name => JsonSchema.FromText(File.ReadAllText(Path.Combine(Golden.RepoRoot, "docs", "schemas", name))));
+        Loaded.GetOrAdd(schema, name => new Lazy<JsonSchema>(() =>
+            JsonSchema.FromText(File.ReadAllText(Path.Combine(Golden.RepoRoot, "docs", "schemas", name))))).Value;
+
+    [Fact]
+    public async Task Parallel_readers_share_one_registered_inventory_schema()
+    {
+        var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loads = Enumerable.Range(0, 32).Select(async _ =>
+        {
+            await start.Task;
+            return Load("inventory.schema.json");
+        }).ToArray();
+        start.SetResult(true);
+
+        var schemas = await Task.WhenAll(loads);
+
+        Assert.All(schemas, schema => Assert.Same(schemas[0], schema));
+        Assert.NotEmpty(Errors(schemas[0], new JsonObject()));
+    }
 
     internal static string Errors(JsonSchema schema, JsonNode instance)
     {
@@ -209,6 +228,32 @@ public class OutputSchemaTests
         var kinds = schema["properties"]!["items"]!["items"]!["properties"]!["kind"]!["enum"]!.AsArray().Select(k => (string?)k).ToArray();
 
         Assert.Equal(PlanKind.Order, kinds);
+    }
+
+    [Theory]
+    [InlineData("complete", true, true)]
+    [InlineData("complete", false, false)]
+    [InlineData("unknown", true, false)]
+    [InlineData("unknown", false, true)]
+    [InlineData("not-required", true, false)]
+    [InlineData("not-required", false, true)]
+    [InlineData("unexpected", false, false)]
+    public void Deploy_table_coverage_and_identity_agree_in_the_schema_and_plan_reader(string coverage, bool digest, bool valid)
+    {
+        var file = Golden_("deploy-plan-seed.json");
+        var zip = file["inputs"]!["zips"]![0]!;
+        zip["tableCoverage"] = coverage;
+        zip["tableIdentitySha256"] = digest ? new string('a', 64) : null;
+        file["blocked"] = coverage == "unknown";
+        Assert.Equal(valid, Errors(Load("deploy-plan.schema.json"), file) == "");
+        if (valid)
+        {
+            Assert.NotNull(DeployPlanFile.Read(file.ToJsonString(), (string)file["tool"]!).Plan);
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() => DeployPlanFile.Read(file.ToJsonString(), (string)file["tool"]!));
+        }
     }
 
     private static JsonNode SeedFile(string name) =>

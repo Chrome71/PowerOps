@@ -38,9 +38,9 @@ public class CorpusBudgetTests
         Assert.Equal(PinnedDlp[policy], $"overall={evaluation.Result}\n{Summary(perResult)}");
     }
 
-    private const int PinnedSolutions = 31;
-    private const int PinnedErrors = 0;
-    private const int PinnedWarnings = 78;
+    private const int PinnedSolutions = 32;
+    private const int PinnedErrors = 1;
+    private const int PinnedWarnings = 79;
 
     private const string PinnedFindings =
         "PO005 Warning=6\n" +
@@ -54,7 +54,8 @@ public class CorpusBudgetTests
         "PO014 Warning=1\n" +
         "PO016 Warning=7\n" +
         "PO017 Warning=1\n" +
-        "PO030 Warning=1\n" +
+        "PO027 Error=1\n" +
+        "PO030 Warning=2\n" +
         "PO032 Warning=2\n" +
         "PO033 Warning=3\n" +
         "PO034 Warning=5\n" +
@@ -71,7 +72,7 @@ public class CorpusBudgetTests
     {
         ["complete-permitted.json"] =
             "overall=prohibited\n" +
-            "agentTool incomplete=5\n" +
+            "agentTool incomplete=6\n" +
             "canvasApp permitted=2\n" +
             "canvasApp prohibited=1\n" +
             "connectionReference permitted=4\n" +
@@ -80,7 +81,7 @@ public class CorpusBudgetTests
             "flow prohibited=8",
         ["split-groups.json"] =
             "overall=prohibited\n" +
-            "agentTool incomplete=5\n" +
+            "agentTool incomplete=6\n" +
             "canvasApp prohibited=3\n" +
             "connectionReference permitted=3\n" +
             "connectionReference prohibited=1\n" +

@@ -607,6 +607,36 @@
             {
               "level": "note",
               "message": {
+                "text": "PO028 not checked for agent 'demo_McpAgent': it has no readable instructions in a single Custom GPT component or configuration.json."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "tests/fixtures/agents/mcptool-ui"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "level": "note",
+              "message": {
+                "text": "PO031 not checked for agent 'demo_McpAgent': it has at least one MCP server, and the exports read here don't list the tools an MCP server publishes."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "tests/fixtures/agents/mcptool-ui"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "level": "note",
+              "message": {
                 "text": "PO027 to PO031 not checked for agent 'cr123_loanhelper_abc123': its recognizer is 'CLICopilotRecognizer', not GenerativeAIRecognizer or VirtualAgentsRecognizer, so it may not run on the standard harness that these rules read."
               },
               "locations": [
@@ -644,6 +674,36 @@
                   "physicalLocation": {
                     "artifactLocation": {
                       "uri": "tests/fixtures/agents/new-ui/v2.zip"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "level": "note",
+              "message": {
+                "text": "PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat_powerappsgithubalm_742d6': its manifest entry has no matching app metadata."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "tests/fixtures/alm-makers"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "level": "note",
+              "message": {
+                "text": "PO005, PO014, PO018, PO024 to PO026, PO034 and PO036 not checked for canvas app 'cat_poweropsadmin_3c171': its manifest entry has no matching app metadata."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "tests/fixtures/alm-makers"
                     }
                   }
                 }
@@ -757,6 +817,52 @@
           ],
           "partialFingerprints": {
             "poFinding/v1": "26d1d184c374d137d397e0b0ba7cf623c0332c799323a8b622cf8d8b51ddc088"
+          }
+        },
+        {
+          "ruleId": "PO027",
+          "ruleIndex": 26,
+          "level": "error",
+          "message": {
+            "text": "Agent 'demo_McpAgent' has MCP server 'demo_McpAgent.tool.Docs', but its generative orchestration is off, which MCP needs."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agents/mcptool-ui/botcomponents/demo_McpAgent.tool.Docs/data"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "eafa3113c1a3ab4098f691e5815743628c6a5d0326c4f1698add1a06b4dbb914"
+          }
+        },
+        {
+          "ruleId": "PO030",
+          "ruleIndex": 29,
+          "level": "warning",
+          "message": {
+            "text": "Tool 'demo_McpAgent.tool.Docs' of agent 'demo_McpAgent' uses the maker's credentials, so every user acts with the maker's permissions."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "tests/fixtures/agents/mcptool-ui/botcomponents/demo_McpAgent.tool.Docs/data"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "poFinding/v1": "90f4a7ec46906d0c2d1d645817132d393651a8ede625f9c200694dbef63f92ca"
           }
         },
         {

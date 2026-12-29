@@ -2041,33 +2041,36 @@ public class WarningRuleTests
         var s = WithAgents(B.Agent(instructions: null));
 
         Assert.Empty(Run(rule, s));
-        Assert.Equal(["PO028 not checked for agent 'demo_agent': it has no single Custom GPT component whose instructions are text."], rule.NotChecked(s));
+        Assert.Equal(["PO028 not checked for agent 'demo_agent': it has no readable instructions in a single Custom GPT component or configuration.json."], rule.NotChecked(s));
         Assert.Empty(rule.NotChecked(WithAgents(B.Agent(instructions: ""))));
     }
 
     [Fact]
-    public void PO028_does_not_read_instructions_from_configuration_json()
+    public void PO028_evaluates_instructions_from_configuration_json()
     {
         var rule = new PO028AgentInstructionsLength();
         foreach (var text in new[] { Long(8001), "" })
         {
             var s = WithAgents(B.Agent(instructions: text) with { InstructionsFromConfiguration = true, InstructionsFile = "bots/demo_agent/configuration.json" });
 
-            Assert.Empty(Run(rule, s));
-            Assert.Equal(["PO028 not checked for agent 'demo_agent': it has no single Custom GPT component whose instructions are text."], rule.NotChecked(s));
+            var f = Assert.Single(Run(rule, s));
+            Assert.Equal("PO028", f.RuleId);
+            Assert.Equal("bots/demo_agent/configuration.json", f.File);
+            Assert.Empty(rule.NotChecked(s));
         }
     }
 
     [Fact]
-    public void PO030_and_PO031_do_not_read_an_mcptool_kind_tool_of_a_standard_harness_agent()
+    public void PO030_and_PO031_evaluate_an_mcptool_kind_tool_of_a_standard_harness_agent()
     {
-        static AgentTool Mcp(int n) => B.Tool($"demo_agent.tool.T{n:00}", mcp: true, mode: "Maker") with { Action = null, Kind = "McpTool" };
-        var s = WithAgents(B.Agent(tools: Enumerable.Range(0, 31).Select(Mcp)));
-        var one = WithAgents(B.Agent(tools: [Mcp(0)]));
+        static AgentTool Mcp(int n, string? mode = "Maker") => B.Tool($"demo_agent.tool.T{n:00}", mcp: true, mode: mode) with { Action = null, Kind = "McpTool" };
+        var s = WithAgents(B.Agent(tools: Enumerable.Range(0, 31).Select(i => Mcp(i))));
+        var one = WithAgents(B.Agent(tools: [Mcp(0, mode: null)]));
 
-        Assert.Empty(Run(new PO030ToolMakerConnection(), s));
-        Assert.Empty(Run(new PO031AgentToolCount(), s));
-        Assert.Empty(new PO031AgentToolCount().NotChecked(one));
+        Assert.Equal(31, Run(new PO030ToolMakerConnection(), s).Count);
+        Assert.Single(Run(new PO031AgentToolCount(), s));
+        Assert.Single(new PO030ToolMakerConnection().NotChecked(one));
+        Assert.Single(new PO031AgentToolCount().NotChecked(one));
     }
 
     [Fact]

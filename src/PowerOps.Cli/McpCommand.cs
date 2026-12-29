@@ -243,8 +243,7 @@ public static partial class McpCommand
     // Exit code 0 and 1 are reports; 2, 3 and anything else are errors, and so is a 1 that printed nothing
     // (System.CommandLine's own exception handler returns 1). Only powerops' own stderr lines are passed on: those that start
     // with "error:", then those that start with "note:" (a link that was not read) or "warning:", so an agent knows what was skipped.
-    // Forwarded pac, az and Dataverse text can hold an environment URL or an account name; DeployCommand.Forward always writes it
-    // as "  | <line>", which none of these prefixes match.
+    // The CLI withholds third-party diagnostics. Continue to ignore all other stderr here.
     internal static CallToolResult Result(int code, string stdout, string stderr)
     {
         var failed = code is not (0 or 1) || (code == 1 && stdout.Length == 0);
@@ -346,7 +345,17 @@ public static partial class McpCommand
                     new("settings", Kind.Path, true, "Absolute path of the deployment settings file to check."),
                 ],
                 (v, o, e, _) => Cli(["settings", "validate", "--settings", v.Text("settings"), "--format", "json", "--", v.Text("solution")], o, e)),
-            new("plan_status", "Check the planning documents (docs/plans/*/plan.md) under a path: header, sign-off hash, review and tenant data. " + Json + "plan status --json` (docs/schemas/plan-status.schema.json).",
+            new("conform", "Compare an exported solution to its plan contract. " + Json + "conform --format json` (docs/schemas/conform.schema.json).",
+                [
+                    new("plan", Kind.Path, true, "Absolute path of a plan folder or plan.md."),
+                    new("solution", Kind.Path, true, SolutionText),
+                    new("settings", Kind.Path, false, "Absolute path of the deployment settings file."),
+                    new("flowtests", Kind.Path, false, "Absolute path of the flow test directory."),
+                    new("requireSignedOff", Kind.Flag, false, "Require a current sign-off."),
+                ],
+                (v, o, e, _) => Cli(["conform", "--format", "json", .. Option("--settings", v.Optional("settings")), .. Option("--flowtests", v.Optional("flowtests")),
+                    .. v.Flag("requireSignedOff") ? new[] { "--require-signed-off" } : Array.Empty<string>(), "--", v.Text("plan"), v.Text("solution")], o, e)),
+            new("plan_status", "Check the planning documents (docs/plans/*/plan.md) under a path: header, sign-off hash, review and tenant data. " + Json + "plan status --json` (docs/schemas/plan-status.schema.json). Read violations, signOff and the current review even when isError is false. A report grants no approval.",
                 [new("path", Kind.Path, true, "Absolute path of a repo folder, a plan folder or a plan.md.")],
                 (v, o, e, _) => Cli(["plan", "status", "--json", "--", v.Text("path")], o, e)),
             new("plan_facts", "Read the name of pac's current environment and its solutions (unique name, version, managed) through pac. " + Json + "plan facts` (docs/schemas/plan-facts.schema.json). It reads the environment pac is signed in to; use it only when that is an environment the user named in the session.",
@@ -370,7 +379,7 @@ public static partial class McpCommand
                 (v, o, e, ct) => DeployPlan(v, o, e, Cli, ct),
                 WritePlan,
                 CheckSave),
-            new("deploy_apply", "Promote a reviewed plan file from deploy_plan's `save` with this tool, not with an import tool: it plans again against the target and returns the JSON of `powerops deploy apply --format json` (docs/schemas/deploy-apply.schema.json), as a dry run that imports nothing unless `apply` is true. With `apply: true` it imports the zips in plan order through pac only after the user types the target's name into the server's confirmation form, and refuses when an input of the plan changed (a zip, a settings file, the target environment, its solution state or a dependency's version). It refuses unless both verify.md and security-solution.md of one plan folder under docs/plans, from a plan with a valid sign-off, are ready, written for the current plan, list no open High finding, record each imported zip's SHA-256 as their solution-hash, or as their deploy-hash with a solution-hash that equals the digest of the zip's pac solution unpack, and record the SHA-256 of the zip's settings file as their settings-hash (none, or no settings-hash line, when the zip has no settings file). Use it only on an environment the user named in the session.",
+            new("deploy_apply", "Promote a reviewed plan file from deploy_plan's `save` with this tool, not with an import tool: it plans again against the target and returns the JSON of `powerops deploy apply --format json` (docs/schemas/deploy-apply.schema.json), as a dry run that imports nothing unless `apply` is true. With `apply: true` it imports the zips in plan order through pac only after the user types the target's name into the server's confirmation form, and refuses when an input of the plan changed (a zip, a settings file, the target environment, its solution state or a dependency's version). Regenerate the saved preview after signing release checks and completing fresh review.md, verify.md and security-solution.md in one plan folder per ZIP. The checks, report bytes, ZIP or proven unpack and exact settings must match. Fresh analysis must finish without errors or unchecked parts. Use it only on an environment the user named in the session.",
                 [
                     new("planFile", Kind.Path, true, "Absolute path of a plan file saved by deploy_plan's save; the zips and settings files are read from its folder."),
                     new("target", Kind.Text, true, "The environment the plan was made for: an id or URL (as pac --environment). The plan file's `target` is the environment's display name, which this doesn't take."),
@@ -445,7 +454,8 @@ public static partial class McpCommand
 
         var tool = AnalyzeCommand.ToolVersion();
         PlanFileRead? Read() => File.Exists(planFile) ? DeployCommand.ReadPlanFile(planFile, tool, TextWriter.Null) : null;
-        if (Read()?.Plan is not { Blocked: false } plan)
+        var previewHash = DeployCommand.PreviewHash(planFile);
+        if (previewHash is null || Read()?.Plan is not { Blocked: false } plan)
         {
             var (_, o, e) = Exec(Args(false));
             return RefuseWith(o, e, "error: apply: the plan file cannot be applied; nothing was imported");
@@ -506,7 +516,7 @@ public static partial class McpCommand
         }
 
         // The file may have changed while the form was open.
-        if (Read()?.Plan is not { } again || again.Hash != plan.Hash || !string.Equals(again.Target, plan.Target, StringComparison.Ordinal))
+        if (DeployCommand.PreviewHash(planFile) != previewHash || Read()?.Plan is not { } again || again.Hash != plan.Hash || !string.Equals(again.Target, plan.Target, StringComparison.Ordinal))
         {
             return Refuse("error: planFile: the plan file changed while the form was open; nothing was imported");
         }

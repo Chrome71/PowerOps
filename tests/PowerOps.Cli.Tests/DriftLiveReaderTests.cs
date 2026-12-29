@@ -60,12 +60,15 @@ internal sealed class LiveFakes
     // Read 8 goes to the same entity set as read 3; only its query has an "in" condition.
     public static bool IsOtherSolutions(Uri url) => EntitySet(url) == "solutioncomponents" && Uri.UnescapeDataString(url.Query).Contains("operator=\"in\"", StringComparison.Ordinal);
 
+    // A03 table-membership read adds rootcomponentbehavior on solutioncomponents.
+    public static bool IsTableMembership(Uri url) => EntitySet(url) == "solutioncomponents" && Uri.UnescapeDataString(url.Query).Contains("rootcomponentbehavior", StringComparison.Ordinal);
+
     public const string NoRows = """{"value":[]}""";
 
     // The sample response for a request: dev or test by host, read 2 to 6 by entity set; a clean layer for read 7, no other solutions for read 8.
     public static string Sample(Uri url)
     {
-        if (IsOtherSolutions(url))
+        if (IsOtherSolutions(url) || IsTableMembership(url) || EntitySet(url) == "EntityDefinitions")
         {
             return NoRows;
         }
@@ -232,15 +235,17 @@ public class DriftLiveReaderTests
         Assert.Contains(DriftQueries.Layers(Guid.Parse(refId), "connectionreference"), LayerCalls(f).Select(u => Uri.UnescapeDataString(u.Query["?fetchXml=".Length..])));
     }
 
-    [Fact]
-    public void At_most_fifty_layer_reads_are_made()
+    [Theory]
+    [InlineData(49)]
+    [InlineData(50)]
+    public void At_most_fifty_layer_reads_are_made(int count)
     {
-        var f = ManagedWith(Enumerable.Range(1, 50).Select(n => (1, Id(n))), Id(7));
+        var f = ManagedWith(Enumerable.Range(1, count).Select(n => (1, Id(n))), Id(7));
 
         var s = f.Reader.Read(Solution, TestEnv);
 
         Assert.True(s.LayersRead);
-        Assert.Equal(50, LayerCalls(f).Count);
+        Assert.Equal(count, LayerCalls(f).Count);
         Assert.Single(s.Components, c => c.UnmanagedLayer == true);
     }
 

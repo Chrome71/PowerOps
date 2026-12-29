@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 5,
   "tool": "<tool>",
   "plannedBy": null,
   "target": "Contoso Test",
@@ -12,7 +12,10 @@
         "zipSha256": "0000000000000000000000000000000000000000000000000000000000000000",
         "settings": "PowerOpsSeed.settings.json",
         "settingsSha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "tableCoverage": "not-required",
+        "tableIdentitySha256": null,
+        "reviewSha256": null
       }
     ],
     "dependencies": []

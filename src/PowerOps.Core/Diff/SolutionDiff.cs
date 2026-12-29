@@ -195,11 +195,34 @@ public static partial class SolutionDiff
                 // Current values are environment-specific and may be sensitive, so they are never printed.
                 Presence("currentValue", a.CurrentValue, b.CurrentValue))));
 
-        changes.AddRange(KeyedWithDigests("workflow", old.Workflows, @new.Workflows,
+        // Keep a declaration whose metadata is missing out of the additions/removals on both sides.
+        var beforeGaps = ComponentCoverage.Gaps(old).ToList();
+        var afterGaps = ComponentCoverage.Gaps(@new).ToList();
+        var missingWorkflows = MissingMetadata("workflow");
+        var missingApps = MissingMetadata("canvasApp");
+        HashSet<string> MissingMetadata(string component) => beforeGaps.Concat(afterGaps)
+            .Where(g => g.Component == component && g.Part == "metadata").Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool HasMetadata(Workflow w) => !missingWorkflows.Contains(Flows.FlowDefinition.NormalizeChildId(w.Id));
+        static string? Definition(Workflow a, Workflow b)
+        {
+            if (a is { ClientData: null, Category: null or 5 } && b.ClientData is not null)
+            {
+                return "definition missing in the old version";
+            }
+
+            if (b is { ClientData: null, Category: null or 5 } && a.ClientData is not null)
+            {
+                return "definition missing in the new version";
+            }
+
+            return SameJson(a.ClientData, b.ClientData) ? null : "definition changed";
+        }
+
+        changes.AddRange(KeyedWithDigests("workflow", old.Workflows.Where(HasMetadata), @new.Workflows.Where(HasMetadata),
             w => w.Id.Length > 0 ? w.Id : w.Name, w => w.Name, null,
             (a, b) => Join(
                 Differences(("name", a.Name, b.Name), ("category", a.Category?.ToString() ?? "(none)", b.Category?.ToString() ?? "(none)"), ("modernFlowType", a.ModernFlowType?.ToString() ?? "(none)", b.ModernFlowType?.ToString() ?? "(none)"), ("state", State(a.StateCode), State(b.StateCode))),
-                SameJson(a.ClientData, b.ClientData) ? null : "definition changed"),
+                Definition(a, b)),
             WorkflowDigests,
             (a, b) => a.StateCode != b.StateCode && (a.Category == 5 || b.Category == 5) ? Risk.FlowState : null));
 
@@ -207,7 +230,7 @@ public static partial class SolutionDiff
         // AppVersion but not necessarily anything else in the meta, so AppVersion is reported (as a republish), not ignored.
         // The source is compared only when both versions hold it; one without it is reported as not compared below.
         var (oldCanvas, newCanvas) = (old.CanvasAppTexts.Select(t => CanvasApp(t, old)).ToList(), @new.CanvasAppTexts.Select(t => CanvasApp(t, @new)).ToList());
-        changes.AddRange(KeyedWithDigests("canvasApp", oldCanvas, newCanvas,
+        changes.AddRange(KeyedWithDigests("canvasApp", oldCanvas.Where(a => !missingApps.Contains(a.Name)), newCanvas.Where(a => !missingApps.Contains(a.Name)),
             a => a.Name, _ => null, null,
             (a, b) => Join(
                 a.MetaBody != b.MetaBody || (a.SourceDigest is not null && b.SourceDigest is not null && a.SourceDigest != b.SourceDigest) ? "definition changed" : null,
@@ -247,9 +270,11 @@ public static partial class SolutionDiff
         }
 
         var (agentNotes, agentUnread, agentUncompared) = AgentNotCompared(old, @new);
-        var (canvasNotes, canvasUncompared) = CanvasSourceNotCompared(oldCanvas, newCanvas, old.CanvasAppsWithoutPackageKeys, @new.CanvasAppsWithoutPackageKeys);
+        var (canvasNotes, canvasUncompared) = CanvasSourceNotCompared(oldCanvas, newCanvas, old, @new);
         var structuralUnread = MergeUnread(oldStructUnread, newStructUnread);
-        var structuralUncompared = MergeUncompared(old.Uncompared, @new.Uncompared).Concat(familyUncompared).ToList();
+        static IEnumerable<UncomparedItem> MissingFiles(List<ComponentGap> gaps) => gaps.Select(g => new UncomparedItem("file", g.Source, 1));
+        var structuralUncompared = MergeUncompared([.. old.Uncompared, .. MissingFiles(beforeGaps)], [.. @new.Uncompared, .. MissingFiles(afterGaps)])
+            .Concat(familyUncompared).ToList();
 
         var unread = agentUnread.Concat(structuralUnread)
             .OrderBy(u => UnreadKindOrder.GetValueOrDefault(u.Kind, int.MaxValue))
@@ -755,30 +780,49 @@ public static partial class SolutionDiff
     }
 
     /// <summary>
-    /// One `file` entry and sentence per canvas app in both versions whose readable `.pa.yaml` source only one of them holds, matched like the `canvasApp` block,
-    /// and per app that neither holds when a version's metadata names a package the solution doesn't hold (the side says which).
+    /// Name the app and affected side when source is missing or incomplete, including added and removed apps.
     /// </summary>
     private static (List<string> Notes, List<UncomparedEntry> Uncompared) CanvasSourceNotCompared(
-        List<CanvasParsed> old, List<CanvasParsed> @new, IReadOnlyList<string> oldWithoutPackage, IReadOnlyList<string> newWithoutPackage)
+        List<CanvasParsed> old, List<CanvasParsed> @new, Solution oldSolution, Solution newSolution)
     {
         var notes = new List<string>();
         var uncompared = new List<UncomparedEntry>();
-        var after = @new.DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
-        foreach (var a in old.DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var before = old.DistinctBy(x => x.Name, comparer).ToDictionary(x => x.Name, comparer);
+        var after = @new.DistinctBy(x => x.Name, comparer).ToDictionary(x => x.Name, comparer);
+        static HashSet<string> SourceGaps(Solution s) => s.CanvasSourceGaps.Select(g => g.Key).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var oldGaps = SourceGaps(oldSolution);
+        var newGaps = SourceGaps(newSolution);
+        var oldMissingPackages = oldSolution.CanvasAppsWithoutPackageKeys.ToHashSet(comparer);
+        var newMissingPackages = newSolution.CanvasAppsWithoutPackageKeys.ToHashSet(comparer);
+        foreach (var name in before.Keys.Union(after.Keys, comparer).Order(comparer))
         {
-            if (!after.TryGetValue(a.Name, out var b))
+            var a = before.GetValueOrDefault(name);
+            var b = after.GetValueOrDefault(name);
+            var oldMissing = oldGaps.Contains(name) || oldMissingPackages.Contains(name);
+            var newMissing = newGaps.Contains(name) || newMissingPackages.Contains(name);
+            var shown = Truncate(name, 100);
+            if (a is null || b is null)
             {
+                // An addition or removal still compares the metadata. Only the side with the app can lack its source.
+                if (a is null ? newMissing : oldMissing)
+                {
+                    var side = a is null ? "new" : "old";
+                    uncompared.Add(new UncomparedEntry("file", $"CanvasApps/{shown} (source)", side, 1));
+                    notes.Add($"canvas app '{shown}' source: the {side} version lacks readable source, so its formulas are not compared");
+                }
+
                 continue;
             }
 
-            var shown = Truncate(a.Name, 100);
             if (a.SourceDigest is null && b.SourceDigest is null)
             {
-                var (oldMissing, newMissing) = (oldWithoutPackage.Contains(a.Name, StringComparer.OrdinalIgnoreCase), newWithoutPackage.Contains(a.Name, StringComparer.OrdinalIgnoreCase));
                 if (oldMissing || newMissing)
                 {
                     uncompared.Add(new UncomparedEntry("file", $"CanvasApps/{shown} (source)", oldMissing == newMissing ? "both" : oldMissing ? "old" : "new", 1));
-                    notes.Add($"canvas app '{shown}' source: neither version holds readable .msapp source, so its formulas are not compared");
+                    var source = oldGaps.Contains(name) || newGaps.Contains(name) ? "complete .pa.yaml" : "readable .msapp";
+                    notes.Add($"canvas app '{shown}' source: neither version holds {source} source, so its formulas are not compared");
                 }
 
                 continue;

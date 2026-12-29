@@ -4,7 +4,7 @@ using PowerOps.Core.Readers;
 
 namespace PowerOps.Core.Rules;
 
-public sealed class PO013RootComponentWithoutSourceFolder : IRule
+public sealed class PO013RootComponentWithoutSourceFolder : IRule, INotChecked
 {
     public string Id => "PO013";
 
@@ -13,6 +13,10 @@ public sealed class PO013RootComponentWithoutSourceFolder : IRule
     public string Title => "Root component has no source folder in the YAML layout";
 
     public string Fix => "Commit the component's folder and list it in solutioncomponents.yml, or remove the component from rootcomponents.yml.";
+
+    public IEnumerable<string> NotChecked(Solution solution) =>
+        solution.MissingComponentPaths.Select(p =>
+            $"PO013 not checked for declared solutioncomponents.yml path '{p}': no files match on disk, and pac solution pack drops missing paths silently.");
 
     // Folder level only; classic workflows and other types are skipped until a real export shows their folder.
     public IEnumerable<Finding> Evaluate(Solution solution)

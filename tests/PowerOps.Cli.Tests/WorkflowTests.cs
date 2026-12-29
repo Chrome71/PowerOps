@@ -51,7 +51,7 @@ public sealed class WorkflowTests
         Assert.Contains("-p:IncludeSourceRevisionInInformationalVersion=false", pack);
     }
 
-    public static TheoryData<string> Workflows => ["ci.yml", "release.yml", "skills-smoke.yml", "pin-drift.yml", "ecosystem-watch.yml", "protected-paths.yml"];
+    public static TheoryData<string> Workflows => ["ci.yml", "release.yml", "skills-smoke.yml", "pin-drift.yml", "ecosystem-watch.yml", "protected-paths.yml", "scorecard.yml"];
 
     private static List<Dictionary<object, object>> AllSteps(string workflow) =>
         [.. Map(Load(".github", "workflows", workflow)["jobs"]).Values.SelectMany(job => ((List<object>)Map(job)["steps"]).Select(Map))];
@@ -210,7 +210,7 @@ public sealed class WorkflowTests
         Assert.Equal("""
             printed="$(./powerops-win-x64.exe --version | tr -d '\r')"
             [ "$printed" = "$VERSION" ] || { echo "::error::powerops-win-x64.exe prints $printed, not $VERSION"; exit 1; }
-            unzip -q powerops-sample.zip -d sample
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath powerops-sample.zip -DestinationPath sample -Force"
             ./powerops-win-x64.exe analyze sample/powerops-sample/solution --fail-on none
 
             """.ReplaceLineEndings("\n"), Text(steps[1], "run"));
@@ -278,7 +278,7 @@ public sealed class WorkflowTests
         Assert.Equal("""
             printed="$(./powerops-win-x64.exe --version | tr -d '\r')"
             [[ "$printed" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9a-f]{40}$ ]] || { echo "::error::powerops-win-x64.exe prints $printed"; exit 1; }
-            unzip -q powerops-sample.zip -d sample
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath powerops-sample.zip -DestinationPath sample -Force"
             ./powerops-win-x64.exe analyze sample/powerops-sample/solution --fail-on none
 
             """.ReplaceLineEndings("\n"), Text(run[1], "run"));
@@ -838,7 +838,7 @@ public sealed class WorkflowTests
         }
     }
 
-    private sealed record ScriptRun(int Exit, string Stdout, string[] Calls);
+    private sealed record ScriptRun(int Exit, string Stdout, string[][] Calls);
 
     // Runs a script of .github/scripts in root, with root/bin (the stub dotnet) first on PATH.
     private static ScriptRun RunScript(string root, string script, IEnumerable<string> args, IReadOnlyDictionary<string, string> env)
@@ -852,6 +852,7 @@ public sealed class WorkflowTests
 
         start.Environment["PATH"] = Path.Combine(root, "bin") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         start.Environment["STUB_DIR"] = root;
+        start.Environment["TMPDIR"] = Directory.CreateDirectory(Path.Combine(root, "release output")).FullName;
         foreach (var (key, value) in env)
         {
             start.Environment[key] = value;
@@ -861,7 +862,7 @@ public sealed class WorkflowTests
         var stdout = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         var log = Path.Combine(root, "dotnet.log");
-        return new ScriptRun(process.ExitCode, stdout, File.Exists(log) ? File.ReadAllLines(log) : []);
+        return new ScriptRun(process.ExitCode, stdout, File.Exists(log) ? File.ReadAllLines(log).Select(line => line.Split('\0')[..^1]).ToArray() : []);
     }
 
     private static void AssertOneErrorLine(string stdout) =>
@@ -870,7 +871,7 @@ public sealed class WorkflowTests
     // The stub dotnet logs its arguments; a `tool install` makes <tool-path>/powerops, which prints STUB_PRINTED, unless STUB_INSTALL_EXIT is set.
     private const string InstallStub = """
         #!/usr/bin/env bash
-        echo "$*" >> "$STUB_DIR/dotnet.log"
+        { printf '%s\0' "$@"; echo; } >> "$STUB_DIR/dotnet.log"
         if [ "${STUB_INSTALL_EXIT:-0}" != "0" ]; then echo "error: no such package" >&2; exit "$STUB_INSTALL_EXIT"; fi
         while [ $# -gt 0 ]; do
           if [ "$1" = "--tool-path" ]; then path="$2"; fi
@@ -881,7 +882,7 @@ public sealed class WorkflowTests
         chmod +x "$path/powerops"
         """;
 
-    private sealed record CheckRun(int Exit, string Stdout, string[] Calls, bool FolderUnchanged);
+    private sealed record CheckRun(int Exit, string Stdout, string[][] Calls, bool FolderUnchanged);
 
     // A folder of the five release files for version 1.2.3; powerops-linux-x64 prints binaryPrinted. `arrange` changes it after SHA256SUMS is written.
     private static CheckRun ReleaseCheck(string version, string printed, bool package = true, string installExit = "0", string? binaryPrinted = null, Action<string>? arrange = null)
@@ -923,7 +924,9 @@ public sealed class WorkflowTests
         Assert.Equal(0, run.Exit);
         Assert.Equal("", run.Stdout);
         var call = Assert.Single(run.Calls);
-        Assert.Matches(@"^tool install --tool-path \S+ --source artifacts PowerOps --version 1\.2\.3$", call);
+        Assert.Equal(["tool", "install", "--tool-path"], call[..3]);
+        Assert.EndsWith("/bin", call[3]);
+        Assert.Equal(["--source", "artifacts", "PowerOps", "--version", "1.2.3"], call[4..]);
         Assert.True(run.FolderUnchanged);
     }
 
@@ -972,7 +975,7 @@ public sealed class WorkflowTests
     // executable and a .pdb into -o, and the build's runtimeconfig.json naming runtime STUB_RUNTIME.
     private const string AssetsStub = """
         #!/usr/bin/env bash
-        echo "$*" >> "$STUB_DIR/dotnet.log"
+        { printf '%s\0' "$@"; echo; } >> "$STUB_DIR/dotnet.log"
         cmd="$1"; shift
         while [ $# -gt 0 ]; do
           case "$1" in
@@ -1003,7 +1006,7 @@ public sealed class WorkflowTests
         printf '{"runtimeOptions":{"includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"%s"}]}}' "${STUB_RUNTIME-10.0.14}" > "$bin/powerops.runtimeconfig.json"
         """;
 
-    private sealed record AssetsRun(int Exit, string Stdout, string[] Calls, string[] Files, string? Sums, int SumsCheckExit, string[] ZipEntries, string? ZipReadme);
+    private sealed record AssetsRun(int Exit, string Stdout, string[][] Calls, string[] Files, string? Sums, int SumsCheckExit, string[] ZipEntries, string? ZipReadme);
 
     private static void CopyTree(string from, string to)
     {
@@ -1069,7 +1072,15 @@ public sealed class WorkflowTests
         }
     }
 
-    private static string ProjectArgs(string rid) => $"-p:PublishSingleFile=true -p:EnableSingleFileAnalyzer=false -p:NuGetLockFilePath=obj/{rid}.lock.json";
+    private static string[] ProjectArgs(string rid) =>
+        ["-p:PublishSingleFile=true", "-p:EnableSingleFileAnalyzer=false", $"-p:NuGetLockFilePath=obj/{rid}.lock.json"];
+
+    private static void AssertPublish(string[] args, string rid)
+    {
+        Assert.Equal(["publish", "src/PowerOps.Cli", "-c", "Release", "-r", rid, "--self-contained", "--no-restore", .. ProjectArgs(rid), "-o"], args[..^2]);
+        Assert.EndsWith("/" + rid, args[^2]);
+        Assert.Equal("-p:Extra=1", args[^1]);
+    }
 
     [Fact]
     public void Release_assets_restores_checks_the_lock_then_publishes_both_binaries_untrimmed_and_sums_exactly_the_four_files()
@@ -1079,11 +1090,11 @@ public sealed class WorkflowTests
         Assert.Equal(0, run.Exit);
         Assert.Collection(
             run.Calls,
-            c => Assert.Equal($"restore src/PowerOps.Cli -r linux-x64 -p:SelfContained=true {ProjectArgs("linux-x64")}", c),
-            c => Assert.Matches($@"^publish src/PowerOps\.Cli -c Release -r linux-x64 --self-contained --no-restore {Regex.Escape(ProjectArgs("linux-x64"))} -o \S+/linux-x64 -p:Extra=1$", c),
-            c => Assert.Equal($"restore src/PowerOps.Cli -r win-x64 -p:SelfContained=true {ProjectArgs("win-x64")}", c),
-            c => Assert.Matches($@"^publish src/PowerOps\.Cli -c Release -r win-x64 --self-contained --no-restore {Regex.Escape(ProjectArgs("win-x64"))} -o \S+/win-x64 -p:Extra=1$", c));
-        Assert.DoesNotContain(run.Calls, c => c.Contains("Trim", StringComparison.OrdinalIgnoreCase));
+            c => Assert.Equal(["restore", "src/PowerOps.Cli", "-r", "linux-x64", "-p:SelfContained=true", .. ProjectArgs("linux-x64")], c),
+            c => AssertPublish(c, "linux-x64"),
+            c => Assert.Equal(["restore", "src/PowerOps.Cli", "-r", "win-x64", "-p:SelfContained=true", .. ProjectArgs("win-x64")], c),
+            c => AssertPublish(c, "win-x64"));
+        Assert.DoesNotContain(run.Calls.SelectMany(c => c), arg => arg.Contains("Trim", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(["linux-x64 bundles Microsoft.NETCore.App 10.0.14", "win-x64 bundles Microsoft.NETCore.App 10.0.14"], run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries));
 
         Assert.Equal([.. ChecksummedAssets.Append("SHA256SUMS").Order(StringComparer.Ordinal)], run.Files);
@@ -1129,7 +1140,7 @@ public sealed class WorkflowTests
         // The lock is checked before that runtime is published.
         if (env.TryGetValue("STUB_LOCK_RID", out var rid))
         {
-            Assert.DoesNotContain(run.Calls, c => c.StartsWith("publish", StringComparison.Ordinal) && c.Contains($"-r {rid} ", StringComparison.Ordinal));
+            Assert.DoesNotContain(run.Calls, c => c[0] == "publish" && c.Contains(rid));
         }
     }
 

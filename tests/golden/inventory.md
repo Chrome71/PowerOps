@@ -36,6 +36,44 @@ None.
 
 None.
 
+## tests/fixtures/agents/mcptool-ui (PowerOpsMcpToolAgent)
+
+### licenceDrivers
+
+None.
+
+### notClassified
+
+| Connector | Note |
+|---|---|
+| shared\_demo\_docs | tier not classified: check the connector's reference page |
+
+### connectors
+
+| Connector | References | Users |
+|---|---|---|
+| shared\_demo\_docs | demo\_docsRef | agentTool 'demo\_McpAgent.tool.Docs' |
+
+### customConnectors
+
+None.
+
+### httpActions
+
+None.
+
+### requestTriggers
+
+None.
+
+### childFlows
+
+None.
+
+### notRead
+
+None.
+
 ## tests/fixtures/agents/new-ui/v1-no-learn-tool.zip (PowerOpsLiveAgent)
 
 ### licenceDrivers
@@ -275,7 +313,10 @@ None.
 
 ### notRead
 
-None.
+| Not read |
+|---|
+| canvas app 'cat\_powerappsgithubalm\_742d6' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported |
+| canvas app 'cat\_poweropsadmin\_3c171' declared in the solution manifest has no app metadata in the solution, so its connectors and drivers are not reported |
 
 ## tests/fixtures/alm-sample (ALMAcceleratorSampleSolution)
 
