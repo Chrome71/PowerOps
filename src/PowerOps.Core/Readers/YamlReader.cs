@@ -69,6 +69,11 @@ public static partial class YamlReader
             ?? throw new InvalidDataException($"{solutionYml}: {dir}/solutioncomponents.yml not found.");
         var entries = ReadEntries(Required(root, componentsFile, "SolutionComponents"), componentsFile);
         var solutionFiles = root.Paths.Values.Where(p => Under(entries, p)).Order(StringComparer.Ordinal).ToList();
+        var missingComponentPaths = entries
+            .Where(entry => !solutionFiles.Any(p => Under([entry], p)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.Ordinal)
+            .ToList();
         var ownFiles = solutionFiles.ToDictionary(p => p, StringComparer.OrdinalIgnoreCase);
         if (skippedLinks is not null)
         {
@@ -236,6 +241,11 @@ public static partial class YamlReader
         var rootComponents = SolutionParser.ReadRootComponents(Optional(root, dir + "/rootcomponents.yml", "RootComponents"));
         if (includeStructure)
         {
+            foreach (var missing in missingComponentPaths)
+            {
+                unread.Add(new UnreadItem("component", missing, "missing-path"));
+            }
+
             ReadStructureAndUncompared(
                 root,
                 dir,
@@ -288,6 +298,7 @@ public static partial class YamlReader
             Views = views,
             CanvasSourceDigests = canvasSourceDigests,
             CanvasSourceGaps = missingSources,
+            MissingComponentPaths = missingComponentPaths,
             YamlCanvasAppNames = canvasAppNames,
             Unread = unread,
             Uncompared = uncompared,

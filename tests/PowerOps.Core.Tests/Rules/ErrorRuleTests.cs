@@ -501,31 +501,36 @@ public class ErrorRuleTests
     private static Solution WithAgents(params Agent[] agents) => B.Empty() with { Agents = agents };
 
     [Fact]
-    public void PO027_does_not_read_an_mcptool_kind_tool_of_a_standard_harness_agent()
+    public void PO027_evaluates_an_mcptool_kind_tool_of_a_standard_harness_agent()
     {
         var tool = B.Tool("demo_agent.tool.Docs", mcp: true, mode: "Maker") with { Action = null, Kind = "McpTool" };
         var rule = new PO027McpToolWithoutGenerativeOrchestration();
-        var expected = "PO027, PO030 and PO031 not checked for McpTool components of agent 'demo_agent': these rules read only TaskDialog tools.";
 
-        Assert.Empty(Run(rule, WithAgents(B.Agent(generative: false, tools: [tool]))));
-        Assert.Equal([expected], rule.NotChecked(WithAgents(B.Agent(generative: false, tools: [tool]))));
-        Assert.Equal([expected], rule.NotChecked(WithAgents(B.Agent(generative: null, tools: [tool]))));
+        var f = Assert.Single(Run(rule, WithAgents(B.Agent(generative: false, tools: [tool]))));
+        Assert.Equal("PO027", f.RuleId);
+        Assert.Equal("demo_agent.tool.Docs", f.Component);
+        Assert.Empty(rule.NotChecked(WithAgents(B.Agent(generative: false, tools: [tool]))));
+        Assert.Equal(
+            ["PO027 not checked for agent 'demo_agent': its configuration.json doesn't say whether generative orchestration is on."],
+            rule.NotChecked(WithAgents(B.Agent(generative: null, tools: [tool]))));
     }
 
     [Fact]
-    public void Analyzer_not_checked_reports_both_mcptool_and_configuration_instructions_for_a_standard_harness_agent()
+    public void Analyzer_evaluates_mcptool_and_configuration_instructions_for_a_standard_harness_agent()
     {
-        var tool = B.Tool("demo_agent.tool.Docs", mcp: true, mode: "Maker") with { Action = null, Kind = "McpTool" };
-        var s = WithAgents(B.Agent(generative: true, instructions: "ignored", tools: [tool]) with
+        var toolNoMode = B.Tool("demo_agent.tool.Docs", mcp: true, mode: null) with { Action = null, Kind = "McpTool" };
+        var s = WithAgents(B.Agent(generative: true, instructions: "", tools: [toolNoMode]) with
         {
             InstructionsFromConfiguration = true,
             InstructionsFile = "bots/demo_agent/configuration.json",
         });
 
+        var findings = Analyzer.Run(s);
         var notes = Analyzer.NotChecked(s);
 
-        Assert.Contains("PO027, PO030 and PO031 not checked for McpTool components of agent 'demo_agent': these rules read only TaskDialog tools.", notes);
-        Assert.Contains("PO028 not checked for agent 'demo_agent': it has no single Custom GPT component whose instructions are text.", notes);
+        Assert.Contains(findings, f => f.RuleId == "PO028" && f.File == "bots/demo_agent/configuration.json");
+        Assert.Contains("PO030 not checked for McpTool components without authMode on agent 'demo_agent': verify connector authentication mode in Copilot Studio.", notes);
+        Assert.Contains("PO031 not checked for agent 'demo_agent': it has at least one MCP server, and the exports read here don't list the tools an MCP server publishes.", notes);
     }
 
     [Fact]

@@ -1,0 +1,11 @@
+<ImportExportXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <connectionreferences>
+    <connectionreference connectionreferencelogicalname="demo_docsRef">
+      <connectionreferencedisplayname>Demo Docs MCP</connectionreferencedisplayname>
+      <connectorid>/providers/Microsoft.PowerApps/apis/shared_demo_docs</connectorid>
+      <iscustomizable>1</iscustomizable>
+      <statecode>0</statecode>
+      <statuscode>1</statuscode>
+    </connectionreference>
+  </connectionreferences>
+</ImportExportXml>

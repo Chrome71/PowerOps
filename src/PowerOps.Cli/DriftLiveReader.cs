@@ -25,7 +25,7 @@ internal sealed class DriftLiveReader(
     public Snapshot Read(string solution, string env)
     {
         var (name, url, _) = Who(env);
-        return ReadSolution(name, url, Token(url), solution, drift: true);
+        return ReadSolution(name, url, Token(url), solution, drift: true).Snapshot;
     }
 
     internal static void CheckTargetId(string target, Guid id)
@@ -36,7 +36,7 @@ internal sealed class DriftLiveReader(
         }
     }
 
-    /// <summary>Reads a deploy target: one <c>pac org who</c> and one token, then every solution in full and each dependency by its <c>solution</c> row only (version, or null when not installed).</summary>
+    /// <summary>Reads a deploy target: one <c>pac org who</c> and one token, then every solution in full, A03 managed table identity maps, and each dependency by its <c>solution</c> row only (version, or null when not installed).</summary>
     public DeployTarget ReadTarget(string target, IReadOnlyList<string> solutions, IReadOnlyList<string> dependencies)
     {
         var (name, url, idText) = Who(target);
@@ -47,16 +47,35 @@ internal sealed class DriftLiveReader(
 
         CheckTargetId(target, id);
         var token = Token(url);
-        var snapshots = solutions.Select(s => ReadSolution(name, url, token, s, drift: false)).ToList();
+        var readSolutions = solutions.Select(s => ReadSolution(name, url, token, s, drift: false)).ToList();
+        var snapshots = readSolutions.Select(r => r.Snapshot).ToList();
         var versions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in dependencies)
         {
             versions[d] = Read(url, token, "solution", "solutions", DriftQueries.Solution(d), DriftParsers.Solution)?.Version;
         }
 
-        // There is no qualified live membership-to-metadata join yet. Do not request metadata or
-        // trust the snapshot's agent fields. A managed upgrade needing that evidence will block.
-        return new DeployTarget(name, id, snapshots, versions);
+        // A03 live table-membership-to-metadata join: request bounded membership and EntityDefinitions reads
+        // for installed managed solutions holding type-1 components; any failed/paged/ambiguous read fails closed
+        // by omitting the map so DeployTables.Compare blocks the upgrade as unknown.
+        var tableMaps = new List<DeployTableMap>();
+        WebResult? entityMetadata = null;
+        foreach (var (snap, solId) in readSolutions)
+        {
+            if (solId is not { } sid || snap.Managed != true || !snap.Installed || !snap.Components.Any(c => c.Type == 1))
+            {
+                continue;
+            }
+
+            var membership = web(new Uri($"{url}/api/data/v9.2/solutioncomponents?fetchXml={Uri.EscapeDataString(DriftQueries.TableMemberships(sid))}"), token, Timeout);
+            entityMetadata ??= web(new Uri($"{url}/api/data/v9.2/EntityDefinitions?$select=MetadataId,LogicalName,SchemaName"), token, Timeout);
+            if (ProjectTables(id, sid, snap, membership, entityMetadata) is { } map)
+            {
+                tableMaps.Add(map);
+            }
+        }
+
+        return new DeployTarget(name, id, snapshots, versions) { TableMaps = tableMaps };
     }
 
     // Project two bounded responses from the same target read. The join is exercised with
@@ -150,12 +169,12 @@ internal sealed class DriftLiveReader(
         return [.. valid.Chunk(BotBatch).SelectMany(batch => Read(url, token, "bot", "bots", DriftQueries.Bots(batch), DriftParsers.Bots))];
     }
 
-    private Snapshot ReadSolution(string name, string url, string token, string solution, bool drift)
+    private (Snapshot Snapshot, Guid? SolutionId) ReadSolution(string name, string url, string token, string solution, bool drift)
     {
         var found = Read(url, token, "solution", "solutions", DriftQueries.Solution(solution), DriftParsers.Solution);
         if (found is not { } sol)
         {
-            return new Snapshot(name, solution, false, null, null, true, [], [], [], []);
+            return (new Snapshot(name, solution, false, null, null, true, [], [], [], []), null);
         }
 
         var components = Read(url, token, "solutioncomponent", "solutioncomponents", DriftQueries.Components(sol.Id), DriftParsers.Components);
@@ -191,12 +210,12 @@ internal sealed class DriftLiveReader(
         // The layer table takes one component per query, so a managed solution costs one read per mapped component.
         var named = components.Select(c => (c.Type, c.Id, Name: referenceIds.Contains(c.Id) ? DriftQueries.ReferenceLayerName : DriftQueries.LayerName(c.Type))).ToList();
         var layersRead = !sol.Managed || named.Count(c => c.Name is not null) <= MaxLayerReads;
-        return SnapshotFile.Sort(new Snapshot(name, solution, true, sol.Version, sol.Managed, layersRead,
+        return (SnapshotFile.Sort(new Snapshot(name, solution, true, sol.Version, sol.Managed, layersRead,
             [.. named.Select(c => new SnapshotComponent(c.Type, c.Id,
                 sol.Managed && layersRead && c.Name is not null
                     ? Read(url, token, "msdyn_componentlayer", "msdyn_componentlayers", DriftQueries.Layers(c.Id, c.Name), DriftParsers.Layers)
                     : null, NameOf(c.Type), SchemaOf(c.Type, c.Id)))],
-            variables, references, flows, alsoIn, drift ? [.. bots.Select(b => new SnapshotAgent(b.SchemaName, b.PublishedOn))] : null));
+            variables, references, flows, alsoIn, drift ? [.. bots.Select(b => new SnapshotAgent(b.SchemaName, b.PublishedOn))] : null)), sol.Id);
     }
 
     private (string Name, string Url, string? EnvironmentId) Who(string env)

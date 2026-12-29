@@ -1008,4 +1008,27 @@ public class YamlReaderTests
         Assert.Contains("anchors", readEx.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("aliases", readEx.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void Solutioncomponents_missing_path_is_recorded_for_analyze_and_diff()
+    {
+        using var t = new TempFolder()
+            .Write("publishers/demopub/publisher.yml", "Publisher:\n  UniqueName: demopub\n  CustomizationPrefix: demo\n")
+            .Write("solutions/Demo/solutioncomponents.yml", "SolutionComponents:\n  Component:\n  - '@path': /canvasapps/demo_missing\n")
+            .Write("solutions/Demo/solution.yml", """
+                ImportExportXml:
+                  SolutionManifest:
+                    UniqueName: Demo
+                    Version: 1.2.3.4
+                    Managed: 0
+                    Publisher:
+                      UniqueName: demopub
+                """);
+
+        var loaded = SolutionLoader.Load(SolutionYml(t), new LoadContext { IncludeStructure = true });
+
+        Assert.Equal(["canvasapps/demo_missing"], loaded.MissingComponentPaths);
+        Assert.Contains(loaded.Unread, u => u.Kind == "component" && u.Key == "canvasapps/demo_missing" && u.Reason == "missing-path");
+        Assert.Contains(Analyzer.NotChecked(loaded), n => n.Contains("canvasapps/demo_missing", StringComparison.Ordinal) && n.Contains("pac solution pack", StringComparison.Ordinal));
+    }
 }

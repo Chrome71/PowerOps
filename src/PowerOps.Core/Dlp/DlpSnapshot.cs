@@ -25,6 +25,26 @@ public sealed record DlpPolicy(
     IReadOnlyList<string> Blocked,
     IReadOnlyList<DlpUnsupported> Unsupported);
 
+/// <summary>An environment group recorded inside a schemaVersion 2 DLP policy snapshot.</summary>
+public sealed record DlpEnvironmentGroup(string Id, string Name);
+
+/// <summary>One allowed connector entry within a ConnectorManagement v1.0 Advanced Connector Policy.</summary>
+public sealed record DlpAcpConnectorRule(
+    string Connector,
+    string AllowedActionsMode,
+    IReadOnlyList<string> AllowedActions,
+    bool McpServerBlocked);
+
+/// <summary>One ConnectorManagement v1.0 Advanced Connector Policy entry within a schemaVersion 2 snapshot.</summary>
+public sealed record DlpAcpPolicy(
+    string Name,
+    string? Version,
+    string AssignmentScope,
+    IReadOnlyList<string> Environments,
+    IReadOnlyList<string> EnvironmentGroups,
+    IReadOnlyList<DlpAcpConnectorRule> AllowedConnectors,
+    IReadOnlyList<DlpUnsupported> Unsupported);
+
 /// <summary>Closed-schema offline snapshot of all data policies covering one target environment.</summary>
 public sealed partial record DlpSnapshot(
     int SchemaVersion,
@@ -37,9 +57,27 @@ public sealed partial record DlpSnapshot(
 {
     public const long MaxBytes = 4L * 1024 * 1024;
 
-    private static readonly HashSet<string> RootKeys = new(StringComparer.Ordinal)
+    /// <summary>Environment groups assigned to the target environment (schemaVersion 2 only; null when omitted/unresolved).</summary>
+    public IReadOnlyList<DlpEnvironmentGroup>? EnvironmentGroups { get; init; }
+
+    /// <summary>ACP enforcement mode for schemaVersion 2: <c>none</c>, <c>mixed</c>, <c>acp-only</c>, or <c>unknown</c>.</summary>
+    public string? AcpEnforcementMode { get; init; }
+
+    /// <summary>ACP enumeration completeness for schemaVersion 2: <c>complete</c>, <c>partial</c>, or <c>unknown</c>.</summary>
+    public string? AcpEnumeration { get; init; }
+
+    /// <summary>ConnectorManagement v1.0 Advanced Connector Policies captured in a schemaVersion 2 snapshot.</summary>
+    public IReadOnlyList<DlpAcpPolicy> AcpPolicies { get; init; } = [];
+
+    private static readonly HashSet<string> RootKeysV1 = new(StringComparer.Ordinal)
     {
         "$schema", "schemaVersion", "capturedAt", "source", "environment", "enumeration", "advancedConnectorPolicies", "policies",
+    };
+
+    private static readonly HashSet<string> RootKeysV2 = new(StringComparer.Ordinal)
+    {
+        "$schema", "schemaVersion", "capturedAt", "source", "environment", "enumeration", "advancedConnectorPolicies", "policies",
+        "environmentGroups", "acpEnforcementMode", "acpEnumeration", "acpPolicies",
     };
 
     private static readonly HashSet<string> EnvironmentKeys = new(StringComparer.Ordinal) { "id", "name" };
@@ -49,10 +87,23 @@ public sealed partial record DlpSnapshot(
         "name", "scope", "environments", "defaultGroup", "business", "nonBusiness", "blocked", "unsupported",
     };
 
+    private static readonly HashSet<string> AcpPolicyKeys = new(StringComparer.Ordinal)
+    {
+        "name", "version", "assignmentScope", "environments", "environmentGroups", "allowedConnectors", "unsupported",
+    };
+
+    private static readonly HashSet<string> AcpConnectorKeys = new(StringComparer.Ordinal)
+    {
+        "connector", "allowedActionsMode", "allowedActions", "mcpServerBlocked",
+    };
+
     private static readonly HashSet<string> UnsupportedKeys = new(StringComparer.Ordinal) { "kind", "connector" };
 
     private static readonly HashSet<string> Enumerations = new(StringComparer.Ordinal) { "complete", "partial", "unknown" };
     private static readonly HashSet<string> AcpStates = new(StringComparer.Ordinal) { "none", "present", "unknown" };
+    private static readonly HashSet<string> AcpModes = new(StringComparer.Ordinal) { "none", "mixed", "acp-only", "unknown" };
+    private static readonly HashSet<string> AcpScopes = new(StringComparer.Ordinal) { "environment", "environment-group", "unknown" };
+    private static readonly HashSet<string> AcpActionModes = new(StringComparer.Ordinal) { "all", "only", "none", "unknown" };
     private static readonly HashSet<string> Scopes = new(StringComparer.Ordinal) { "all-environments", "all-except", "only", "unknown" };
     private static readonly HashSet<string> DefaultGroups = new(StringComparer.Ordinal) { "business", "non-business", "blocked" };
 
@@ -72,6 +123,7 @@ public sealed partial record DlpSnapshot(
         JsonNode? parsed;
         try
         {
+            using var strict = JsonDocument.Parse(text, new JsonDocumentOptions { AllowDuplicateProperties = false });
             parsed = ExpressionFunctions.ParseJson(text);
         }
         catch (JsonException jex)
@@ -84,13 +136,13 @@ public sealed partial record DlpSnapshot(
             throw Fail(path, "snapshot root must be a JSON object.");
         }
 
-        CheckClosedKeys(root, RootKeys, "root", path);
+        var schemaVersion = ReadSchemaVersion(root, path);
+        CheckClosedKeys(root, schemaVersion == 1 ? RootKeysV1 : RootKeysV2, "root", path);
         if (root.TryGetPropertyValue("$schema", out var dollarSchema) && !IsNonEmptyText(dollarSchema, allowControlChars: false))
         {
             throw Fail(path, "optional '$schema' must be a non-empty string with no control characters.");
         }
 
-        var schemaVersion = ReadSchemaVersion(root, path);
         var capturedAt = ReadCapturedAt(root, path);
         var source = ReadBoundedText(root, "source", maxLength: 200, requireNoControlChars: true, "root", path);
         var environment = ReadEnvironment(RequireObject(root, "environment", "root", path), path);
@@ -98,7 +150,23 @@ public sealed partial record DlpSnapshot(
         var acp = ReadEnum(root, "advancedConnectorPolicies", AcpStates, "root", path);
         var policies = ReadPolicies(RequireArray(root, "policies", "root", path), path);
 
-        return new DlpSnapshot(schemaVersion, capturedAt, source, environment, enumeration, acp, policies);
+        if (schemaVersion == 1)
+        {
+            return new DlpSnapshot(schemaVersion, capturedAt, source, environment, enumeration, acp, policies);
+        }
+
+        var envGroups = ReadOptionalEnvironmentGroups(root, path);
+        var acpMode = root.TryGetPropertyValue("acpEnforcementMode", out _) ? ReadEnum(root, "acpEnforcementMode", AcpModes, "root", path) : null;
+        var acpEnum = root.TryGetPropertyValue("acpEnumeration", out _) ? ReadEnum(root, "acpEnumeration", Enumerations, "root", path) : null;
+        var acpPolicies = root.TryGetPropertyValue("acpPolicies", out _) ? ReadAcpPolicies(RequireArray(root, "acpPolicies", "root", path), path) : [];
+
+        return new DlpSnapshot(schemaVersion, capturedAt, source, environment, enumeration, acp, policies)
+        {
+            EnvironmentGroups = envGroups,
+            AcpEnforcementMode = acpMode,
+            AcpEnumeration = acpEnum,
+            AcpPolicies = acpPolicies,
+        };
     }
 
     private static int ReadSchemaVersion(JsonObject root, string path)
@@ -108,12 +176,156 @@ public sealed partial record DlpSnapshot(
             throw Fail(path, "root is missing required property 'schemaVersion'.");
         }
 
-        if (node is not JsonValue val || !val.TryGetValue<JsonElement>(out var el) || el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var version) || version != 1)
+        if (node is not JsonValue val || !val.TryGetValue<JsonElement>(out var el) || el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var version) || version is not (1 or 2))
         {
-            throw Fail(path, "'schemaVersion' must be integer 1.");
+            throw Fail(path, "'schemaVersion' must be integer 1 or 2.");
         }
 
         return version;
+    }
+
+    private static IReadOnlyList<DlpEnvironmentGroup>? ReadOptionalEnvironmentGroups(JsonObject root, string path)
+    {
+        if (!root.TryGetPropertyValue("environmentGroups", out var node))
+        {
+            return null;
+        }
+
+        if (node is not JsonArray arr)
+        {
+            throw Fail(path, "root.environmentGroups must be a JSON array.");
+        }
+
+        var groups = new List<DlpEnvironmentGroup>(arr.Count);
+        for (var i = 0; i < arr.Count; i++)
+        {
+            var section = $"environmentGroups[{i}]";
+            if (arr[i] is not JsonObject obj)
+            {
+                throw Fail(path, $"{section} must be a JSON object.");
+            }
+
+            CheckClosedKeys(obj, EnvironmentKeys, section, path);
+            groups.Add(new DlpEnvironmentGroup(ReadCleanText(obj, "id", section, path), ReadCleanText(obj, "name", section, path)));
+        }
+
+        return groups;
+    }
+
+    private static List<DlpAcpPolicy> ReadAcpPolicies(JsonArray array, string path)
+    {
+        var policies = new List<DlpAcpPolicy>(array.Count);
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < array.Count; i++)
+        {
+            var section = $"acpPolicies[{i}]";
+            if (array[i] is not JsonObject obj)
+            {
+                throw Fail(path, $"{section} must be a JSON object.");
+            }
+
+            CheckClosedKeys(obj, AcpPolicyKeys, section, path);
+            var name = ReadCleanText(obj, "name", section, path);
+            if (!seenNames.Add(name.Trim()))
+            {
+                throw Fail(path, $"{section} duplicates an ACP policy name.");
+            }
+
+            string? version = null;
+            if (obj.TryGetPropertyValue("version", out var verNode) && verNode is not null)
+            {
+                version = ReadCleanText(obj, "version", section, path);
+            }
+
+            var scope = ReadEnum(obj, "assignmentScope", AcpScopes, section, path);
+            var envArray = RequireArray(obj, "environments", section, path);
+            var envs = new List<string>(envArray.Count);
+            for (var j = 0; j < envArray.Count; j++)
+            {
+                envs.Add(ReadCleanItemText(envArray[j], $"{section}.environments[{j}]", path));
+            }
+
+            var grpArray = RequireArray(obj, "environmentGroups", section, path);
+            var groups = new List<string>(grpArray.Count);
+            for (var j = 0; j < grpArray.Count; j++)
+            {
+                groups.Add(ReadCleanItemText(grpArray[j], $"{section}.environmentGroups[{j}]", path));
+            }
+
+            if (scope == "environment" && (envs.Count == 0 || groups.Count > 0))
+            {
+                throw Fail(path, $"{section} with assignmentScope 'environment' needs non-empty environments and empty environmentGroups.");
+            }
+
+            if (scope == "environment-group" && (groups.Count == 0 || envs.Count > 0))
+            {
+                throw Fail(path, $"{section} with assignmentScope 'environment-group' needs non-empty environmentGroups and empty environments.");
+            }
+
+            if (scope == "unknown" && (envs.Count > 0 || groups.Count > 0))
+            {
+                throw Fail(path, $"{section} with assignmentScope 'unknown' needs empty environments and environmentGroups.");
+            }
+
+            var allowedArr = RequireArray(obj, "allowedConnectors", section, path);
+            var allowed = new List<DlpAcpConnectorRule>(allowedArr.Count);
+            var seenConnectors = new HashSet<string>(StringComparer.Ordinal);
+            for (var j = 0; j < allowedArr.Count; j++)
+            {
+                var cSection = $"{section}.allowedConnectors[{j}]";
+                if (allowedArr[j] is not JsonObject cObj)
+                {
+                    throw Fail(path, $"{cSection} must be a JSON object.");
+                }
+
+                CheckClosedKeys(cObj, AcpConnectorKeys, cSection, path);
+                var connector = RequireString(cObj, "connector", cSection, path);
+                if (!ConnectorIdPattern().IsMatch(connector))
+                {
+                    throw Fail(path, $"{cSection}.connector must be a lowercase connector id.");
+                }
+
+                if (!seenConnectors.Add(connector))
+                {
+                    throw Fail(path, $"{section} lists a duplicate connector id.");
+                }
+
+                var actionMode = cObj.TryGetPropertyValue("allowedActionsMode", out _)
+                    ? ReadEnum(cObj, "allowedActionsMode", AcpActionModes, cSection, path)
+                    : "all";
+                var actions = new List<string>();
+                if (cObj.TryGetPropertyValue("allowedActions", out var actNode))
+                {
+                    if (actNode is not JsonArray actArr)
+                    {
+                        throw Fail(path, $"{cSection}.allowedActions must be a JSON array.");
+                    }
+
+                    for (var k = 0; k < actArr.Count; k++)
+                    {
+                        actions.Add(ReadCleanItemText(actArr[k], $"{cSection}.allowedActions[{k}]", path));
+                    }
+                }
+
+                var mcpBlocked = false;
+                if (cObj.TryGetPropertyValue("mcpServerBlocked", out var mcpNode) && mcpNode is not null)
+                {
+                    if (mcpNode is not JsonValue mv || !mv.TryGetValue<JsonElement>(out var me) || me.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    {
+                        throw Fail(path, $"{cSection}.mcpServerBlocked must be a boolean.");
+                    }
+
+                    mcpBlocked = me.GetBoolean();
+                }
+
+                allowed.Add(new DlpAcpConnectorRule(connector, actionMode, actions, mcpBlocked));
+            }
+
+            var unsupported = ReadUnsupportedArray(RequireArray(obj, "unsupported", section, path), section, path);
+            policies.Add(new DlpAcpPolicy(name, version, scope, envs, groups, allowed, unsupported));
+        }
+
+        return policies;
     }
 
     private static string ReadCapturedAt(JsonObject root, string path)

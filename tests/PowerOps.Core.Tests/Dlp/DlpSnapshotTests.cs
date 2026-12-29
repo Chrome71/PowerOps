@@ -115,7 +115,7 @@ public class DlpSnapshotTests
     public static TheoryData<string, string> BothRejectCases() => new()
     {
         { "not-an-object", "[]" },
-        { "schemaVersion-2", ValidJson(schemaVersion: "2") },
+        { "schemaVersion-3", ValidJson(schemaVersion: "3") },
         { "schemaVersion-string", ValidJson(schemaVersion: "\"1\"") },
         { "missing-source", """{"schemaVersion":1,"capturedAt":"2026-12-01T12:00:00Z","environment":{"id":"00000000-0000-0000-0000-000000000001","name":"Contoso"},"enumeration":"complete","advancedConnectorPolicies":"none","policies":[]}""" },
         { "empty-dollar-schema", ValidJson(rootExtra: "\"$schema\": \"   \",") },

@@ -50,6 +50,9 @@ public sealed record Solution(
     /// <summary>Other missing or unrecognized canvas source. A null file means the package is already in CanvasAppsWithoutSource.</summary>
     internal IReadOnlyList<(string? Key, string Name, string? File)> CanvasSourceGaps { get; init; } = [];
 
+    /// <summary>Declared paths in YAML <c>solutioncomponents.yml</c> that match zero files on disk (which <c>pac solution pack</c> silently drops).</summary>
+    public IReadOnlyList<string> MissingComponentPaths { get; init; } = [];
+
     /// <summary>The model-driven app modules of `AppModules/` or the `customizations.xml` `AppModules` element; empty when the solution has none.</summary>
     public IReadOnlyList<AppModule> AppModules { get; init; } = AppModules ?? [];
 

@@ -211,6 +211,7 @@ internal static partial class SolutionParser
         var powerPageComponents = paths.Values
             .Where(p => PowerPageComponentPath().IsMatch(p))
             .Select(p => ReadPowerPageComponent(LoadXml(files, p), p))
+            .Concat(PowerPagesReader.ReadSiteFolder(files, paths.Values))
             .ToList();
 
         var entityXmlCache = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);

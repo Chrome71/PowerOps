@@ -20,6 +20,8 @@ public static partial class DriftQueries
     private const string SolutionBotsText = """<fetch><entity name="bot"><attribute name="botid" /><attribute name="schemaname" /><attribute name="publishedon" /><link-entity name="solutioncomponent" from="objectid" to="botid" link-type="inner"><filter><condition attribute="solutionid" operator="eq" value="{solutionId}" /></filter></link-entity></entity></fetch>""";
     private const string BotComponentsText = """<fetch><entity name="botcomponent"><attribute name="botcomponentid" /><attribute name="schemaname" /><link-entity name="solutioncomponent" from="objectid" to="botcomponentid" link-type="inner"><filter><condition attribute="solutionid" operator="eq" value="{solutionId}" /></filter></link-entity></entity></fetch>""";
 
+    private const string TableMembershipsText = """<fetch><entity name="solutioncomponent"><attribute name="solutioncomponentid" /><attribute name="solutionid" /><attribute name="componenttype" /><attribute name="objectid" /><attribute name="rootsolutioncomponentid" /><attribute name="rootcomponentbehavior" /><filter><condition attribute="solutionid" operator="eq" value="{solutionId}" /><condition attribute="componenttype" operator="eq" value="1" /></filter></entity></fetch>""";
+
     /// <summary>The layer table's component name for connection references, whatever their <c>componenttype</c> number.</summary>
     public const string ReferenceLayerName = "connectionreference";
 
@@ -56,6 +58,9 @@ public static partial class DriftQueries
     }
 
     public static string Components(Guid solutionId) => Fill(ComponentsText, solutionId);
+
+    /// <summary>Type-1 (Entity/Table) membership rows of <paramref name="solutionId"/> for A03 managed-table identity mapping.</summary>
+    public static string TableMemberships(Guid solutionId) => Fill(TableMembershipsText, solutionId);
 
     public static string Flows(Guid solutionId) => Fill(FlowsText, solutionId);
 

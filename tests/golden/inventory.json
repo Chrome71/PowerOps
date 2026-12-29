@@ -27,6 +27,36 @@
       "notRead": []
     },
     {
+      "path": "tests/fixtures/agents/mcptool-ui",
+      "uniqueName": "PowerOpsMcpToolAgent",
+      "licenceDrivers": [],
+      "notClassified": [
+        {
+          "id": "shared_demo_docs",
+          "note": "tier not classified: check the connector's reference page"
+        }
+      ],
+      "connectors": [
+        {
+          "id": "shared_demo_docs",
+          "references": [
+            "demo_docsRef"
+          ],
+          "users": [
+            {
+              "kind": "agentTool",
+              "name": "demo_McpAgent.tool.Docs"
+            }
+          ]
+        }
+      ],
+      "customConnectors": [],
+      "httpActions": [],
+      "requestTriggers": [],
+      "childFlows": [],
+      "notRead": []
+    },
+    {
       "path": "tests/fixtures/agents/new-ui/v1-no-learn-tool.zip",
       "uniqueName": "PowerOpsLiveAgent",
       "licenceDrivers": [],

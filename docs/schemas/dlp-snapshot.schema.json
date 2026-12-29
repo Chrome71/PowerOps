@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Chrome71/PowerOps/main/docs/schemas/dlp-snapshot.schema.json",
   "title": "A powerops dlp policy snapshot file",
-  "description": "Explicit dated snapshot of all Power Platform classic data policies covering one target environment, read by 'powerops dlp --policies'. Closed on purpose: unknown properties, wrong types, or missing required fields exit 3.",
+  "description": "Explicit dated snapshot of Power Platform classic data policies (schemaVersion 1) and ConnectorManagement v1.0 Advanced Connector Policies (schemaVersion 2) covering one target environment, read by 'powerops dlp --policies'. Closed on purpose: unknown properties, wrong types, or missing required fields exit 3.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -23,8 +23,8 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "const": 1,
-      "description": "Format version of this snapshot file."
+      "enum": [1, 2],
+      "description": "Format version of this snapshot file: 1 for classic DLP only, 2 adding offline ACP evaluation."
     },
     "capturedAt": {
       "type": "string",
@@ -49,7 +49,7 @@
     },
     "enumeration": {
       "enum": ["complete", "partial", "unknown"],
-      "description": "Whether the snapshot captures every tenant and environment policy covering the target environment."
+      "description": "Whether the snapshot captures every tenant and environment classic policy covering the target environment."
     },
     "advancedConnectorPolicies": {
       "enum": ["none", "present", "unknown"],
@@ -58,8 +58,52 @@
     "policies": {
       "type": "array",
       "items": { "$ref": "#/$defs/policy" }
+    },
+    "environmentGroups": {
+      "type": "array",
+      "description": "schemaVersion 2 only: environment groups the target environment belongs to.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "$ref": "#/$defs/nonEmptyText" },
+          "name": { "$ref": "#/$defs/nonEmptyText" }
+        }
+      }
+    },
+    "acpEnforcementMode": {
+      "enum": ["none", "mixed", "acp-only", "unknown"],
+      "description": "schemaVersion 2 only: how ACP combines with classic DLP ('mixed' takes the most restrictive verdict; 'acp-only' evaluates ACP alone)."
+    },
+    "acpEnumeration": {
+      "enum": ["complete", "partial", "unknown"],
+      "description": "schemaVersion 2 only: whether the snapshot captures every environment and environment-group ACP assignment."
+    },
+    "acpPolicies": {
+      "type": "array",
+      "description": "schemaVersion 2 only: ConnectorManagement v1.0 Advanced Connector Policies.",
+      "items": { "$ref": "#/$defs/acpPolicy" }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "schemaVersion": { "const": 1 } },
+        "required": ["schemaVersion"]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["environmentGroups"] },
+            { "required": ["acpEnforcementMode"] },
+            { "required": ["acpEnumeration"] },
+            { "required": ["acpPolicies"] }
+          ]
+        }
+      }
+    }
+  ],
   "$defs": {
     "nonEmptyText": {
       "type": "string",
@@ -144,6 +188,96 @@
           },
           "then": {
             "properties": { "environments": { "maxItems": 0 } }
+          }
+        }
+      ]
+    },
+    "acpConnectorRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connector"],
+      "properties": {
+        "connector": { "$ref": "#/$defs/connectorId" },
+        "allowedActionsMode": { "enum": ["all", "only", "none", "unknown"] },
+        "allowedActions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmptyText" }
+        },
+        "mcpServerBlocked": { "type": "boolean" }
+      }
+    },
+    "acpPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "assignmentScope",
+        "environments",
+        "environmentGroups",
+        "allowedConnectors",
+        "unsupported"
+      ],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyText" },
+        "version": {
+          "oneOf": [
+            { "$ref": "#/$defs/nonEmptyText" },
+            { "type": "null" }
+          ]
+        },
+        "assignmentScope": { "enum": ["environment", "environment-group", "unknown"] },
+        "environments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmptyText" }
+        },
+        "environmentGroups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmptyText" }
+        },
+        "allowedConnectors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/acpConnectorRule" }
+        },
+        "unsupported": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/unsupportedEntry" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "assignmentScope": { "const": "environment" } },
+            "required": ["assignmentScope"]
+          },
+          "then": {
+            "properties": {
+              "environments": { "minItems": 1 },
+              "environmentGroups": { "maxItems": 0 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "assignmentScope": { "const": "environment-group" } },
+            "required": ["assignmentScope"]
+          },
+          "then": {
+            "properties": {
+              "environments": { "maxItems": 0 },
+              "environmentGroups": { "minItems": 1 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "assignmentScope": { "const": "unknown" } },
+            "required": ["assignmentScope"]
+          },
+          "then": {
+            "properties": {
+              "environments": { "maxItems": 0 },
+              "environmentGroups": { "maxItems": 0 }
+            }
           }
         }
       ]

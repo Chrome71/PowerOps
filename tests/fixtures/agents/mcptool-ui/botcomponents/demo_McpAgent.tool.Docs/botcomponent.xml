@@ -1,0 +1,10 @@
+<botcomponent schemaname="demo_McpAgent.tool.Docs">
+  <componenttype>9</componenttype>
+  <iscustomizable>1</iscustomizable>
+  <name>Docs MCP</name>
+  <parentbotid>
+    <schemaname>demo_McpAgent</schemaname>
+  </parentbotid>
+  <statecode>0</statecode>
+  <statuscode>1</statuscode>
+</botcomponent>

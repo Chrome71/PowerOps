@@ -60,12 +60,15 @@ internal sealed class LiveFakes
     // Read 8 goes to the same entity set as read 3; only its query has an "in" condition.
     public static bool IsOtherSolutions(Uri url) => EntitySet(url) == "solutioncomponents" && Uri.UnescapeDataString(url.Query).Contains("operator=\"in\"", StringComparison.Ordinal);
 
+    // A03 table-membership read adds rootcomponentbehavior on solutioncomponents.
+    public static bool IsTableMembership(Uri url) => EntitySet(url) == "solutioncomponents" && Uri.UnescapeDataString(url.Query).Contains("rootcomponentbehavior", StringComparison.Ordinal);
+
     public const string NoRows = """{"value":[]}""";
 
     // The sample response for a request: dev or test by host, read 2 to 6 by entity set; a clean layer for read 7, no other solutions for read 8.
     public static string Sample(Uri url)
     {
-        if (IsOtherSolutions(url))
+        if (IsOtherSolutions(url) || IsTableMembership(url) || EntitySet(url) == "EntityDefinitions")
         {
             return NoRows;
         }
@@ -803,10 +806,12 @@ public class DriftLiveReaderTests
 
         Assert.Equal(["org", "who", "--environment", TestEnv], Assert.Single(f.PacCalls));
         Assert.Single(f.AzCalls);
-        Assert.Equal(2 * 5 + 2, f.WebCalls.Count(c => LiveFakes.EntitySet(c.Url) != "msdyn_componentlayers"));
+        Assert.Equal(2 * 5 + 2 + 1 + 2, f.WebCalls.Count(c => LiveFakes.EntitySet(c.Url) != "msdyn_componentlayers"));
         Assert.All(f.WebCalls, c => Assert.Equal(LiveFakes.Token, c.Token));
         Assert.Equal(["solutions", "solutioncomponents", "workflows", "environmentvariabledefinitions", "connectionreferences"], f.WebCalls.Take(5).Select(c => LiveFakes.EntitySet(c.Url)));
-        Assert.Equal(["solutions", "solutions"], f.WebCalls.TakeLast(2).Select(c => LiveFakes.EntitySet(c.Url)));
+        Assert.Equal(["solutions", "solutions"], f.WebCalls.Where(c => !LiveFakes.IsTableMembership(c.Url) && LiveFakes.EntitySet(c.Url) != "EntityDefinitions").TakeLast(2).Select(c => LiveFakes.EntitySet(c.Url)));
+        Assert.Equal(1, f.WebCalls.Count(c => LiveFakes.EntitySet(c.Url) == "EntityDefinitions"));
+        Assert.Equal(2, f.WebCalls.Count(c => LiveFakes.IsTableMembership(c.Url)));
         Assert.DoesNotContain(f.WebCalls, c => LiveFakes.IsOtherSolutions(c.Url));
         Assert.All(t.Solutions, s => Assert.Null(s.AlsoIn));
         Assert.Equal(("Contoso Test", Guid.Parse("00000000-0000-0000-0000-00000000000c")), (t.Name, t.Id));
@@ -839,7 +844,7 @@ public class DriftLiveReaderTests
 
         var t = f.Reader.ReadTarget(TestEnv, [Solution], []);
 
-        Assert.Equal(5, f.WebCalls.Count(c => LiveFakes.EntitySet(c.Url) != "msdyn_componentlayers"));
+        Assert.Equal(7, f.WebCalls.Count(c => LiveFakes.EntitySet(c.Url) != "msdyn_componentlayers"));
         Assert.Empty(t.Dependencies);
     }
 

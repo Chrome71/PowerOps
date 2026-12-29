@@ -30,6 +30,5 @@ public sealed class PO027McpToolWithoutGenerativeOrchestration : IRule, INotChec
             .Concat(
                 Agents.Placed(solution)
                     .Where(a => a.Configuration!.GenerativeOrchestration is null && Agents.Tools(a).Any(t => t.Mcp))
-                    .Select(a => $"PO027 not checked for agent '{a.SchemaName}': its configuration.json doesn't say whether generative orchestration is on."))
-            .Concat(Agents.McpToolNotes(solution));
+                    .Select(a => $"PO027 not checked for agent '{a.SchemaName}': its configuration.json doesn't say whether generative orchestration is on."));
 }

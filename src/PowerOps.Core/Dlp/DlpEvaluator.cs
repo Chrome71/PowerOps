@@ -64,7 +64,9 @@ public static class DlpEvaluator
         bool HasHttp,
         IReadOnlyList<string>? RequestKinds, // null when the flow has no Request trigger
         bool IsAgentTool,
-        Func<string, bool> IsCustomConnector);
+        Func<string, bool> IsCustomConnector,
+        IReadOnlyDictionary<string, HashSet<string>>? ConnectorOperations = null,
+        HashSet<string>? ConnectorsWithUnknownActions = null);
 
     /// <summary>Evaluates <paramref name="snapshot"/> against <paramref name="solutions"/> and <paramref name="skippedLinks"/>.</summary>
     public static DlpEvaluation Evaluate(
@@ -74,10 +76,14 @@ public static class DlpEvaluator
     {
         var environment = new DlpEnvironment(TextReport.Clean(snapshot.Environment.Id), TextReport.Clean(snapshot.Environment.Name));
         var targetId = snapshot.Environment.Id.Trim();
-        var applicable = snapshot.Policies.Where(p => AppliesToEnvironment(p, targetId)).ToList();
-
+        var acpMode = EffectiveAcpMode(snapshot);
+        var evaluateClassic = acpMode != "acp-only";
+        var evaluateAcp = snapshot.SchemaVersion >= 2 && acpMode is "mixed" or "acp-only";
+        var applicable = evaluateClassic ? snapshot.Policies.Where(p => AppliesToEnvironment(p, targetId)).ToList() : [];
         var overallNotes = new List<string>();
-        AddSnapshotAndLinkNotes(snapshot, skippedLinks ?? [], overallNotes);
+        var applicableAcp = evaluateAcp ? ApplicableAcpPolicies(snapshot, targetId, overallNotes) : [];
+
+        AddSnapshotAndLinkNotes(snapshot, acpMode, applicableAcp, skippedLinks ?? [], overallNotes);
 
         var evaluatedSolutions = new List<DlpEvaluatedSolution>(solutions.Count);
         var candidates = new List<ResourceCandidate>();
@@ -94,7 +100,7 @@ public static class DlpEvaluator
         var resourceSummaries = new List<string>();
         foreach (var candidate in candidates)
         {
-            var res = EvaluateResource(candidate, applicable);
+            var res = EvaluateResource(candidate, applicable, applicableAcp);
             resources.Add(res);
             if (res.Result != "permitted")
             {
@@ -112,16 +118,78 @@ public static class DlpEvaluator
         };
     }
 
-    private static void AddSnapshotAndLinkNotes(DlpSnapshot snapshot, IReadOnlyList<string> skippedLinks, List<string> notes)
+    private static string EffectiveAcpMode(DlpSnapshot snapshot) =>
+        snapshot.SchemaVersion >= 2
+            ? snapshot.AcpEnforcementMode ?? (snapshot.AdvancedConnectorPolicies == "none" ? "none" : "unknown")
+            : snapshot.AdvancedConnectorPolicies == "none" ? "none" : "v1-present";
+
+    private static List<DlpAcpPolicy> ApplicableAcpPolicies(DlpSnapshot snapshot, string targetId, List<string> overallNotes)
     {
-        if (snapshot.Enumeration != "complete")
+        var groupIds = snapshot.EnvironmentGroups?.Select(g => g.Id.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var result = new List<DlpAcpPolicy>();
+        foreach (var policy in snapshot.AcpPolicies)
+        {
+            switch (policy.AssignmentScope)
+            {
+                case "environment":
+                    if (policy.Environments.Any(e => string.Equals(e.Trim(), targetId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        result.Add(policy);
+                    }
+
+                    break;
+                case "environment-group":
+                    if (groupIds is null)
+                    {
+                        overallNotes.Add($"ACP policy '{TextReport.Clean(policy.Name)}': environmentGroups not provided to resolve environment-group assignment");
+                    }
+                    else if (policy.EnvironmentGroups.Any(g => groupIds.Contains(g.Trim())))
+                    {
+                        result.Add(policy);
+                    }
+
+                    break;
+                case "unknown":
+                    result.Add(policy);
+                    break;
+            }
+        }
+
+        return result;
+    }
+
+    private static void AddSnapshotAndLinkNotes(DlpSnapshot snapshot, string acpMode, IReadOnlyList<DlpAcpPolicy> applicableAcp, IReadOnlyList<string> skippedLinks, List<string> notes)
+    {
+        if (acpMode != "acp-only" && snapshot.Enumeration != "complete")
         {
             notes.Add($"snapshot enumeration is '{TextReport.Clean(snapshot.Enumeration)}'");
         }
 
-        if (snapshot.AdvancedConnectorPolicies != "none")
+        if (snapshot.SchemaVersion == 1)
         {
-            notes.Add($"advancedConnectorPolicies is '{TextReport.Clean(snapshot.AdvancedConnectorPolicies)}'");
+            if (snapshot.AdvancedConnectorPolicies != "none")
+            {
+                notes.Add($"advancedConnectorPolicies is '{TextReport.Clean(snapshot.AdvancedConnectorPolicies)}'");
+            }
+        }
+        else
+        {
+            if (acpMode == "unknown")
+            {
+                notes.Add($"advancedConnectorPolicies is '{TextReport.Clean(snapshot.AdvancedConnectorPolicies)}' and acpEnforcementMode is unknown");
+            }
+            else if (acpMode is "mixed" or "acp-only")
+            {
+                if (snapshot.AcpEnumeration != "complete")
+                {
+                    notes.Add($"acpEnumeration is '{TextReport.Clean(snapshot.AcpEnumeration ?? "unknown")}'");
+                }
+
+                if (acpMode == "acp-only" && applicableAcp.Count == 0 && snapshot.AcpPolicies.All(p => p.AssignmentScope != "environment-group" || snapshot.EnvironmentGroups is not null))
+                {
+                    notes.Add("acpEnforcementMode is 'acp-only' with no applicable ACP policy");
+                }
+            }
         }
 
         foreach (var link in skippedLinks.Take(MaxSkippedLinkNotes))
@@ -212,11 +280,26 @@ public static class DlpEvaluator
                 }
             }
 
-            foreach (var (type, kind, apiId, connectionName) in f.Actions.Select(a => (a.Type, (string?)null, a.ApiId, a.ConnectionName)).Concat(f.Triggers.Select(t => (t.Type, t.Kind, t.ApiId, t.ConnectionName))))
+            var operations = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var unknownActions = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (type, kind, apiId, connectionName, opId) in f.Actions.Select(a => (a.Type, (string?)null, a.ApiId, a.ConnectionName, a.OperationId)).Concat(f.Triggers.Select(t => (t.Type, t.Kind, t.ApiId, t.ConnectionName, t.OperationId))))
             {
                 if (InventoryReport.HostConnector(type, apiId, connectionName, f, out var unresolved, kind) is { } hostSeg)
                 {
                     rawSet.Add(hostSeg);
+                    if (!string.IsNullOrWhiteSpace(opId))
+                    {
+                        if (!operations.TryGetValue(hostSeg, out var ops))
+                        {
+                            operations[hostSeg] = ops = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        }
+
+                        ops.Add(opId);
+                    }
+                    else
+                    {
+                        unknownActions.Add(hostSeg);
+                    }
                 }
                 else if (unresolved)
                 {
@@ -240,7 +323,7 @@ public static class DlpEvaluator
             }
 
             AddCandidate(idx, solDisplay, "flow", !string.IsNullOrEmpty(w.Id) ? w.Id : w.File, DisplayRedact(w.Name),
-                rawSet, unreadable, hasHttp, requestKinds, isAgentTool: false, isCustom, candidates, solutionUsed);
+                rawSet, unreadable, hasHttp, requestKinds, isAgentTool: false, isCustom, candidates, solutionUsed, operations, unknownActions);
         }
     }
 
@@ -368,7 +451,9 @@ public static class DlpEvaluator
         bool isAgentTool,
         Func<string, bool> isCustom,
         List<ResourceCandidate> candidates,
-        HashSet<string> solutionUsed)
+        HashSet<string> solutionUsed,
+        IReadOnlyDictionary<string, HashSet<string>>? connectorOperations = null,
+        HashSet<string>? connectorsWithUnknownActions = null)
     {
         var sorted = rawSet.OrderBy(c => c, StringComparer.Ordinal).ToList();
         foreach (var c in sorted)
@@ -376,7 +461,7 @@ public static class DlpEvaluator
             solutionUsed.Add(c);
         }
 
-        candidates.Add(new ResourceCandidate(idx, solDisplay, kind, rawId, displayName, sorted, unreadable, hasHttp, requestKinds, isAgentTool, isCustom));
+        candidates.Add(new ResourceCandidate(idx, solDisplay, kind, rawId, displayName, sorted, unreadable, hasHttp, requestKinds, isAgentTool, isCustom, connectorOperations, connectorsWithUnknownActions));
     }
 
     private static void AddSolutionNotes(
@@ -412,11 +497,11 @@ public static class DlpEvaluator
         }
     }
 
-    private static DlpResourceResult EvaluateResource(ResourceCandidate c, IReadOnlyList<DlpPolicy> applicable)
+    private static DlpResourceResult EvaluateResource(ResourceCandidate c, IReadOnlyList<DlpPolicy> applicable, IReadOnlyList<DlpAcpPolicy> applicableAcp)
     {
         var displayConnectors = DisplaySorted(c.RawConnectors);
         var coverageReasons = BuildCoverageReasons(c);
-        var policyVerdicts = new List<DlpPolicyVerdict>(applicable.Count);
+        var policyVerdicts = new List<DlpPolicyVerdict>(applicable.Count + applicableAcp.Count);
         var policyReasons = new List<string>();
         var prohibitedPolicies = new List<string>();
         var permittedPolicies = new List<string>();
@@ -425,6 +510,21 @@ public static class DlpEvaluator
         {
             var cleanPolicyName = TextReport.Clean(policy.Name);
             var verdict = EvaluatePolicyOnResource(policy, cleanPolicyName, c, policyReasons);
+            policyVerdicts.Add(new DlpPolicyVerdict(cleanPolicyName, verdict));
+            if (verdict == "prohibited")
+            {
+                prohibitedPolicies.Add(cleanPolicyName);
+            }
+            else if (verdict == "permitted")
+            {
+                permittedPolicies.Add(cleanPolicyName);
+            }
+        }
+
+        foreach (var acp in applicableAcp)
+        {
+            var cleanPolicyName = TextReport.Clean(acp.Name);
+            var verdict = EvaluateAcpPolicyOnResource(acp, cleanPolicyName, c, policyReasons);
             policyVerdicts.Add(new DlpPolicyVerdict(cleanPolicyName, verdict));
             if (verdict == "prohibited")
             {
@@ -450,6 +550,89 @@ public static class DlpEvaluator
             : "permitted";
 
         return new DlpResourceResult(c.SolutionDisplay, c.Kind, c.DisplayName, displayConnectors, result, distinctReasons, policyVerdicts);
+    }
+
+    private static string EvaluateAcpPolicyOnResource(DlpAcpPolicy policy, string cleanPolicyName, ResourceCandidate c, List<string> policyReasons)
+    {
+        if (policy.AssignmentScope == "unknown")
+        {
+            policyReasons.Add($"ACP policy '{cleanPolicyName}': assignmentScope unknown");
+            return "incomplete";
+        }
+
+        var rulesByConnector = policy.AllowedConnectors.ToDictionary(r => r.Connector, StringComparer.Ordinal);
+        var hasProhibited = false;
+        var hasIncomplete = false;
+
+        foreach (var rawId in c.RawConnectors)
+        {
+            if (!rulesByConnector.TryGetValue(rawId, out var rule))
+            {
+                hasProhibited = true;
+                policyReasons.Add($"ACP policy '{cleanPolicyName}': connector '{DisplayRedact(rawId)}' is not in allowedConnectors");
+                continue;
+            }
+
+            if (c.IsAgentTool && rule.McpServerBlocked)
+            {
+                hasProhibited = true;
+                policyReasons.Add($"ACP policy '{cleanPolicyName}': MCP server connector '{DisplayRedact(rawId)}' is blocked at server level");
+                continue;
+            }
+
+            switch (rule.AllowedActionsMode)
+            {
+                case "none":
+                    hasProhibited = true;
+                    policyReasons.Add($"ACP policy '{cleanPolicyName}': all actions on connector '{DisplayRedact(rawId)}' are blocked");
+                    break;
+                case "unknown":
+                    hasIncomplete = true;
+                    policyReasons.Add($"ACP policy '{cleanPolicyName}': allowedActionsMode is unknown for '{DisplayRedact(rawId)}'");
+                    break;
+                case "only":
+                    var allowedSet = rule.AllowedActions.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (c.Kind == "flow" && c.ConnectorOperations is not null && c.ConnectorOperations.TryGetValue(rawId, out var usedOps) && usedOps.Count > 0)
+                    {
+                        var disallowed = usedOps.Where(op => !allowedSet.Contains(op)).Order(StringComparer.OrdinalIgnoreCase).ToList();
+                        if (disallowed.Count > 0)
+                        {
+                            hasProhibited = true;
+                            policyReasons.Add($"ACP policy '{cleanPolicyName}': connector '{DisplayRedact(rawId)}' invokes action(s) not in allowedActions ({string.Join(", ", disallowed.Select(TextReport.Clean))})");
+                        }
+
+                        if (c.ConnectorsWithUnknownActions?.Contains(rawId) == true)
+                        {
+                            hasIncomplete = true;
+                            policyReasons.Add($"ACP policy '{cleanPolicyName}': connector '{DisplayRedact(rawId)}' has actions without readable operationId to verify against allowedActions");
+                        }
+                    }
+                    else
+                    {
+                        hasIncomplete = true;
+                        policyReasons.Add($"ACP policy '{cleanPolicyName}': action-level allowlist for '{DisplayRedact(rawId)}' cannot be verified offline for {c.Kind}");
+                    }
+
+                    break;
+            }
+        }
+
+        var usedSet = new HashSet<string>(c.RawConnectors, StringComparer.Ordinal);
+        foreach (var u in policy.Unsupported)
+        {
+            if (u.Connector is null)
+            {
+                hasIncomplete = true;
+                policyReasons.Add($"ACP policy '{cleanPolicyName}': unsupported restriction '{TextReport.Clean(u.Kind)}'");
+            }
+            else if (usedSet.Contains(u.Connector))
+            {
+                hasIncomplete = true;
+                policyReasons.Add($"ACP policy '{cleanPolicyName}': unsupported restriction '{TextReport.Clean(u.Kind)}' on '{DisplayRedact(u.Connector)}'");
+            }
+        }
+
+        return hasProhibited ? "prohibited" : hasIncomplete ? "incomplete" : "permitted";
     }
 
     private static List<string> BuildCoverageReasons(ResourceCandidate c)

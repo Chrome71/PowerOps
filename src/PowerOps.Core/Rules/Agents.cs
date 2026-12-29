@@ -12,11 +12,12 @@ internal static class Agents
     public static IEnumerable<Agent> Placed(Solution solution) =>
         solution.Agents.Where(InStandardHarness).OrderBy(a => a.File, StringComparer.Ordinal);
 
-    /// <summary>The `TaskDialog` tools in ordinal order of their file; the `McpTool` tools of the GitHub Copilot harness's layout are not read (M51 decisions Q7).</summary>
-    public static IEnumerable<AgentTool> Tools(Agent agent) => agent.Tools.Where(t => t.Kind == "TaskDialog").OrderBy(t => t.File, StringComparer.Ordinal);
+    /// <summary>The `TaskDialog` and `McpTool` tools in ordinal order of their file.</summary>
+    public static IEnumerable<AgentTool> Tools(Agent agent) =>
+        agent.Tools.Where(t => t.Kind is "TaskDialog" or "McpTool").OrderBy(t => t.File, StringComparer.Ordinal);
 
-    /// <summary>The instructions of the agent's Custom GPT component, or null when it has none; those from configuration.json are not read (M51 decisions Q7).</summary>
-    public static string? Instructions(Agent agent) => agent.InstructionsFromConfiguration ? null : agent.Instructions;
+    /// <summary>The instructions of the agent's Custom GPT component or configuration.json, or null when neither has readable text.</summary>
+    public static string? Instructions(Agent agent) => agent.Instructions;
 
     /// <summary>One note per agent that is not read, naming all five rules.</summary>
     public static IEnumerable<string> HarnessNotes(Solution solution) =>
@@ -24,9 +25,9 @@ internal static class Agents
             ? $"PO027 to PO031 not checked for agent '{a.SchemaName}': its configuration.json is missing or isn't a JSON object."
             : $"PO027 to PO031 not checked for agent '{a.SchemaName}': its recognizer is '{a.Configuration.Recognizer}', not GenerativeAIRecognizer or VirtualAgentsRecognizer, so it may not run on the standard harness that these rules read.");
 
-    /// <summary>One note per standard-harness agent that holds McpTool components the rules skip.</summary>
-    public static IEnumerable<string> McpToolNotes(Solution solution) =>
+    /// <summary>One note per standard-harness agent that holds McpTool components without an explicit authMode for PO030.</summary>
+    public static IEnumerable<string> McpToolAuthNotes(Solution solution) =>
         Placed(solution)
-            .Where(a => a.Tools.Any(t => t.Kind == "McpTool"))
-            .Select(a => $"PO027, PO030 and PO031 not checked for McpTool components of agent '{a.SchemaName}': these rules read only TaskDialog tools.");
+            .Where(a => a.Tools.Any(t => t.Kind == "McpTool" && string.IsNullOrWhiteSpace(t.Mode)))
+            .Select(a => $"PO030 not checked for McpTool components without authMode on agent '{a.SchemaName}': verify connector authentication mode in Copilot Studio.");
 }

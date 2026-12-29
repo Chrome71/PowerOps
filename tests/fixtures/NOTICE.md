@@ -48,6 +48,8 @@ Scrubbed and trimmed before committing:
 
 `agents/new-ui/` holds a Copilot Studio agent made in the new authoring UI (recognizer `CLICopilotRecognizer`), made for this project under the repository's Apache-2.0 licence by the maintainer in a test environment on 2026-11-04: an unmanaged solution `PowerOpsLiveAgent` with the agent "Loan Helper", its instructions in `configuration.json`, the Microsoft Learn Docs MCP tool and the Work IQ tool (`kind: McpTool`) and six Work IQ workloads (`kind: IQCapability`), exported from Studio's solution explorer.
 
+`agents/mcptool-ui/` is a sanitized standard-harness (`GenerativeAIRecognizer`) solution made for this project under the repository's Apache-2.0 licence: it carries `configuration.json` `agentSettings.instructions.segments` and a `kind: McpTool` component (`authMode: Maker`) with fake names and zero tenant URLs or credentials.
+
 - `v1.zip`: the first export.
 - `v2.zip`: the second export, after one sentence was added to the instructions; nothing else differs.
 - `v1-no-learn-tool.zip`: `v1.zip` without the Learn tool's `botcomponents/` folder, made offline. Its connection reference stays in `customizations.xml` and `Assets/botcomponent_connectionreferenceset.xml`.
