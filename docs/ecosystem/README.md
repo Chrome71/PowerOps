@@ -40,7 +40,7 @@ Run the collector. With a token, never printed and never written to a file:
 GITHUB_TOKEN="$(gh auth token)" bash .github/scripts/ecosystem-watch.sh
 ```
 
-Without a token a run makes 16 GitHub calls against a limit of 60 an hour, so space such runs.
+Without a token a run makes 8 GitHub calls (6 `github-commits` and 2 `github-release`) against a limit of 60 an hour, so space such runs.
 
 1. Read the report. It has four parts: new, not checked, unchanged and checked by hand. A source that was not checked is never "no change". Say why, and try it again.
 2. A new source with no `lastSeen` has no baseline yet. Take the commit or version the repository cites (`git grep` on the target), or else the newest `verified:` date in the files that cite it. With neither, write "first observation, value recorded, no baseline" in the review log and research nothing.
@@ -115,12 +115,10 @@ Every field is one line, in this order. `Supersedes` is optional and comes last.
 
 ## Adding a source
 
-Add a source of an existing kind, and only a file, page or release whose change would alter a PowerOps rule, doc claim or pin. A source that needs a new kind is a `plan for later` entry. These Learn pages have a public docs repository, so the collector can watch their file:
+Add a source of an existing kind, and only a file, page or release whose change would alter a PowerOps rule, doc claim or pin. A source that needs a new kind is a `plan for later` entry. Learn pages are manual sources, not watched through a repository:
 
-- `learn.microsoft.com/power-platform/<p>` is `MicrosoftDocs/power-platform`, `power-platform/<p>.md`.
-- `learn.microsoft.com/power-apps/<p>` is `MicrosoftDocs/powerapps-docs`, `powerapps-docs/<p>.md`.
-
-Power Automate pages are manual sources, not watched through a repository: the public `MicrosoftDocs/power-automate-docs` repository's `main` has had no commit since 2026-04-28 while the live Learn page moved on (observed 2026-11-10), so a commit watch on it would never see an edit. Copilot Studio and Power BI have no public repository, so they are manual sources too.
+- The public `MicrosoftDocs/power-platform` and `MicrosoftDocs/powerapps-docs` repositories returned HTTP 404 (observed 2027-01-02; live Learn pages now reference private `*-pr` repositories, ECO-0061), so Power Platform and Power Apps Learn pages are manual sources.
+- The public `MicrosoftDocs/power-automate-docs` repository's `main` has had no commit since 2026-04-28 while the live Learn page moved on (observed 2026-11-10), so a commit watch on it would never see an edit. Copilot Studio and Power BI have no public repository, so they are manual sources too.
 
 ## Boundaries
 
